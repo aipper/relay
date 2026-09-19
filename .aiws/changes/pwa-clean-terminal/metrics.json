@@ -135,7 +135,17 @@
         "warnings": 0,
         "exit_code": 0
       }
+    },
+    {
+      "type": "finish_local",
+      "timestamp": "2026-09-19T17:01:02Z",
+      "payload": {
+        "into": "main",
+        "from": "change/pwa-clean-terminal",
+        "push": false,
+        "gateTier": "strict"
+      }
     }
   ],
-  "updated_at": "2026-09-19T16:57:52Z"
+  "updated_at": "2026-09-19T17:01:02Z"
 }
