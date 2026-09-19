@@ -1,0 +1,7 @@
+{"path": "AI_PROJECT.md", "priority": "high", "sections": ["7.1-7.5 服务/会话/证据约束", "前端改动分级"], "why": "安全边界与证据约束，worker 不得重启服务/删会话"}
+{"path": "AI_WORKSPACE.md", "priority": "high", "sections": ["0) 项目配置", "验证入口"], "why": "验证命令唯一来源：build/test:e2e/health_check，不得自创"}
+{"path": "plan/2026-09-18_11-15-00-pwa-clean-terminal.md", "priority": "high", "sections": ["Phase A", "Phase B", "Phase C"], "why": "执行计划，Phase A→B→C，每步<=3原子操作"}
+{"path": ".aiws/changes/pwa-clean-terminal/proposal.md", "priority": "high", "sections": ["方案概述", "验证计划"], "why": "行为变更清单与验收"}
+{"path": "web/src/lib/stores/utils.ts", "priority": "high", "sections": ["sanitizeTerminalOutput", "applyTerminalEdits", "looksLikeTuiAnsi", "truncateTail"], "why": "主改动文件：重绘折叠增强"}
+{"path": "web/src/lib/stores/relay-store.svelte.ts", "priority": "medium", "sections": ["wsQueue 合并", "sanitize 调用点"], "why": "合并策略调整候选"}
+{"path": "web/src/lib/blocks/reduce.ts", "priority": "medium", "sections": ["isImportantRunOutput", "includeOutputInEvents"], "why": "事件视图过滤门控"}

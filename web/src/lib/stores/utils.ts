@@ -115,17 +115,122 @@ export function sanitizeTerminalOutput(input: string): string {
 
 export function applyTerminalEdits(existing: string, chunk: string): string {
   if (!chunk) return existing;
-  if (!chunk.includes("\r") && !chunk.includes("\b")) return `${existing}${chunk}`;
+  // "\r\n" 是换行（不得清空上一行）；孤立 "\r" 才是本行重绘。
+  // 先归一化 CRLF，保留孤立 \r 的覆盖语义。
+  const norm = chunk.includes("\r") ? chunk.replace(/\r\n/g, "\n") : chunk;
+  if (!norm.includes("\r") && !norm.includes("\b")) {
+    if (!norm.includes("\n")) return `${existing}${norm}`;
+    return collapseDuplicatePromptLines(`${existing}${norm}`);
+  }
   let out = existing;
   let lineStart = out.lastIndexOf("\n") + 1;
-  for (let i = 0; i < chunk.length; i++) {
-    const ch = chunk[i]!;
+  for (let i = 0; i < norm.length; i++) {
+    const ch = norm[i]!;
     if (ch === "\n") { out += "\n"; lineStart = out.length; continue; }
     if (ch === "\r") { out = out.slice(0, lineStart); continue; }
     if (ch === "\b") { if (out.length > lineStart) out = out.slice(0, out.length - 1); continue; }
     out += ch;
   }
-  return out;
+  return collapseDuplicatePromptLines(out);
+}
+
+/** 空闲 shell prompt 心跳行判定（starship/relay-run/常见提示符尾）。 */
+export function isPromptLike(line: string): boolean {
+  const t = line.trim();
+  if (!t) return false;
+  // 仅真提示符字形（❯/➜/›）可作行尾锚；裸 `#`/`%` 会误伤 "Progress: 100%" / "issue #" 等正常行，故不再判定。
+  if (/(❯|➜|›)\s*$/.test(t)) return true;
+  // `$` 仅在整行仅 `$`（可带空白）或行首 "$ " 时才算 shell 提示符；避免 "cost: 5$" 之类行尾误判。
+  if (/^\$\s*$/.test(t) || /^\$ /.test(t)) return true;
+  // relay-run- 必须是行首提示符形态（后接 " in "/" on " 或提示符字形），而非任意子串——正常日志引用会话名不得被吞。
+  if (/^relay-run-\S+(?:\s+(?:in|on)\s|\s*[❯➜›])/.test(t)) return true;
+  return false;
+}
+
+/** 事件视图过滤：去掉纯 prompt 行（PROB-001/WEB-061）；终端视图不受影响。 */
+export function stripPromptOnlyLines(text: string): string {
+  if (!text) return "";
+  const lines = text.split("\n");
+  const kept = lines.filter((ln) => !isPromptLike(ln));
+  return kept.join("\n");
+}
+
+/** 折叠尾部连续重复的 prompt 行（心跳抑制）；非 prompt 行原样保留。 */
+export function collapseDuplicatePromptLines(s: string): string {
+  if (!s.includes("\n")) return s;
+  const endsWithNewline = s.endsWith("\n");
+  const lines = s.split("\n");
+  if (endsWithNewline) lines.pop();
+  // 尾部连续 prompt 行（心跳重绘，时间戳不同也算）：只留最后两行，兼容双行提示符（如 starship 信息行 + ❯ 行）。
+  let run = 0;
+  for (let i = lines.length - 1; i >= 0 && isPromptLike(lines[i]!); i--) run++;
+  if (run > 2) lines.splice(lines.length - run, run - 2);
+  while (lines.length >= 2) {
+    const last = lines[lines.length - 1]!;
+    const prev = lines[lines.length - 2]!;
+    if (last === prev && isPromptLike(last)) lines.pop();
+    else break;
+  }
+  const out = lines.join("\n");
+  return endsWithNewline ? `${out}\n` : out;
+}
+
+/** 剥离 ANSI/控制字符但保留 \r 语义（供 applyTerminalEdits 前使用）。 */
+export function stripAnsiForTerminal(input: string): string {
+  const s0 = input ?? "";
+  if (!s0) return "";
+  if (!s0.includes("\x1b")) {
+    return s0.replace(/[\x00-\x07\x0B\x0C\x0E-\x1F\x7F]/g, "");
+  }
+  let s = s0;
+  s = s.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+  s = s.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "");
+  s = s.replace(/\x1bP[\s\S]*?\x1b\\/g, "");
+  s = s.replace(/\x1b[@-Z\\-_]/g, "");
+  s = s.replace(/[\x00-\x07\x0B\x0C\x0E-\x1F\x7F]/g, "");
+  return s;
+}
+
+/** 终端输出追加唯一入口：stripAnsi → applyTerminalEdits（含心跳折叠）。 */
+export function appendTerminalChunk(existing: string, rawChunk: string): string {
+  if (!rawChunk) return existing;
+  return applyTerminalEdits(existing, stripAnsiForTerminal(rawChunk));
+}
+
+const MERGE_TAIL_LINES = 500;
+const MERGED_BLOCK_CAP = 50_000;
+
+/**
+ * 合并连续 run.output 帧（事件视图）：逐行去重，只看 prev 尾部窗口。
+ * TUI 整屏重绘的心跳帧内容已在尾部 → 整帧吞掉；真正的新行追加；空行丢弃。
+ * 注意：不能用 appendTerminalChunk 做屏语义合并——chunk 进 store 前已 stripAnsi，
+ * 光标定位信息已丢失，全量合并会吃掉可滚动回看的分析正文。
+ */
+export function mergeOutputFrames(prev: string, next: string): string {
+  if (!next) return prev;
+  if (!prev) return next;
+  const seen = new Set(prev.split("\n").slice(-MERGE_TAIL_LINES));
+  let merged = prev;
+  const lines = next.split("\n");
+  // prev 末行未闭合：next 首行可能是同行延续，也可能是 prompt 重绘。
+  // prompt 样行绝不续接（避免 "status ok" + "❯" 粘成一行），走去重；与末行完全相同则是跨 chunk 的 \r 回声，直接丢弃。
+  if (!merged.endsWith("\n")) {
+    const first = lines.shift()!;
+    if (first !== "") {
+      const lastLine = merged.slice(merged.lastIndexOf("\n") + 1);
+      if (first !== lastLine && !isPromptLike(first)) {
+        merged += first;
+        seen.add(merged.slice(merged.lastIndexOf("\n") + 1));
+      } else if (!seen.has(first)) {
+        merged += `\n${first}`;
+        seen.add(first);
+      }
+    }
+  }
+  const fresh = lines.filter((ln) => ln.trim() !== "" && !seen.has(ln));
+  for (const ln of fresh) seen.add(ln);
+  if (fresh.length > 0) merged += `${merged.endsWith("\n") ? "" : "\n"}${fresh.join("\n")}`;
+  return merged.length > MERGED_BLOCK_CAP ? merged.slice(merged.length - MERGED_BLOCK_CAP) : merged;
 }
 
 export function compareTsDesc(a?: string | null, b?: string | null): number {

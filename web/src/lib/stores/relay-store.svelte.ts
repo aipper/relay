@@ -7,7 +7,7 @@ import {
 import {
   fetchWithTimeout, isRecord, dataString, dataBool, dataAny,
   toWsBase, isProbablyInsecureUrl, parseHostToolStatuses,
-  sanitizeTerminalOutput, applyTerminalEdits,
+  appendTerminalChunk,
   truncateTail, truncateHead, inferDefaultApiBaseUrl,
   uid, compareTsDesc,
 } from "./utils";
@@ -106,7 +106,9 @@ class RelayStore {
 
   uiBlocks: UiBlock[] = $derived.by(() => {
     const msgs = this.messagesByRun[this.selectedRunId ?? ""] ?? [];
-    return reduceToBlocks(msgs, { runTool: this.runToolFor(this.selectedRunId ?? ""), outputMode: "log" });
+    // opencode 系 TUI 会话的对话正文只存在于 run.output，且详情页没有终端 tab：
+    // 隐藏 run.output = 事件视图直接变空（PROB-001）。codex 等走缺省过滤（见 reduce）。
+    return reduceToBlocks(msgs, { runTool: this.runToolFor(this.selectedRunId ?? ""), pinnedRequestId: null, includeOutputInEvents: this.runToolFor(this.selectedRunId ?? "") === "opencode" });
   });
   selectedRun = $derived(this.runs.find((r) => r.id === this.selectedRunId) ?? null);
   selectedRunReady = $derived(this.selectedRunId ? (this.runReadyByRun[this.selectedRunId] ?? true) : true);
@@ -327,11 +329,10 @@ class RelayStore {
       if (msg.run_id && msg.type === "run.output") {
         const runId = msg.run_id;
         const raw = dataString(msg, "text") ?? "";
-        const text = sanitizeTerminalOutput(raw);
-        if (text && runId === selectedId) {
+        if (raw && runId === selectedId) {
           if (!outputChanged) { nextOutputByRun = { ...nextOutputByRun }; outputChanged = true; }
           const cur = nextOutputByRun[selectedId] ?? "";
-          nextOutputByRun[selectedId] = truncateTail(applyTerminalEdits(cur, text), 200_000);
+          nextOutputByRun[selectedId] = truncateTail(appendTerminalChunk(cur, raw), 200_000);
         }
       }
       if (msg.run_id) {
@@ -411,7 +412,7 @@ class RelayStore {
       if (seq > cur) this.#maxSeqByRun[env.run_id] = seq;
     }
     if (env.type === "run.output") {
-      return { key: `${env.ts}:run.output:${env.seq ?? uid()}`, ts: env.ts, role: "assistant", kind: env.type, actor: dataString(env, "actor"), seq, text: sanitizeTerminalOutput(dataString(env, "text") ?? ""), data: env.data };
+      return { key: `${env.ts}:run.output:${env.seq ?? uid()}`, ts: env.ts, role: "assistant", kind: env.type, actor: dataString(env, "actor"), seq, text: appendTerminalChunk("", dataString(env, "text") ?? ""), data: env.data };
     }
     if (env.type === "run.input") {
       return { key: `${env.ts}:run.input:${dataString(env, "input_id") ?? uid()}`, ts: env.ts, role: "user", kind: env.type, actor: dataString(env, "actor"), seq, text: dataString(env, "text_redacted") ?? "", data: env.data };
@@ -532,7 +533,7 @@ class RelayStore {
         key: String(m.id), ts: m.ts, role: m.role === "assistant" || m.role === "user" ? m.role : "system",
         kind: m.kind, actor: m.actor, request_id: m.request_id,
         seq: typeof m.seq === "number" ? m.seq : null,
-        text: m.kind === "run.output" ? sanitizeTerminalOutput(m.text) : m.text, data: m.data,
+        text: m.kind === "run.output" ? appendTerminalChunk("", m.text) : m.text, data: m.data,
       })) as ChatMessage[];
       for (const m of mapped) {
         if (typeof m.seq === "number") {
@@ -573,7 +574,7 @@ class RelayStore {
         fresh.push({
           key: String(m.id), ts: m.ts, role: m.role === "assistant" || m.role === "user" ? m.role : "system",
           kind: m.kind, actor: m.actor, request_id: m.request_id, seq,
-          text: m.kind === "run.output" ? sanitizeTerminalOutput(m.text) : m.text, data: m.data,
+          text: m.kind === "run.output" ? appendTerminalChunk("", m.text) : m.text, data: m.data,
         });
       }
       if (fresh.length > 0) {

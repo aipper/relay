@@ -116,6 +116,68 @@ describe("reduceToBlocks run.output", () => {
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ type: "markdown", text: "hello world" });
   });
+
+  it("includeOutputInEvents=false 时事件视图隐藏非重要输出（WEB-061）", () => {
+    const msgs = [m({ kind: "run.output", text: "hello world", role: "assistant" })];
+    const out = reduceToBlocks(msgs, { runTool: "opencode", pinnedRequestId: null, includeOutputInEvents: false });
+    expect(out).toHaveLength(0);
+  });
+
+  it("includeOutputInEvents=false 仍保留重要输出", () => {
+    const msgs = [m({ kind: "run.output", text: "fatal error boom", role: "assistant" })];
+    const out = reduceToBlocks(msgs, { runTool: "opencode", pinnedRequestId: null, includeOutputInEvents: false });
+    expect(out).toHaveLength(1);
+  });
+
+  it("prompt 形态的重要错误帧不得被 strip 丢弃（F-2）", () => {
+    const msgs = [m({ kind: "run.output", role: "system", text: "fatal: relay-run-host unreachable ❯" })];
+    const out = reduceToBlocks(msgs, { runTool: "opencode", pinnedRequestId: null, includeOutputInEvents: false });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.type).toBe("markdown");
+  });
+
+  it("混合心跳帧合并不吞真实内容", () => {
+    const prompt = "relay-run-abc123 in ~/proj ❯";
+    const msgs = [
+      m({ kind: "run.output", text: "analysis A\n", role: "assistant" }),
+      m({ kind: "run.output", text: `${prompt}\nstatus ok\n`, role: "assistant" }),
+      m({ kind: "run.output", text: "analysis B", role: "assistant" }),
+    ];
+    const out = reduceToBlocks(msgs, { runTool: "opencode", pinnedRequestId: null });
+    expect(out).toHaveLength(1);
+    const text = out[0]!.type === "markdown" ? out[0]!.text : "";
+    expect(text).toContain("analysis A");
+    expect(text).toContain("status ok");
+    expect(text).toContain("analysis B");
+    expect(text).not.toContain("❯");
+  });
+
+  it("空闲 prompt run.output 被丢弃（PROB-001/WEB-061）", () => {
+    const prompt = "relay-run-abc123 in ~/proj on main ❯";
+    const onlyPrompt = reduceToBlocks(
+      [m({ kind: "run.output", text: prompt, role: "assistant" })],
+      { runTool: "opencode", pinnedRequestId: null },
+    );
+    expect(onlyPrompt).toHaveLength(0);
+
+    const mixed = reduceToBlocks(
+      [m({ kind: "run.output", text: `analysis line\n${prompt}\nmore output`, role: "assistant" })],
+      { runTool: "opencode", pinnedRequestId: null },
+    );
+    expect(mixed).toHaveLength(1);
+    expect(mixed[0]).toMatchObject({ type: "markdown", text: "analysis line\nmore output" });
+  });
+
+  it("prompt 心跳不污染已合并块", () => {
+    const prompt = "relay-run-abc123 in ~/proj ❯";
+    const msgs = [
+      m({ kind: "run.output", text: "analysis line", role: "assistant" }),
+      m({ kind: "run.output", text: prompt, role: "assistant" }),
+    ];
+    const out = reduceToBlocks(msgs, { runTool: "opencode", pinnedRequestId: null });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ type: "markdown", text: "analysis line" });
+  });
 });
 
 describe("reduceToBlocks pinned + label", () => {

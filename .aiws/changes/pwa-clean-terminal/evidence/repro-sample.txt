@@ -1,0 +1,36 @@
+# Evidence: pwa-clean-terminal Phase A 复现样本
+
+日期：2026-09-18
+来源：proposal“现状与问题” + `.aiws/tmp/bkmarks-pwa-fieldtest-2026-09-18.md` §2（run-6f2b3d74 空闲 shell）
+
+## 症状
+
+opencode 分析会话跑完变空闲 shell 后，会话视图刷出约 10 行重复 starship prompt：
+
+```
+relay-run-6f2b3d74 in … linux 2026-09-18 10:59 ❯
+relay-run-6f2b3d74 in … linux 2026-09-18 10:59 ❯
+…（约 10 行）
+```
+
+## 到达形态（三种 chunk 形态）
+
+1. `\r\n<全文prompt>` 独立 chunk 到达（最常见心跳）
+2. 孤立 `\r` 单独成 chunk，随后 `<全文prompt>` 到达（跨 chunk）
+3. `\n<全文prompt>` 独立 chunk 到达
+
+## 根因（已实证）
+
+生产管线（`relay-store.svelte.ts #flushWsQueue`）旧顺序：
+
+```
+text = sanitizeTerminalOutput(raw)   // 先把 \r\n 归一化为 \n，\r 语义丢失
+next = applyTerminalEdits(cur, text) // 只折叠行内 \r，看不到 \n，只能追加
+```
+
+`applyTerminalEdits` 旧实现对不含 `\r`/`\b` 的 chunk 直接 `existing + chunk`，
+三种形态全部逐行追加 → prompt 无限堆积。
+
+复现单测（修复前 2 红）：`web/src/lib/stores/clean-terminal.test.ts`
+- `\r\n 全文 prompt 重绘应折叠为一行` → 红（堆积 4 行）
+- `连续相同 prompt 行应折叠` → 红（堆积 3 行）

@@ -1,7 +1,7 @@
 ---
 title: AI_WORKSPACE.md（工作区说明）
 created: '2026-07-30T06:32:19.859Z'
-updated: '2026-07-30T06:32:19.859Z'
+updated: '2026-09-19T16:58:22.037Z'
 summary: 本段由用户维护； 不会改动本段（建议把“可变参数”都放在这里）。
 tags:
   - seed:ai-workspace
@@ -29,6 +29,11 @@ _Source: `AI_WORKSPACE.md`_
 - base_url: "http://127.0.0.1:8080"
 - health_path: "/health"
 - log_path: ".agentdocs/tmp/server-test/app.log"
+
+- web_dir: ./web
+- start_cmd: bash scripts/dev-up.sh --port 8790 --no-build --keep-tmp
+- health_check: curl --noproxy=* http://127.0.0.1:8790/health
+- playwright_test_cmd: cd web && ./node_modules/.bin/playwright test
 
 - environment: "test"
 - base_url_allowlist:

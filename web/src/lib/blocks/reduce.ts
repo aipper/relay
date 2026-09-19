@@ -1,4 +1,5 @@
 import type { ChatMessageLike, MarkdownBlock, ToolPairBlock, UiBlock } from "./types";
+import { mergeOutputFrames, stripPromptOnlyLines } from "../stores/utils";
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === "object";
@@ -32,6 +33,7 @@ export type ReduceToBlocksOptions = {
   runTool: string;
   pinnedRequestId: string | null;
   outputMode?: "log" | "tui";
+  includeOutputInEvents?: boolean;
 };
 
 function isImportantRunOutput(m: ChatMessageLike): boolean {
@@ -65,7 +67,7 @@ function isImportantRunOutput(m: ChatMessageLike): boolean {
 }
 
 export function reduceToBlocks(msgs: ChatMessageLike[], opts: ReduceToBlocksOptions): UiBlock[] {
-  const includeOutputInEvents = opts.runTool === "opencode" || opts.outputMode === "log";
+  const includeOutputInEvents = opts.includeOutputInEvents ?? (opts.outputMode === "log" || opts.runTool === "opencode");
   const out: UiBlock[] = [];
   const pinnedReqId = opts.pinnedRequestId || null;
 
@@ -126,11 +128,44 @@ export function reduceToBlocks(msgs: ChatMessageLike[], opts: ReduceToBlocksOpti
     }
 
     if (m.kind === "run.output" && m.role === "assistant") {
+      const cleaned = stripPromptOnlyLines(m.text ?? "");
+      if (cleaned.trim() === "" && !isImportantRunOutput(m)) continue;
       const prev = out[out.length - 1];
       if (prev?.type === "markdown" && prev.kind === "run.output" && prev.role === "assistant") {
-        (prev as MarkdownBlock).text = `${(prev as MarkdownBlock).text ?? ""}${m.text ?? ""}`;
+        (prev as MarkdownBlock).text = mergeOutputFrames((prev as MarkdownBlock).text ?? "", cleaned);
         continue;
       }
+      const mb: MarkdownBlock = {
+        type: "markdown",
+        id: `msg:${m.key}`,
+        ts: m.ts,
+        role: m.role,
+        kind: m.kind,
+        actor: m.actor ?? null,
+        request_id: m.request_id ?? null,
+        text: cleaned,
+        data: m.data,
+      };
+      out.push(mb);
+      continue;
+    }
+
+    if (m.kind === "run.output") {
+      const cleaned = stripPromptOnlyLines(m.text ?? "");
+      if (cleaned.trim() === "" && !isImportantRunOutput(m)) continue;
+      const mb: MarkdownBlock = {
+        type: "markdown",
+        id: `msg:${m.key}`,
+        ts: m.ts,
+        role: m.role,
+        kind: m.kind,
+        actor: m.actor ?? null,
+        request_id: m.request_id ?? null,
+        text: cleaned,
+        data: m.data,
+      };
+      out.push(mb);
+      continue;
     }
 
     const mb: MarkdownBlock = {

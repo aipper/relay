@@ -1,40 +1,12 @@
 memories:
-  rule://ai-project:
-    title: AI_PROJECT.md（项目规则 / 约束真值）
-    domain: rule
-    path: rule/ai-project.md
-    created: '2026-07-30T06:32:19.840Z'
-    updated: '2026-07-30T06:32:19.841Z'
-    tags:
-      - seed:ai-project
-    summary: '<!-- AIWSMANAGEDBEGIN:ai-project:core --> <!-- AIPROJECTVERSION: 2 -->'
-  project://requirement:
-    title: relay — REQUIREMENTS
-    domain: project
-    path: project/requirement.md
-    created: '2026-07-30T06:32:19.851Z'
-    updated: '2026-07-30T06:32:19.852Z'
-    tags:
-      - seed:requirement
-    summary: <!-- AIWSMANAGEDBEGIN:requirements:contract --> 本文件是工作区需求的唯一真值来源。AI 在制定计划与执行测试时必须以此为准。
-  project://ai-workspace:
-    title: AI_WORKSPACE.md（工作区说明）
-    domain: project
-    path: project/ai-workspace.md
-    created: '2026-07-30T06:32:19.859Z'
-    updated: '2026-07-30T06:32:19.859Z'
-    tags:
-      - seed:ai-workspace
-    summary: 本段由用户维护； 不会改动本段（建议把“可变参数”都放在这里）。
-  rule://agents:
-    title: Repository Guidelines
-    domain: rule
-    path: rule/agents.md
-    created: '2026-07-30T06:32:19.864Z'
-    updated: '2026-07-30T06:32:19.864Z'
-    tags:
-      - seed:agents
-    summary: <!-- AIWSMANAGEDBEGIN:agents --> 本仓库启用 AIWS（AI Workspace）约定。真值文件（按优先读取）： 1) （规则/边界）→ 2) （需求与验收真值）→ 3) （运行/测试入口真值）
+  general://architecture:
+    title: Architecture
+    domain: general
+    path: architecture.md
+    created: '2026-09-19T16:58:26.642Z'
+    updated: '2026-09-19T16:58:26.643Z'
+    tags: []
+    summary: 目标：记录“模块关系与关键边界”，让新的会话可以快速对齐代码布局。
   change://2026-03-14-17-36-28-golutra-analysis:
     title: 'Plan: Golutra 优点分析与 Relay 优化借鉴'
     domain: change
@@ -79,17 +51,6 @@ memories:
     summary: >-
       - ChangeID: opencode-pwa-focus - ReqID: WEB-073 - AdditionalReqIDs: WEB-074, WEB-075, HST-022 - ContractRow:
       ReqID=WEB-073, ReqID=WEB-074, ReqID=WEB-075, ReqID=HST-022 - PlanFile: plan/2026-03-1911...
-  change://2026-04-13-pwa-session-ops:
-    title: 'Plan: PWA Session Operations'
-    domain: change
-    path: change/2026-04-13-pwa-session-ops.md
-    created: '2026-07-30T06:32:19.887Z'
-    updated: '2026-07-30T06:32:19.887Z'
-    tags:
-      - seed:plan
-    summary: >-
-      - ChangeID = pwa-session-ops - ReqID = WEB-073 - ContractRow = WEB-073 - PlanFile =
-      plan/2026-04-13-pwa-session-ops.md - Evidence_Path = .agentdocs/tmp/playwright-session-
   change://2026-04-13-14-30-00-mobile-pwa-interaction-fix:
     title: 'Plan: mobile-pwa-fix'
     domain: change
@@ -101,6 +62,81 @@ memories:
     summary: >-
       - ChangeID: mobile-pwa-fix - PlanFile: plan/2026-04-1314-30-00-mobile-pwa-interaction-fix.md - EvidencePath:
       changes/mobile-pwa-fix/ - ContractRow: N/A - ReqID: N/A - Problem_ID: N/A
+  change://2026-04-13-pwa-session-ops:
+    title: 'Plan: PWA Session Operations'
+    domain: change
+    path: change/2026-04-13-pwa-session-ops.md
+    created: '2026-07-30T06:32:19.887Z'
+    updated: '2026-07-30T06:32:19.887Z'
+    tags:
+      - seed:plan
+    summary: >-
+      - ChangeID = pwa-session-ops - ReqID = WEB-073 - ContractRow = WEB-073 - PlanFile =
+      plan/2026-04-13-pwa-session-ops.md - Evidence_Path = .agentdocs/tmp/playwright-session-
+  change://2026-09-17-11-04-38-paseo-absorb:
+    title: 'Plan: 吸收 paseo 回显与指令设计（全序列）'
+    domain: change
+    path: change/2026-09-17-11-04-38-paseo-absorb.md
+    created: '2026-09-19T16:58:22.057Z'
+    updated: '2026-09-19T16:58:22.057Z'
+    tags:
+      - seed:plan
+    summary: >-
+      ChangeID: paseo-absorb-v1 ReqID: PAS-000 ProblemID: 无（ 目录不存在，未建问题工件） ContractRow: PAS-000, PAS-001, PAS-002,
+      PAS-003, PAS-004 PlanFile: .aiws/plan/2026-09-1711-04-38-paseo-absorb.md Evidence_Path: ...
+  change://2026-09-17-17-20-56-pwa-e2e-green:
+    title: 'Plan: PWA e2e 套件全绿（修 30 个预置失败）'
+    domain: change
+    path: change/2026-09-17-17-20-56-pwa-e2e-green.md
+    created: '2026-09-19T16:58:22.062Z'
+    updated: '2026-09-19T16:58:22.063Z'
+    tags:
+      - seed:plan
+    summary: >-
+      ChangeID: pwa-e2e-green ReqID: PWA-E2E-001 ProblemID: PWA-E2E-001 ContractRow: ReqID=PWA-E2E-001,
+      ProblemID=PWA-E2E-001 PlanFile: .aiws/plan/2026-09-1717-20-56-pwa-e2e-green.md EvidencePath: .aiws/...
+  change://2026-09-17-18-25-00-web-unit-vitest:
+    title: 'Plan: web 前端 vitest 单测基建 + 首批用例'
+    domain: change
+    path: change/2026-09-17-18-25-00-web-unit-vitest.md
+    created: '2026-09-19T16:58:22.067Z'
+    updated: '2026-09-19T16:58:22.067Z'
+    tags:
+      - seed:plan
+    summary: >-
+      - ChangeID: web-unit-vitest - ReqID: WEB-UNIT-001 - ContractRow: WEB-UNIT-001 - PlanFile:
+      .aiws/plan/2026-09-1718-25-00-web-unit-vitest.md - EvidencePath: .aiws/changes/web-unit-vitest/evidence/ - ...
+  change://2026-09-17-19-10-00-web-unit-blocks:
+    title: 'plan: web-unit-blocks（blocks 单测覆盖）'
+    domain: change
+    path: change/2026-09-17-19-10-00-web-unit-blocks.md
+    created: '2026-09-19T16:58:22.071Z'
+    updated: '2026-09-19T16:58:22.071Z'
+    tags:
+      - seed:plan
+    summary: >-
+      ChangeID: web-unit-blocks ReqID: WEB-UNIT-002 ProblemID: PWA-UNIT-002 ContractRow: ReqID=WEB-UNIT-002,
+      ProblemID=PWA-UNIT-002 PlanFile: .aiws/plan/2026-09-1719-10-00-web-unit-blocks.md EvidencePath...
+  change://2026-09-17-19-40-00-web-unit-more:
+    title: 'plan: web-unit-more（stores/utils 剩余纯函数单测）'
+    domain: change
+    path: change/2026-09-17-19-40-00-web-unit-more.md
+    created: '2026-09-19T16:58:22.075Z'
+    updated: '2026-09-19T16:58:22.076Z'
+    tags:
+      - seed:plan
+    summary: >-
+      ChangeID: web-unit-more ReqID: WEB-UNIT-003 ProblemID: PWA-UNIT-003 ContractRow: WEB-UNIT-003, PWA-UNIT-003
+      PlanFile: .aiws/plan/2026-09-1719-40-00-web-unit-more.md EvidencePath: .aiws/changes/web-...
+  change://2026-09-18-11-15-00-pwa-clean-terminal:
+    title: 'Plan: pwa-clean-terminal（PWA 会话终端干净化）'
+    domain: change
+    path: change/2026-09-18-11-15-00-pwa-clean-terminal.md
+    created: '2026-09-19T16:58:22.080Z'
+    updated: '2026-09-19T16:58:22.080Z'
+    tags:
+      - seed:plan
+    summary: '- 日期：2026-09-18 - 复杂度：medium（前端 3 文件 + 单测 + 浏览器验证；后端不动） - ChangeType: frontend-logic - 步骤数：10 步，每步 ≤3 原子操作'
   change://20260413-pwa-playwright-intake-intake:
     title: 'Intake: Playwright Testing & PWA Capability Assessment'
     domain: change
@@ -121,3 +157,73 @@ memories:
     summary: >-
       - ChangeID: hapi-actionable-cards - ReqID: WEB-062 - ContractRow(s): ReqID=WEB-062, ReqID=WEB-063, ReqID=WEB-064,
       ReqID=SRV-020, ReqID=HST-020 - PlanFile: plan/hapi-actionable-cards.md - EvidencePa...
+  decision://pwa-clean-terminal:
+    title: Pwa Clean Terminal
+    domain: decision
+    path: decision/pwa-clean-terminal.md
+    created: '2026-09-19T16:58:03.476Z'
+    updated: '2026-09-19T16:58:03.477Z'
+    tags: []
+    summary: >-
+      PWA空闲prompt刷屏修复: web侧reduceToBlocks经stripPromptOnlyLines去prompt行(utils新增helper,终端行为不变);
+      F-1收紧isPromptLike(行首锚定,去裸#/%/$), F-2 important帧永不丢; unit 96过/build过/E2E 51过; 范围web/src/lib 4文件+csv, 无server/h...
+  general://implementation-plan:
+    title: Implementation Plan
+    domain: general
+    path: implementation-plan.md
+    created: '2026-09-19T16:58:26.661Z'
+    updated: '2026-09-19T16:58:26.661Z'
+    tags: []
+    summary: 目标：把需求拆成可验证的小步（每步都有验证命令与期望结果）。
+  general://progress:
+    title: Progress
+    domain: general
+    path: progress.md
+    created: '2026-09-19T16:58:26.662Z'
+    updated: '2026-09-19T16:58:26.662Z'
+    tags: []
+    summary: 每次完成一个可验证小步就追加一条：
+  project://ai-workspace:
+    title: AI_WORKSPACE.md（工作区说明）
+    domain: project
+    path: project/ai-workspace.md
+    created: '2026-07-30T06:32:19.859Z'
+    updated: '2026-09-19T16:58:22.037Z'
+    tags:
+      - seed:ai-workspace
+    summary: 本段由用户维护； 不会改动本段（建议把“可变参数”都放在这里）。
+  project://requirement:
+    title: relay — REQUIREMENTS
+    domain: project
+    path: project/requirement.md
+    created: '2026-07-30T06:32:19.851Z'
+    updated: '2026-07-30T06:32:19.852Z'
+    tags:
+      - seed:requirement
+    summary: <!-- AIWSMANAGEDBEGIN:requirements:contract --> 本文件是工作区需求的唯一真值来源。AI 在制定计划与执行测试时必须以此为准。
+  rule://agents:
+    title: Repository Guidelines
+    domain: rule
+    path: rule/agents.md
+    created: '2026-07-30T06:32:19.864Z'
+    updated: '2026-07-30T06:32:19.864Z'
+    tags:
+      - seed:agents
+    summary: <!-- AIWSMANAGEDBEGIN:agents --> 本仓库启用 AIWS（AI Workspace）约定。真值文件（按优先读取）： 1) （规则/边界）→ 2) （需求与验收真值）→ 3) （运行/测试入口真值）
+  rule://ai-project:
+    title: AI_PROJECT.md（项目规则 / 约束真值）
+    domain: rule
+    path: rule/ai-project.md
+    created: '2026-07-30T06:32:19.840Z'
+    updated: '2026-07-30T06:32:19.841Z'
+    tags:
+      - seed:ai-project
+    summary: '<!-- AIWSMANAGEDBEGIN:ai-project:core --> <!-- AIPROJECTVERSION: 2 -->'
+  general://tech-stack:
+    title: Tech Stack
+    domain: general
+    path: tech-stack.md
+    created: '2026-09-19T16:58:26.666Z'
+    updated: '2026-09-19T16:58:26.666Z'
+    tags: []
+    summary: 填写原则：只写“确实在用且影响决策”的信息，避免长篇大论。
