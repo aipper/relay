@@ -77,8 +77,8 @@ memories:
     title: 'Plan: 吸收 paseo 回显与指令设计（全序列）'
     domain: change
     path: change/2026-09-17-11-04-38-paseo-absorb.md
-    created: '2026-09-19T16:58:22.057Z'
-    updated: '2026-09-19T16:58:22.057Z'
+    created: '2026-09-20T10:34:07.965Z'
+    updated: '2026-09-20T10:34:07.966Z'
     tags:
       - seed:plan
     summary: >-
@@ -88,8 +88,8 @@ memories:
     title: 'Plan: PWA e2e 套件全绿（修 30 个预置失败）'
     domain: change
     path: change/2026-09-17-17-20-56-pwa-e2e-green.md
-    created: '2026-09-19T16:58:22.062Z'
-    updated: '2026-09-19T16:58:22.063Z'
+    created: '2026-09-20T10:34:07.976Z'
+    updated: '2026-09-20T10:34:07.976Z'
     tags:
       - seed:plan
     summary: >-
@@ -99,8 +99,8 @@ memories:
     title: 'Plan: web 前端 vitest 单测基建 + 首批用例'
     domain: change
     path: change/2026-09-17-18-25-00-web-unit-vitest.md
-    created: '2026-09-19T16:58:22.067Z'
-    updated: '2026-09-19T16:58:22.067Z'
+    created: '2026-09-20T10:34:07.987Z'
+    updated: '2026-09-20T10:34:07.987Z'
     tags:
       - seed:plan
     summary: >-
@@ -110,8 +110,8 @@ memories:
     title: 'plan: web-unit-blocks（blocks 单测覆盖）'
     domain: change
     path: change/2026-09-17-19-10-00-web-unit-blocks.md
-    created: '2026-09-19T16:58:22.071Z'
-    updated: '2026-09-19T16:58:22.071Z'
+    created: '2026-09-20T10:34:07.996Z'
+    updated: '2026-09-20T10:34:07.996Z'
     tags:
       - seed:plan
     summary: >-
@@ -121,8 +121,8 @@ memories:
     title: 'plan: web-unit-more（stores/utils 剩余纯函数单测）'
     domain: change
     path: change/2026-09-17-19-40-00-web-unit-more.md
-    created: '2026-09-19T16:58:22.075Z'
-    updated: '2026-09-19T16:58:22.076Z'
+    created: '2026-09-20T10:34:08.007Z'
+    updated: '2026-09-20T10:34:08.007Z'
     tags:
       - seed:plan
     summary: >-
@@ -132,8 +132,8 @@ memories:
     title: 'Plan: pwa-clean-terminal（PWA 会话终端干净化）'
     domain: change
     path: change/2026-09-18-11-15-00-pwa-clean-terminal.md
-    created: '2026-09-19T16:58:22.080Z'
-    updated: '2026-09-19T16:58:22.080Z'
+    created: '2026-09-20T10:34:08.020Z'
+    updated: '2026-09-20T10:34:08.020Z'
     tags:
       - seed:plan
     summary: '- 日期：2026-09-18 - 复杂度：medium（前端 3 文件 + 单测 + 浏览器验证；后端不动） - ChangeType: frontend-logic - 步骤数：10 步，每步 ≤3 原子操作'
@@ -141,13 +141,33 @@ memories:
     title: 'Plan: pwa-prompt-filter-v2'
     domain: change
     path: change/2026-09-20-11-40-00-pwa-prompt-filter-v2.md
-    created: '2026-09-20T03:47:14.064Z'
-    updated: '2026-09-20T03:47:14.065Z'
+    created: '2026-09-20T10:34:08.025Z'
+    updated: '2026-09-20T10:34:08.025Z'
     tags:
       - seed:plan
     summary: >-
       - ChangeID: pwa-prompt-filter-v2 - ProblemID: PROB-001 - ContractRow: ProblemID=PROB-001 - PlanFile:
       .aiws/plan/2026-09-2011-40-00-pwa-prompt-filter-v2.md - EvidencePath: .aiws/changes/pwa-prompt-f...
+  change://2026-09-20-14-40-23-opencode-serve-sdk-intake:
+    title: Intake — opencode 走 serve + SDK 结构化（frozen）
+    domain: change
+    path: change/2026-09-20-14-40-23-opencode-serve-sdk-intake.md
+    created: '2026-09-20T10:34:08.031Z'
+    updated: '2026-09-20T10:34:08.031Z'
+    tags:
+      - seed:plan
+    summary: '- ChangeID: - ReqID: HST-023（后补合同行） / Problem_ID: PROB-001（PWA 空闲 prompt 刷屏根因级修复） - Ready for ws-plan: yes'
+  change://2026-09-20-14-51-18-opencode-serve-sdk:
+    title: 'Plan: opencode serve + SDK structured (opencode-serve-sdk)'
+    domain: change
+    path: change/2026-09-20-14-51-18-opencode-serve-sdk.md
+    created: '2026-09-20T10:34:08.035Z'
+    updated: '2026-09-20T10:34:08.035Z'
+    tags:
+      - seed:plan
+    summary: >-
+      - ChangeID: opencode-serve-sdk - ReqID: HST-023 - ProblemID: PROB-001 - ContractRow: HST-023
+      (.aiws/requirements/requirements-issues.csv) - PlanFile: .aiws/plan/2026-09-2014-51-18-opencode-serve-sd...
   change://20260413-pwa-playwright-intake-intake:
     title: 'Intake: Playwright Testing & PWA Capability Assessment'
     domain: change
@@ -168,26 +188,16 @@ memories:
     summary: >-
       - ChangeID: hapi-actionable-cards - ReqID: WEB-062 - ContractRow(s): ReqID=WEB-062, ReqID=WEB-063, ReqID=WEB-064,
       ReqID=SRV-020, ReqID=HST-020 - PlanFile: plan/hapi-actionable-cards.md - EvidencePa...
-  decision://pwa-clean-terminal:
-    title: Pwa Clean Terminal
+  decision://opencode-serve-sdk:
+    title: Opencode Serve Sdk
     domain: decision
-    path: decision/pwa-clean-terminal.md
-    created: '2026-09-19T16:58:03.476Z'
-    updated: '2026-09-19T16:58:03.477Z'
+    path: decision/opencode-serve-sdk.md
+    created: '2026-09-20T10:34:07.669Z'
+    updated: '2026-09-20T10:34:07.670Z'
     tags: []
     summary: >-
-      PWA空闲prompt刷屏修复: web侧reduceToBlocks经stripPromptOnlyLines去prompt行(utils新增helper,终端行为不变);
-      F-1收紧isPromptLike(行首锚定,去裸#/%/$), F-2 important帧永不丢; unit 96过/build过/E2E 51过; 范围web/src/lib 4文件+csv, 无server/h...
-  decision://pwa-prompt-filter-v2:
-    title: Pwa Prompt Filter V2
-    domain: decision
-    path: decision/pwa-prompt-filter-v2.md
-    created: '2026-09-20T03:47:20.563Z'
-    updated: '2026-09-20T03:47:20.564Z'
-    tags: []
-    summary: >-
-      PROB-001后续修复：isPromptLike v1行首锚定漏掉真实starship
-      prompt行中relay-run形态；v2规则=行内relay-run-uuid+字形/日期时间才判prompt，裸子串引用永不命中(F-1锁)；改动web/src/lib/stores/utils.ts+clean-terminal.test.ts(+4用例)，单测100过，build成功，双审查无...
+      hostd自托管opencode serve常驻进程+SSET映射替代逐prompt短进程(HST-023/PROB-001); PTY仅RELAYOPENCODEMODE=tui回退; 审批主POST
+      /permission/:id/reply; W2/W4中断语义已修; test 25过
   general://implementation-plan:
     title: Implementation Plan
     domain: general
@@ -218,7 +228,7 @@ memories:
     domain: project
     path: project/requirement.md
     created: '2026-07-30T06:32:19.851Z'
-    updated: '2026-07-30T06:32:19.852Z'
+    updated: '2026-09-20T10:34:07.941Z'
     tags:
       - seed:requirement
     summary: <!-- AIWSMANAGEDBEGIN:requirements:contract --> 本文件是工作区需求的唯一真值来源。AI 在制定计划与执行测试时必须以此为准。
