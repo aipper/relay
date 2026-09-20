@@ -238,6 +238,13 @@
         - `signal=term|kill`：结束 run 并发出 `run.exited`。
     - `tui`：按 PTY 方式启动（类似直接在终端里运行 opencode），输出以 xterm.js 渲染为主。
     - 二进制路径解析：支持 `RELAY_OPENCODE_BIN=/path/to/opencode` 与 shims 的 `~/.relay/bin-map.json`。
+  - OpenCode 运行模式（serve 常驻，默认结构化路径，HST-023）：
+    - hostd 自行拉起并托管 `opencode serve` 常驻进程（默认结构化路径）：懒启动、经 `/global/health` 探活、崩溃后自动重拉、随 run 启停。
+    - 订阅 `GET /event` SSE 并映射到现有事件包络：文本类事件 → `run.output`；工具类事件 → `tool.call`/`tool.result`；`permission.asked` → `run.permission_requested`；会话状态类 → 对应状态事件；未知事件忽略。
+    - 发消息走 `POST /session/:id/prompt_async`；审批走 `POST /permission/:id/reply`（legacy `POST /session/:id/permissions/:id` 仅 404 回退）；中断走 `POST /session/:id/abort`。
+    - 一次性 `opencode run` 短进程路径已移除；PTY 仅保留为 `RELAY_OPENCODE_MODE=tui` 回退路径。
+    - server/web 无需变更：事件形状复用现有包络，spool/ack/coalescer 与事件视图渲染逻辑不变；`opencode_session_id` 沿用现有元数据字段。
+    - serve 认证口令仅经环境变量（如 `OPENCODE_SERVER_PASSWORD`）注入，不入 git、不写盘、不打日志。
 - 事件 spooling 与重放：
   - 将待发送事件持久化到本地 SQLite spool DB。
   - 断线后重连时重放未送达事件。

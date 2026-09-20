@@ -89,3 +89,22 @@ curl --unix-socket /tmp/relay-hostd.sock \
 curl --unix-socket /tmp/relay-hostd.sock \
   "http://localhost/runs/<run_id>/git/diff?path=src/main.rs"
 ```
+
+## opencode serve mode (default)
+
+`opencode` runs use a hostd-managed `opencode serve` process by default. hostd keeps
+one shared serve instance (auto port on `127.0.0.1`), creates one serve session per
+run, and maps SSE events to the existing envelope shapes (`run.output`, `tool.call`,
+`tool.result`, `run.permission_requested`). The one-shot `opencode run` path was
+removed; the PTY/TUI path stays as fallback.
+
+```sh
+RELAY_OPENCODE_MODE=serve  # default (also: structured, json)
+RELAY_OPENCODE_MODE=tui    # PTY fallback (or: pty)
+```
+
+Related env: `RELAY_OPENCODE_BIN`, `OPENCODE_SERVER_PASSWORD` (serve auth, never
+logged), `RELAY_OPENCODE_SERVE_PORT` (0 = auto), `RELAY_OPENCODE_SERVE_HOST`
+(default `127.0.0.1`), `RELAY_OPENCODE_SERVE_HEALTH_MS`,
+`RELAY_OPENCODE_SERVE_START_TIMEOUT_MS`, `RELAY_OPENCODE_PERMISSION_MODE`
+(`inherit` disables the non-TTY allow-all default).

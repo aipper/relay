@@ -1,5 +1,8 @@
 # Requirements Changelog
 
+## 2026-09-20
+- HST-023：hostd 自行托管 `opencode serve` 常驻进程（懒启动、`/global/health` 探活、崩溃重拉）作为默认结构化路径；SSE 事件映射到现有 `run.output`/`tool.call`/`tool.result`/`run.permission_requested` 包络；移除一次性 `opencode run` 短进程路径；PTY 仅保留为 `RELAY_OPENCODE_MODE=tui` 回退；server/web 无变更。
+
 ## 2026-03-18
 - Clarify messages API supports `include_output=false` so event/card views can suppress bulk `run.output` history.
 - Clarify TUI sessions must not stream bulk `run.output` into the event view by default; output subscription belongs to terminal/output mode unless explicitly needed.

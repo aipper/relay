@@ -1,6 +1,7 @@
 mod config;
 mod fs_git;
 mod local_api;
+mod opencode_serve;
 mod run_manager;
 mod runners;
 mod spool;

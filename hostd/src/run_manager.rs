@@ -6,8 +6,6 @@ use relay_protocol::{PermissionAction, PermissionActionBehavior, WsEnvelope, red
 use serde_json::Value as JsonValue;
 use serde_json::json;
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
 use std::{
     collections::HashMap,
     collections::HashSet,
@@ -15,7 +13,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         Arc, Mutex as StdMutex,
-        atomic::{AtomicBool, AtomicI64, Ordering},
+        atomic::{AtomicI64, Ordering},
     },
     time::Duration,
 };
@@ -175,96 +173,6 @@ fn validate_opencode_structured_model(model: Option<&str>) -> anyhow::Result<()>
     Ok(())
 }
 
-fn opencode_structured_config_value(model_override: Option<&str>) -> anyhow::Result<JsonValue> {
-    let mut value =
-        parse_opencode_global_config()?.unwrap_or_else(|| json!({ "share": "disabled" }));
-    let map = value
-        .as_object_mut()
-        .context("opencode config must be a JSON object")?;
-    map.insert(
-        "share".to_string(),
-        JsonValue::String("disabled".to_string()),
-    );
-    map.remove("plugin");
-    if let Some(model_override) = model_override.map(str::trim).filter(|s| !s.is_empty()) {
-        map.insert(
-            "model".to_string(),
-            JsonValue::String(model_override.to_string()),
-        );
-    }
-    Ok(value)
-}
-
-struct TempOpencodeConfigHome {
-    path: std::path::PathBuf,
-}
-
-fn resolve_opencode_structured_bin(bin: &str) -> String {
-    let candidate = if bin.contains('/') {
-        Some(std::path::PathBuf::from(bin))
-    } else {
-        crate::runners::find_path_in_path(bin)
-    };
-    let Some(candidate) = candidate else {
-        return bin.to_string();
-    };
-
-    let Ok(meta) = fs::symlink_metadata(&candidate) else {
-        return bin.to_string();
-    };
-    if !meta.file_type().is_symlink() {
-        return bin.to_string();
-    }
-
-    let resolved = candidate.canonicalize().unwrap_or(candidate.clone());
-    let Ok(body) = fs::read_to_string(&resolved) else {
-        return bin.to_string();
-    };
-    if !body.contains("const cached = path.join(scriptDir, \".opencode\")") {
-        return bin.to_string();
-    }
-
-    let direct = resolved
-        .parent()
-        .map(|dir| dir.join(".opencode"))
-        .filter(|path| path.is_file());
-    direct
-        .map(|path| path.to_string_lossy().to_string())
-        .unwrap_or_else(|| bin.to_string())
-}
-
-impl TempOpencodeConfigHome {
-    fn create(model_override: Option<&str>) -> anyhow::Result<Self> {
-        let path = std::env::temp_dir().join(format!(
-            "relay-opencode-config-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let opencode_dir = path.join("opencode");
-        fs::create_dir_all(&opencode_dir).with_context(|| {
-            format!(
-                "create temp opencode config dir: {}",
-                opencode_dir.display()
-            )
-        })?;
-        let value = opencode_structured_config_value(model_override)?;
-        let body = serde_json::to_string_pretty(&value).context("encode temp opencode config")?;
-        let config_path = opencode_dir.join("opencode.json");
-        fs::write(&config_path, body)
-            .with_context(|| format!("write temp opencode config: {}", config_path.display()))?;
-        Ok(Self { path })
-    }
-
-    fn path(&self) -> &std::path::Path {
-        &self.path
-    }
-}
-
-impl Drop for TempOpencodeConfigHome {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
 #[derive(Clone)]
 pub struct RunManager {
     host_id: String,
@@ -291,10 +199,9 @@ struct Run {
     codex_mcp: Mutex<Option<CodexMcpState>>,
     codex_rpc_waiters: StdMutex<HashMap<i64, oneshot::Sender<JsonValue>>>,
     codex_call_lock: Mutex<()>,
-    opencode_structured: bool,
+    opencode_serve: bool,
     opencode_session_id: StdMutex<Option<String>>,
-    opencode_active_pid: StdMutex<Option<i32>>,
-    opencode_stop_requested: Mutex<bool>,
+    serve_sse_abort: StdMutex<Option<tokio::task::AbortHandle>>,
     opencode_call_lock: Mutex<()>,
     opencode_model: Option<String>,
     tmux_session: Option<String>,
@@ -310,7 +217,16 @@ struct PendingPermission {
     approve_text: String,
     deny_text: String,
     rpc_request_id: Option<i64>,
+    serve_permission: Option<ServePermissionRequest>,
     actions: Option<Vec<PermissionAction>>,
+}
+
+/// Pending `opencode serve` permission: approving/denying replies over serve
+/// REST instead of writing text to a PTY/stdin.
+#[derive(Clone)]
+struct ServePermissionRequest {
+    session_id: String,
+    permission_id: String,
 }
 
 fn default_permission_actions() -> Vec<PermissionAction> {
@@ -365,26 +281,7 @@ fn emit_run_metadata(
     let _ = events.send(env);
 }
 
-#[cfg(unix)]
-fn signal_opencode_process_group(pid: i32, signal: nix::sys::signal::Signal) -> anyhow::Result<()> {
-    use nix::sys::signal::kill;
-    use nix::unistd::Pid;
-
-    let group_result = kill(Pid::from_raw(-pid), signal);
-    let pid_result = kill(Pid::from_raw(pid), signal);
-    if group_result.is_ok() || pid_result.is_ok() {
-        return Ok(());
-    }
-    if let Err(err) = group_result {
-        anyhow::bail!("signal opencode process group failed: {err}");
-    }
-    if let Err(err) = pid_result {
-        anyhow::bail!("signal opencode pid failed: {err}");
-    }
-    Ok(())
-}
-
-async fn finalize_structured_run_exit(
+async fn finalize_serve_run_exit(
     runs: Arc<RwLock<HashMap<String, Arc<Run>>>>,
     events: broadcast::Sender<WsEnvelope>,
     host_id: String,
@@ -399,11 +296,740 @@ async fn finalize_structured_run_exit(
         return;
     }
 
+    if let Ok(guard) = run.serve_sse_abort.lock()
+        && let Some(handle) = guard.as_ref()
+    {
+        handle.abort();
+    }
+
     let mut env = WsEnvelope::new("run.exited", json!({ "exit_code": exit_code }));
     env.host_id = Some(host_id);
     env.run_id = Some(run.run_id.clone());
     env.seq = Some(run.next_seq());
     let _ = events.send(env);
+}
+
+#[derive(Default)]
+struct ServePumpState {
+    roles: HashMap<String, String>,
+    emitted_parts: HashSet<String>,
+    streamed_parts: HashSet<String>,
+    called_tools: HashSet<String>,
+}
+
+fn serve_stop_error_text(op: &str, err: &anyhow::Error) -> String {
+    format!("opencode {op} failed: {err:#}")
+}
+
+fn serve_emit_output(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    stream: &str,
+    text: String,
+) {
+    if text.is_empty() {
+        return;
+    }
+    let mut env = WsEnvelope::new("run.output", json!({ "stream": stream, "text": text }));
+    env.host_id = Some(host_id.to_string());
+    env.run_id = Some(run.run_id.clone());
+    env.seq = Some(run.next_seq());
+    let _ = events.send(env);
+}
+
+fn serve_emit_tool_call(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    request_id: &str,
+    tool: &str,
+    args: JsonValue,
+) {
+    let mut call = WsEnvelope::new(
+        "tool.call",
+        json!({
+            "request_id": request_id,
+            "tool": tool,
+            "actor": "opencode",
+            "args": args
+        }),
+    );
+    call.host_id = Some(host_id.to_string());
+    call.run_id = Some(run.run_id.clone());
+    call.seq = Some(run.next_seq());
+    let _ = events.send(call);
+}
+
+fn serve_emit_tool_result(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    request_id: &str,
+    tool: &str,
+    ok: bool,
+    payload: JsonValue,
+) {
+    let mut data = serde_json::Map::new();
+    data.insert("request_id".to_string(), json!(request_id));
+    data.insert("tool".to_string(), json!(tool));
+    data.insert("actor".to_string(), json!("opencode"));
+    data.insert("ok".to_string(), json!(ok));
+    if ok {
+        data.insert("result".to_string(), payload);
+    } else {
+        data.insert(
+            "error".to_string(),
+            payload.as_str().map(|s| json!(s)).unwrap_or(payload),
+        );
+    }
+    let mut result = WsEnvelope::new("tool.result", JsonValue::Object(data));
+    result.host_id = Some(host_id.to_string());
+    result.run_id = Some(run.run_id.clone());
+    result.seq = Some(run.next_seq());
+    let _ = events.send(result);
+}
+
+#[derive(Debug, PartialEq)]
+enum ServeToolTransition {
+    Call { call_id: String, tool: String },
+    ResultOk { call_id: String, tool: String },
+    ResultErr { call_id: String, tool: String },
+}
+
+fn serve_tool_part_id(part: &JsonValue) -> String {
+    part.get("callID")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| part.get("id").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .to_string()
+}
+
+fn serve_tool_part_tool(part: &JsonValue) -> String {
+    part.get("tool")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("unknown")
+        .to_string()
+}
+
+fn serve_tool_transitions(part: &JsonValue, already_called: bool) -> Vec<ServeToolTransition> {
+    if part.get("type").and_then(|v| v.as_str()) != Some("tool") {
+        return Vec::new();
+    }
+    let call_id = serve_tool_part_id(part);
+    if call_id.is_empty() {
+        return Vec::new();
+    }
+    let tool = serve_tool_part_tool(part);
+    let status = part
+        .get("state")
+        .and_then(|s| s.get("status"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let mut out = Vec::new();
+    if !already_called {
+        out.push(ServeToolTransition::Call {
+            call_id: call_id.clone(),
+            tool: tool.clone(),
+        });
+    }
+    match status {
+        "completed" => out.push(ServeToolTransition::ResultOk { call_id, tool }),
+        "error" => out.push(ServeToolTransition::ResultErr { call_id, tool }),
+        _ => {}
+    }
+    out
+}
+
+fn serve_tool_input(part: &JsonValue, redactor: &Redactor) -> JsonValue {
+    let input = part
+        .get("state")
+        .and_then(|s| s.get("input"))
+        .cloned()
+        .unwrap_or(JsonValue::Null);
+    redact_json_with(redactor, &input)
+}
+
+fn redact_json_with(redactor: &Redactor, v: &JsonValue) -> JsonValue {
+    fn walk(redactor: &Redactor, v: &JsonValue) -> JsonValue {
+        match v {
+            JsonValue::String(s) => JsonValue::String(redactor.redact(s).text_redacted),
+            JsonValue::Array(arr) => {
+                JsonValue::Array(arr.iter().map(|x| walk(redactor, x)).collect())
+            }
+            JsonValue::Object(map) => JsonValue::Object(
+                map.iter()
+                    .map(|(k, val)| (k.clone(), walk(redactor, val)))
+                    .collect(),
+            ),
+            _ => v.clone(),
+        }
+    }
+    walk(redactor, v)
+}
+
+fn serve_emit_unseen_part(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    redactor: &Redactor,
+    run: &Run,
+    state: &mut ServePumpState,
+    role: &str,
+    part: &JsonValue,
+) {
+    let part_id = part
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if part_id.is_empty() || state.emitted_parts.contains(&part_id) {
+        return;
+    }
+    match part.get("type").and_then(|v| v.as_str()) {
+        Some("text") => {
+            if state.streamed_parts.contains(&part_id) {
+                state.emitted_parts.insert(part_id);
+                return;
+            }
+            if role == "user" {
+                return;
+            }
+            let text = part.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            if text.trim().is_empty() {
+                return;
+            }
+            serve_emit_output(events, host_id, run, "stdout", text.to_string());
+            state.emitted_parts.insert(part_id);
+        }
+        Some("tool") => {
+            let called = state.called_tools.contains(&part_id);
+            for t in serve_tool_transitions(part, called) {
+                match t {
+                    ServeToolTransition::Call { call_id, tool } => {
+                        serve_emit_tool_call(
+                            events,
+                            host_id,
+                            run,
+                            &call_id,
+                            &tool,
+                            serve_tool_input(part, redactor),
+                        );
+                        state.called_tools.insert(part_id.clone());
+                    }
+                    ServeToolTransition::ResultOk { call_id, tool } => {
+                        let title = part
+                            .get("state")
+                            .and_then(|s| s.get("title"))
+                            .cloned()
+                            .unwrap_or(JsonValue::Null);
+                        let output = part
+                            .get("state")
+                            .and_then(|s| s.get("output"))
+                            .cloned()
+                            .unwrap_or(JsonValue::Null);
+                        serve_emit_tool_result(
+                            events,
+                            host_id,
+                            run,
+                            &call_id,
+                            &tool,
+                            true,
+                            json!({
+                                "title": redact_json_with(redactor, &title),
+                                "output": redact_json_with(redactor, &output),
+                            }),
+                        );
+                        state.emitted_parts.insert(part_id.clone());
+                    }
+                    ServeToolTransition::ResultErr { call_id, tool } => {
+                        let error = part
+                            .get("state")
+                            .and_then(|s| s.get("error"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("tool failed")
+                            .to_string();
+                        serve_emit_tool_result(
+                            events,
+                            host_id,
+                            run,
+                            &call_id,
+                            &tool,
+                            false,
+                            json!(error),
+                        );
+                        state.emitted_parts.insert(part_id.clone());
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+async fn serve_catch_up(manager: &RunManager, run: &Arc<Run>, state: &mut ServePumpState) {
+    let _guard = run.opencode_call_lock.lock().await;
+    let session_id = run.opencode_session_id.lock().ok().and_then(|v| v.clone());
+    let endpoint = crate::opencode_serve::global().endpoint().await;
+    let (Some(session_id), Some(endpoint)) = (session_id, endpoint) else {
+        return;
+    };
+    let Ok(messages) = crate::opencode_serve::fetch_messages(&endpoint, &session_id).await else {
+        return;
+    };
+    for msg in messages {
+        let role = msg
+            .info
+            .get("role")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if let Some(mid) = msg.info.get("id").and_then(|v| v.as_str())
+            && !mid.is_empty()
+        {
+            state.roles.insert(mid.to_string(), role.clone());
+        }
+        for part in &msg.parts {
+            serve_emit_unseen_part(
+                &manager.events,
+                &manager.host_id,
+                &manager.redactor,
+                run,
+                state,
+                &role,
+                part,
+            );
+        }
+    }
+}
+
+async fn ensure_serve_session(manager: &RunManager, run: &Arc<Run>) -> anyhow::Result<String> {
+    if let Some(sid) = run.opencode_session_id.lock().ok().and_then(|v| v.clone())
+        && let Some(ep) = crate::opencode_serve::global().endpoint().await
+        && crate::opencode_serve::get_session(&ep, &sid).await.is_ok()
+    {
+        return Ok(sid);
+    }
+    let ep = crate::opencode_serve::global()
+        .endpoint()
+        .await
+        .context("opencode serve not running")?;
+    let sid = crate::opencode_serve::create_session(
+        &ep,
+        &run.cwd,
+        &run.run_id,
+        run.opencode_model.as_deref(),
+    )
+    .await?;
+    if let Ok(mut cur) = run.opencode_session_id.lock() {
+        *cur = Some(sid.clone());
+    }
+    emit_run_metadata(
+        &manager.events,
+        &manager.host_id,
+        run,
+        json!({
+            "tool": "opencode",
+            "mode": "serve",
+            "opencode_session_id": sid,
+        }),
+    );
+    Ok(sid)
+}
+
+async fn serve_send_prompt(manager: RunManager, run: Arc<Run>, prompt: String) {
+    // W4: concurrent prompts serialize behind this lock and rely on serve-side
+    // queueing (no interrupt-previous like the old one-shot SIGINT path).
+    let _guard = run.opencode_call_lock.lock().await;
+    for attempt in 0..2 {
+        let session_id = run.opencode_session_id.lock().ok().and_then(|v| v.clone());
+        let session_id = match session_id {
+            Some(sid) => sid,
+            None => match ensure_serve_session(&manager, &run).await {
+                Ok(sid) => sid,
+                Err(e) => {
+                    serve_emit_output(
+                        &manager.events,
+                        &manager.host_id,
+                        &run,
+                        "stderr",
+                        format!("opencode serve session unavailable: {e:#}"),
+                    );
+                    return;
+                }
+            },
+        };
+        let Some(ep) = crate::opencode_serve::global().endpoint().await else {
+            serve_emit_output(
+                &manager.events,
+                &manager.host_id,
+                &run,
+                "stderr",
+                "opencode serve not running".to_string(),
+            );
+            return;
+        };
+        match crate::opencode_serve::prompt_async(&ep, &session_id, &run.cwd, &prompt).await {
+            Ok(()) => {
+                tracing::debug!(run_id=%run.run_id, "serve prompt_async accepted");
+                return;
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                if msg.contains("404") && attempt == 0 {
+                    if let Ok(mut cur) = run.opencode_session_id.lock() {
+                        *cur = None;
+                    }
+                    continue;
+                }
+                serve_emit_output(
+                    &manager.events,
+                    &manager.host_id,
+                    &run,
+                    "stderr",
+                    format!("opencode prompt failed: {e:#}"),
+                );
+                return;
+            }
+        }
+    }
+}
+
+async fn map_serve_event(
+    manager: &RunManager,
+    run: &Arc<Run>,
+    state: &mut ServePumpState,
+    ev: &crate::opencode_serve::ServeEvent,
+) {
+    let our_session = run
+        .opencode_session_id
+        .lock()
+        .ok()
+        .and_then(|v| v.clone())
+        .unwrap_or_default();
+    if let Some(sid) = ev.payload.get("sessionID").and_then(|v| v.as_str())
+        && !our_session.is_empty()
+        && sid != our_session
+    {
+        return;
+    }
+    match ev.etype.as_str() {
+        "message.updated" => {
+            let info = ev.payload.get("info").cloned().unwrap_or(JsonValue::Null);
+            if let (Some(mid), Some(role)) = (
+                info.get("id").and_then(|v| v.as_str()),
+                info.get("role").and_then(|v| v.as_str()),
+            ) && !mid.is_empty()
+            {
+                state.roles.insert(mid.to_string(), role.to_string());
+            }
+        }
+        "message.part.delta" => {
+            if ev.payload.get("field").and_then(|v| v.as_str()) != Some("text") {
+                return;
+            }
+            let delta = ev
+                .payload
+                .get("delta")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if delta.is_empty() {
+                return;
+            }
+            let part_id = ev
+                .payload
+                .get("partID")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let role = ev
+                .payload
+                .get("messageID")
+                .and_then(|v| v.as_str())
+                .and_then(|mid| state.roles.get(mid))
+                .map(|s| s.as_str())
+                .unwrap_or("");
+            if role == "user" {
+                return;
+            }
+            serve_emit_output(
+                &manager.events,
+                &manager.host_id,
+                run,
+                "stdout",
+                delta.to_string(),
+            );
+            if !part_id.is_empty() {
+                state.streamed_parts.insert(part_id.to_string());
+            }
+        }
+        "message.part.updated" => {
+            let part = ev.payload.get("part").cloned().unwrap_or(JsonValue::Null);
+            let role = part
+                .get("messageID")
+                .and_then(|v| v.as_str())
+                .and_then(|mid| state.roles.get(mid).cloned())
+                .unwrap_or_default();
+            serve_emit_unseen_part(
+                &manager.events,
+                &manager.host_id,
+                &manager.redactor,
+                run,
+                state,
+                &role,
+                &part,
+            );
+        }
+        "session.status" => {
+            let status_type = ev
+                .payload
+                .get("status")
+                .and_then(|s| s.get("type"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if status_type == "idle" {
+                serve_catch_up(manager, run, state).await;
+            }
+        }
+        "session.idle" => {
+            serve_catch_up(manager, run, state).await;
+        }
+        "session.error" => {
+            let error = ev.payload.get("error").cloned().unwrap_or(JsonValue::Null);
+            serve_emit_output(
+                &manager.events,
+                &manager.host_id,
+                run,
+                "stderr",
+                format!("opencode error: {error}"),
+            );
+        }
+        "permission.asked" | "permission.v2.asked" => {
+            map_serve_permission(manager, run, state, ev).await;
+        }
+        _ => {}
+    }
+}
+
+fn serve_permission_summary(payload: &JsonValue, v2: bool) -> (String, JsonValue) {
+    if v2 {
+        let action = payload
+            .get("action")
+            .and_then(|v| v.as_str())
+            .unwrap_or("permission");
+        let resources = payload
+            .get("resources")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let detail = resources
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        (
+            action.to_string(),
+            json!({ "resources": resources, "detail": detail }),
+        )
+    } else {
+        let permission = payload
+            .get("permission")
+            .and_then(|v| v.as_str())
+            .unwrap_or("permission");
+        let patterns = payload
+            .get("patterns")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let detail = patterns
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        (
+            permission.to_string(),
+            json!({ "patterns": patterns, "detail": detail }),
+        )
+    }
+}
+
+async fn map_serve_permission(
+    manager: &RunManager,
+    run: &Arc<Run>,
+    _state: &mut ServePumpState,
+    ev: &crate::opencode_serve::ServeEvent,
+) {
+    let v2 = ev.etype == "permission.v2.asked";
+    let session_id = ev
+        .payload
+        .get("sessionID")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if session_id.is_empty() {
+        return;
+    }
+    let permission_id = ev
+        .payload
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if permission_id.is_empty() {
+        return;
+    }
+    {
+        let pending = run.pending_permission.lock().await;
+        if let Some(cur) = pending.as_ref()
+            && let Some(sp) = cur.serve_permission.as_ref()
+            && sp.permission_id == permission_id
+        {
+            return;
+        }
+    }
+    let (name, args) = serve_permission_summary(&ev.payload, v2);
+    let args_redacted = manager.redact_json_value(&args);
+    let detail = args_redacted
+        .get("detail")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let mut prompt = if detail.trim().is_empty() {
+        format!("opencode 请求授权：{name}")
+    } else {
+        format!("opencode 请求授权：{name} {detail}")
+    };
+    prompt = prompt.chars().take(300).collect();
+    let request_id = uuid::Uuid::new_v4().to_string();
+
+    {
+        let mut pending = run.pending_permission.lock().await;
+        *pending = Some(PendingPermission {
+            request_id: request_id.clone(),
+            reason: "permission".to_string(),
+            prompt: prompt.clone(),
+            approve_text: String::new(),
+            deny_text: String::new(),
+            rpc_request_id: None,
+            serve_permission: Some(ServePermissionRequest {
+                session_id: session_id.clone(),
+                permission_id: permission_id.clone(),
+            }),
+            actions: Some(default_permission_actions()),
+        });
+    }
+    {
+        let mut awaiting = run.awaiting_input.lock().await;
+        *awaiting = true;
+    }
+
+    let mut pr = WsEnvelope::new(
+        "run.permission_requested",
+        json!({
+            "request_id": request_id,
+            "reason": "permission",
+            "prompt": prompt,
+            "op_tool": name,
+            "op_args": args_redacted,
+            "approve_text": "",
+            "deny_text": "",
+            "actions": permission_actions_json(&default_permission_actions())
+        }),
+    );
+    pr.host_id = Some(manager.host_id.clone());
+    pr.run_id = Some(run.run_id.clone());
+    pr.seq = Some(run.next_seq());
+    let _ = manager.events.send(pr);
+
+    let mut p = WsEnvelope::new(
+        "run.awaiting_input",
+        json!({
+            "reason": "permission",
+            "prompt": prompt,
+            "request_id": request_id
+        }),
+    );
+    p.host_id = Some(manager.host_id.clone());
+    p.run_id = Some(run.run_id.clone());
+    p.seq = Some(run.next_seq());
+    let _ = manager.events.send(p);
+}
+
+async fn resume_serve_session(manager: &RunManager, run: &Arc<Run>, state: &mut ServePumpState) {
+    let sid = run.opencode_session_id.lock().ok().and_then(|v| v.clone());
+    let live = match (&sid, crate::opencode_serve::global().endpoint().await) {
+        (Some(sid), Some(ep)) => crate::opencode_serve::get_session(&ep, sid).await.is_ok(),
+        _ => false,
+    };
+    if live {
+        serve_catch_up(manager, run, state).await;
+        return;
+    }
+    match ensure_serve_session(manager, run).await {
+        Ok(_) => serve_catch_up(manager, run, state).await,
+        Err(e) => serve_emit_output(
+            &manager.events,
+            &manager.host_id,
+            run,
+            "stderr",
+            format!("opencode serve resume failed: {e:#}"),
+        ),
+    }
+}
+
+async fn pump_serve_events(manager: RunManager, run_id: String) {
+    let mut state = ServePumpState::default();
+    let mut backoff_ms: u64 = 500;
+    let mut last_generation: Option<u64> = None;
+    loop {
+        let run = {
+            let runs = manager.runs.read().await;
+            runs.get(&run_id).cloned()
+        };
+        let Some(run) = run else { break };
+        if !run.opencode_serve {
+            break;
+        }
+        let endpoint = crate::opencode_serve::global().endpoint().await;
+        let Some(endpoint) = endpoint else {
+            tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+            backoff_ms = (backoff_ms * 2).min(10_000);
+            continue;
+        };
+        match crate::opencode_serve::open_sse(&endpoint, &run.cwd).await {
+            Ok(mut conn) => {
+                backoff_ms = 500;
+                tracing::debug!(run_id=%run_id, generation=endpoint.generation, "serve sse connected");
+                if last_generation.is_some() && last_generation != Some(endpoint.generation) {
+                    emit_run_metadata(
+                        &manager.events,
+                        &manager.host_id,
+                        &run,
+                        json!({ "tool": "opencode", "mode": "serve", "serve_restarted": true }),
+                    );
+                }
+                last_generation = Some(endpoint.generation);
+                resume_serve_session(&manager, &run, &mut state).await;
+                loop {
+                    if !manager.runs.read().await.contains_key(&run_id) {
+                        return;
+                    }
+                    match conn.next_event().await {
+                        None => break,
+                        Some(Err(e)) => {
+                            tracing::warn!(error=%e, run_id=%run_id, "serve sse error; reconnecting");
+                            break;
+                        }
+                        Some(Ok(ev)) => map_serve_event(&manager, &run, &mut state, &ev).await,
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error=%e, run_id=%run_id, "serve sse connect failed; retrying");
+                tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                backoff_ms = (backoff_ms * 2).min(10_000);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -429,7 +1055,7 @@ fn codex_mode_setting() -> CodexModeSetting {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpencodeModeSetting {
-    Structured,
+    Serve,
     Tui,
 }
 
@@ -441,32 +1067,9 @@ fn opencode_mode_setting() -> OpencodeModeSetting {
         .to_ascii_lowercase();
     match v.as_str() {
         "tui" | "pty" => OpencodeModeSetting::Tui,
-        "structured" | "json" => OpencodeModeSetting::Structured,
-        _ => OpencodeModeSetting::Structured,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OpencodePermissionSetting {
-    /// Preserve existing behavior: if OPENCODE_PERMISSION is unset, inject an allow-all policy so
-    /// non-TTY structured runs don't block on interactive permission prompts.
-    AutoAllowAll,
-    /// Never inject OPENCODE_PERMISSION; rely on whatever the user/exported environment provides.
-    Inherit,
-}
-
-fn opencode_permission_setting() -> OpencodePermissionSetting {
-    let v = std::env::var("RELAY_OPENCODE_PERMISSION_MODE")
-        .ok()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    match v.as_str() {
-        "inherit" | "env" => OpencodePermissionSetting::Inherit,
-        "auto" | "allow" | "allow_all" | "allow-all" | "" => {
-            OpencodePermissionSetting::AutoAllowAll
-        }
-        _ => OpencodePermissionSetting::AutoAllowAll,
+        // `structured`/`json` are kept as aliases for the serve-backed
+        // structured path; the one-shot `opencode run` spawn was removed.
+        _ => OpencodeModeSetting::Serve,
     }
 }
 
@@ -492,14 +1095,6 @@ fn pty_output_max_bytes() -> usize {
         .and_then(|v| v.trim().parse::<usize>().ok())
         .unwrap_or(16 * 1024);
     v.clamp(1024, 1024 * 1024)
-}
-
-fn opencode_silent_timeout() -> Duration {
-    let ms = std::env::var("RELAY_OPENCODE_SILENT_TIMEOUT_MS")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(15_000);
-    Duration::from_millis(ms.clamp(1_000, 120_000))
 }
 
 async fn codex_rpc_request(
@@ -687,367 +1282,6 @@ async fn codex_mcp_submit_prompt(
     Ok(())
 }
 
-async fn opencode_submit_prompt(
-    run: Arc<Run>,
-    runs: Arc<RwLock<HashMap<String, Arc<Run>>>>,
-    redactor: Arc<Redactor>,
-    events: broadcast::Sender<WsEnvelope>,
-    host_id: String,
-    prompt: String,
-) -> anyhow::Result<()> {
-    let _guard = run.opencode_call_lock.lock().await;
-
-    fn redact_json_value(redactor: &Redactor, v: &JsonValue) -> JsonValue {
-        fn walk(redactor: &Redactor, v: &JsonValue) -> JsonValue {
-            match v {
-                JsonValue::String(s) => JsonValue::String(redactor.redact(s).text_redacted),
-                JsonValue::Array(arr) => {
-                    JsonValue::Array(arr.iter().map(|x| walk(redactor, x)).collect())
-                }
-                JsonValue::Object(map) => JsonValue::Object(
-                    map.iter()
-                        .map(|(k, val)| (k.clone(), walk(redactor, val)))
-                        .collect(),
-                ),
-                _ => v.clone(),
-            }
-        }
-        walk(redactor, v)
-    }
-
-    let bin = resolve_opencode_structured_bin(&crate::runners::resolve_tool_bin(
-        "opencode",
-        "RELAY_OPENCODE_BIN",
-        "opencode",
-    ));
-    crate::runners::validate_bin_exists(
-        &bin,
-        "opencode (set RELAY_OPENCODE_BIN=/path/to/opencode or install shims to record real path)",
-    )?;
-
-    let session_id = run.opencode_session_id.lock().ok().and_then(|v| v.clone());
-    let temp_config_home = TempOpencodeConfigHome::create(run.opencode_model.as_deref())?;
-
-    let mut child_cmd = Command::new(&bin);
-    child_cmd.arg("run").arg("--format").arg("json");
-    if let Some(session_id) = session_id.as_deref().filter(|s| !s.trim().is_empty()) {
-        child_cmd.arg("--session").arg(session_id);
-    }
-    child_cmd.arg(&prompt);
-
-    // Avoid interactive permission prompts in non-TTY mode.
-    // Default remains auto-allow (for backward compatibility), but can be disabled.
-    if std::env::var_os("OPENCODE_PERMISSION").is_none()
-        && opencode_permission_setting() == OpencodePermissionSetting::AutoAllowAll
-    {
-        child_cmd.env("OPENCODE_PERMISSION", r#"{"*":"allow"}"#);
-    }
-    child_cmd.env("XDG_CONFIG_HOME", temp_config_home.path());
-
-    child_cmd.current_dir(&run.cwd);
-    child_cmd.stdin(Stdio::null());
-    child_cmd.stdout(Stdio::piped());
-    child_cmd.stderr(Stdio::piped());
-    #[cfg(unix)]
-    child_cmd.process_group(0);
-
-    let mut child = child_cmd.spawn().context("spawn opencode run")?;
-    let pid = child.id() as i32;
-    if let Ok(mut p) = run.opencode_active_pid.lock() {
-        *p = Some(pid);
-    }
-
-    let saw_activity = Arc::new(AtomicBool::new(false));
-    {
-        let events = events.clone();
-        let host_id = host_id.clone();
-        let run_for_watchdog = run.clone();
-        let saw_activity = saw_activity.clone();
-        let silent_timeout = opencode_silent_timeout();
-        std::thread::spawn(move || {
-            std::thread::sleep(silent_timeout);
-            if saw_activity.load(Ordering::Relaxed) {
-                return;
-            }
-            let still_same_pid = run_for_watchdog
-                .opencode_active_pid
-                .lock()
-                .ok()
-                .and_then(|active| *active)
-                == Some(pid);
-            if !still_same_pid {
-                return;
-            }
-
-            let model = run_for_watchdog
-                .opencode_model
-                .clone()
-                .unwrap_or_else(|| "default".to_string());
-            let mut env = WsEnvelope::new(
-                "run.output",
-                json!({
-                    "stream": "stderr",
-                    "text": format!(
-                        "opencode structured prompt produced no output within {} ms (model: {}). terminating hung prompt; this usually means the selected model/provider is not responding in structured mode\n",
-                        silent_timeout.as_millis(),
-                        model,
-                    )
-                }),
-            );
-            env.host_id = Some(host_id.clone());
-            env.run_id = Some(run_for_watchdog.run_id.clone());
-            env.seq = Some(run_for_watchdog.next_seq());
-            let _ = events.send(env);
-
-            // Use SIGKILL directly (skip SIGTERM) since opencode may ignore SIGTERM.
-            #[cfg(unix)]
-            {
-                use nix::sys::signal::Signal;
-                let _ = signal_opencode_process_group(pid, Signal::SIGKILL);
-            }
-        });
-    }
-
-    let stdout = child.stdout.take().context("take opencode stdout")?;
-    let stderr = child.stderr.take().context("take opencode stderr")?;
-
-    // Forward stderr as best-effort logs for debugging.
-    {
-        let events = events.clone();
-        let host_id = host_id.clone();
-        let run_for_thread = run.clone();
-        let saw_activity = saw_activity.clone();
-        std::thread::spawn(move || {
-            let mut r = BufReader::new(stderr);
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match r.read_line(&mut line) {
-                    Ok(0) => break,
-                    Ok(_) => {
-                        saw_activity.store(true, Ordering::Relaxed);
-                        let mut env = WsEnvelope::new(
-                            "run.output",
-                            json!({ "stream": "stderr", "text": line }),
-                        );
-                        env.host_id = Some(host_id.clone());
-                        env.run_id = Some(run_for_thread.run_id.clone());
-                        env.seq = Some(run_for_thread.next_seq());
-                        let _ = events.send(env);
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-    }
-
-    // Parse JSONL events from stdout and map them to relay events.
-    let mut r = BufReader::new(stdout);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match r.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {
-                let raw = line.trim_end_matches(&['\r', '\n'][..]);
-                if raw.is_empty() {
-                    continue;
-                }
-                saw_activity.store(true, Ordering::Relaxed);
-                let Ok(v) = serde_json::from_str::<JsonValue>(raw) else {
-                    let mut env = WsEnvelope::new(
-                        "run.output",
-                        json!({
-                            "stream": "stderr",
-                            "text": format!("opencode non-json stdout: {raw}\n"),
-                        }),
-                    );
-                    env.host_id = Some(host_id.clone());
-                    env.run_id = Some(run.run_id.clone());
-                    env.seq = Some(run.next_seq());
-                    let _ = events.send(env);
-                    continue;
-                };
-
-                if let Some(sid) = v.get("sessionID").and_then(|v| v.as_str()) {
-                    if let Ok(mut cur) = run.opencode_session_id.lock() {
-                        if cur.as_deref() != Some(sid) {
-                            *cur = Some(sid.to_string());
-                            emit_run_metadata(
-                                &events,
-                                &host_id,
-                                &run,
-                                json!({
-                                    "tool": "opencode",
-                                    "mode": "structured",
-                                    "opencode_session_id": sid,
-                                }),
-                            );
-                        }
-                    }
-                }
-
-                let t = v.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                match t {
-                    "text" => {
-                        let text = v
-                            .get("part")
-                            .and_then(|p| p.get("text"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
-                        if text.trim().is_empty() {
-                            continue;
-                        }
-                        let mut out = text.to_string();
-                        if !out.ends_with('\n') {
-                            out.push('\n');
-                        }
-                        out.push('\n');
-
-                        let mut env = WsEnvelope::new(
-                            "run.output",
-                            json!({ "stream": "stdout", "text": out }),
-                        );
-                        env.host_id = Some(host_id.clone());
-                        env.run_id = Some(run.run_id.clone());
-                        env.seq = Some(run.next_seq());
-                        let _ = events.send(env);
-                    }
-                    "tool_use" => {
-                        let part = v.get("part").unwrap_or(&JsonValue::Null);
-                        let request_id = part
-                            .get("id")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string())
-                            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                        let tool = part
-                            .get("tool")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("unknown");
-                        let input = part
-                            .get("state")
-                            .and_then(|s| s.get("input"))
-                            .cloned()
-                            .unwrap_or(JsonValue::Null);
-                        let title = part.get("state").and_then(|s| s.get("title")).cloned();
-                        let output = part.get("state").and_then(|s| s.get("output")).cloned();
-
-                        let input_redacted = redact_json_value(&redactor, &input);
-                        let part_redacted = redact_json_value(&redactor, part);
-                        let title_redacted =
-                            title.as_ref().map(|v| redact_json_value(&redactor, v));
-                        let output_redacted =
-                            output.as_ref().map(|v| redact_json_value(&redactor, v));
-
-                        let mut call = WsEnvelope::new(
-                            "tool.call",
-                            json!({
-                                "request_id": request_id.clone(),
-                                "tool": tool,
-                                "actor": "opencode",
-                                "args": input_redacted
-                            }),
-                        );
-                        call.host_id = Some(host_id.clone());
-                        call.run_id = Some(run.run_id.clone());
-                        call.seq = Some(run.next_seq());
-                        let _ = events.send(call);
-
-                        let mut result = WsEnvelope::new(
-                            "tool.result",
-                            json!({
-                                "request_id": request_id,
-                                "tool": tool,
-                                "actor": "opencode",
-                                "ok": true,
-                                "result": {
-                                    "title": title_redacted,
-                                    "output": output_redacted,
-                                    "raw_part": part_redacted
-                                }
-                            }),
-                        );
-                        result.host_id = Some(host_id.clone());
-                        result.run_id = Some(run.run_id.clone());
-                        result.seq = Some(run.next_seq());
-                        let _ = events.send(result);
-                    }
-                    "error" => {
-                        let err = v.get("error").cloned().unwrap_or(JsonValue::Null);
-                        let mut env = WsEnvelope::new(
-                            "run.output",
-                            json!({ "stream": "stderr", "text": format!("opencode error: {err}") }),
-                        );
-                        env.host_id = Some(host_id.clone());
-                        env.run_id = Some(run.run_id.clone());
-                        env.seq = Some(run.next_seq());
-                        let _ = events.send(env);
-                    }
-                    _ => {}
-                }
-            }
-            Err(_) => break,
-        }
-    }
-
-    let status = child.wait().context("wait opencode run")?;
-    if let Ok(mut p) = run.opencode_active_pid.lock() {
-        *p = None;
-    }
-    let saw_activity = saw_activity.load(Ordering::Relaxed);
-    if !saw_activity {
-        let model = run
-            .opencode_model
-            .clone()
-            .unwrap_or_else(|| "default".to_string());
-        let mut env = WsEnvelope::new(
-            "run.output",
-            json!({
-                "stream": "stderr",
-                "text": format!(
-                    "opencode exited without structured output (status: {status}, model: {}). this usually means the selected model/provider did not produce JSON events in structured mode\n",
-                    model,
-                )
-            }),
-        );
-        env.host_id = Some(host_id.clone());
-        env.run_id = Some(run.run_id.clone());
-        env.seq = Some(run.next_seq());
-        let _ = events.send(env);
-    }
-    if !status.success() {
-        let mut env = WsEnvelope::new(
-            "run.output",
-            json!({ "stream": "stderr", "text": format!("opencode exited: {status}") }),
-        );
-        env.host_id = Some(host_id.clone());
-        env.run_id = Some(run.run_id.clone());
-        env.seq = Some(run.next_seq());
-        let _ = events.send(env);
-    }
-
-    let should_finalize = {
-        let mut stopping = run.opencode_stop_requested.lock().await;
-        if *stopping {
-            *stopping = false;
-            true
-        } else {
-            false
-        }
-    };
-    drop(_guard);
-    if should_finalize {
-        let exit_code =
-            status
-                .code()
-                .map(i64::from)
-                .unwrap_or(if status.success() { 0 } else { -1 });
-        finalize_structured_run_exit(runs, events, host_id, run, exit_code).await;
-    }
-
-    Ok(())
-}
-
 impl RunManager {
     pub fn new(
         host_id: String,
@@ -1180,9 +1414,9 @@ impl RunManager {
 
         if tool == "opencode" {
             match opencode_mode_setting() {
-                OpencodeModeSetting::Structured => {
+                OpencodeModeSetting::Serve => {
                     return self
-                        .start_run_opencode_structured_with_id(run_id, cmd, resolved_cwd, model)
+                        .start_run_opencode_serve_with_id(run_id, cmd, resolved_cwd, model)
                         .await;
                 }
                 OpencodeModeSetting::Tui => {
@@ -1311,10 +1545,9 @@ impl RunManager {
             codex_mcp: Mutex::new(None),
             codex_rpc_waiters: StdMutex::new(HashMap::new()),
             codex_call_lock: Mutex::new(()),
-            opencode_structured: false,
+            opencode_serve: false,
             opencode_session_id: StdMutex::new(None),
-            opencode_active_pid: StdMutex::new(None),
-            opencode_stop_requested: Mutex::new(false),
+            serve_sse_abort: StdMutex::new(None),
             opencode_call_lock: Mutex::new(()),
             opencode_model: None,
             tmux_session: tmux_session.clone(),
@@ -1451,6 +1684,7 @@ impl RunManager {
                                             approve_text: approve_text.clone(),
                                             deny_text: deny_text.clone(),
                                             rpc_request_id: None,
+                                            serve_permission: None,
                                             actions: Some(default_permission_actions()),
                                         });
                                     }
@@ -1605,7 +1839,7 @@ impl RunManager {
         Ok(run_id)
     }
 
-    async fn start_run_opencode_structured_with_id(
+    async fn start_run_opencode_serve_with_id(
         &self,
         run_id: String,
         cmd: String,
@@ -1618,6 +1852,28 @@ impl RunManager {
             &bin,
             "opencode (set RELAY_OPENCODE_BIN=/path/to/opencode or install shims to record real path)",
         )?;
+
+        // Ensure the shared serve process is up (refcounted) before creating
+        // the per-run session.
+        let endpoint = crate::opencode_serve::global().acquire().await?;
+        let model_value = model
+            .clone()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let session_id = match crate::opencode_serve::create_session(
+            &endpoint,
+            &cwd,
+            &run_id,
+            model_value.as_deref(),
+        )
+        .await
+        {
+            Ok(id) => id,
+            Err(e) => {
+                crate::opencode_serve::global().release().await;
+                return Err(e).context("opencode serve session.create");
+            }
+        };
 
         let run = Arc::new(Run {
             run_id: run_id.clone(),
@@ -1636,18 +1892,14 @@ impl RunManager {
             codex_mcp: Mutex::new(None),
             codex_rpc_waiters: StdMutex::new(HashMap::new()),
             codex_call_lock: Mutex::new(()),
-            opencode_structured: true,
-            opencode_session_id: StdMutex::new(None),
-            opencode_active_pid: StdMutex::new(None),
-            opencode_stop_requested: Mutex::new(false),
+            opencode_serve: true,
+            opencode_session_id: StdMutex::new(Some(session_id.clone())),
+            serve_sse_abort: StdMutex::new(None),
             opencode_call_lock: Mutex::new(()),
-            opencode_model: model
-                .clone()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty()),
+            opencode_model: model_value.clone(),
             tmux_session: None,
-            default_approve_text: "y\n".to_string(),
-            default_deny_text: "n\n".to_string(),
+            default_approve_text: String::new(),
+            default_deny_text: String::new(),
         });
 
         {
@@ -1661,17 +1913,9 @@ impl RunManager {
                 "tool": "opencode",
                 "cwd": cwd,
                 "command": cmd,
-                "mode": "structured",
-                "model": model.clone().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-                "opencode_session_id": JsonValue::Null,
-                "permission_env_set": std::env::var_os("OPENCODE_PERMISSION").is_some(),
-                "permission_mode": if std::env::var_os("OPENCODE_PERMISSION").is_some() {
-                    "env"
-                } else if opencode_permission_setting() == OpencodePermissionSetting::AutoAllowAll {
-                    "relay_auto_allow_all"
-                } else {
-                    "inherit"
-                }
+                "mode": "serve",
+                "model": model_value,
+                "opencode_session_id": session_id,
             }),
         );
         started.host_id = Some(self.host_id.clone());
@@ -1679,11 +1923,20 @@ impl RunManager {
         started.seq = Some(run.next_seq());
         let _ = self.events.send(started);
 
-        let mut ready = WsEnvelope::new("run.ready", json!({ "runner_mode": "structured" }));
+        let mut ready = WsEnvelope::new("run.ready", json!({ "runner_mode": "serve" }));
         ready.host_id = Some(self.host_id.clone());
         ready.run_id = Some(run_id.clone());
         ready.seq = Some(run.next_seq());
         let _ = self.events.send(ready);
+
+        let manager = self.clone();
+        let pump_run_id = run_id.clone();
+        let handle = tokio::spawn(async move {
+            pump_serve_events(manager, pump_run_id).await;
+        });
+        if let Ok(mut slot) = run.serve_sse_abort.lock() {
+            *slot = Some(handle.abort_handle());
+        }
 
         Ok(run_id)
     }
@@ -1846,10 +2099,9 @@ impl RunManager {
             })),
             codex_rpc_waiters: StdMutex::new(HashMap::new()),
             codex_call_lock: Mutex::new(()),
-            opencode_structured: false,
+            opencode_serve: false,
             opencode_session_id: StdMutex::new(None),
-            opencode_active_pid: StdMutex::new(None),
-            opencode_stop_requested: Mutex::new(false),
+            serve_sse_abort: StdMutex::new(None),
             opencode_call_lock: Mutex::new(()),
             opencode_model: None,
             tmux_session: None,
@@ -1937,6 +2189,7 @@ impl RunManager {
                                                 approve_text: "".to_string(),
                                                 deny_text: "".to_string(),
                                                 rpc_request_id: Some(rpc_request_id),
+                                                serve_permission: None,
                                                 actions: Some(default_permission_actions()),
                                             });
                                         }
@@ -2306,10 +2559,10 @@ impl RunManager {
         }
 
         let is_codex_mcp = { run.codex_mcp.lock().await.is_some() };
-        let is_opencode_structured = run.opencode_structured;
+        let is_opencode_serve = run.opencode_serve;
 
         let mut wrote_to_process = false;
-        if !is_codex_mcp && !is_opencode_structured {
+        if !is_codex_mcp && !is_opencode_serve {
             if let Some(session) = run.tmux_session.as_deref() {
                 #[cfg(unix)]
                 {
@@ -2423,58 +2676,13 @@ impl RunManager {
                     }
                 });
             }
-        } else if is_opencode_structured {
-            if *run.opencode_stop_requested.lock().await {
-                anyhow::bail!("opencode run is stopping");
-            }
+        } else if is_opencode_serve {
             let prompt = text.trim_end_matches(&['\r', '\n'][..]).to_string();
             if !prompt.trim().is_empty() {
-                #[cfg(unix)]
-                {
-                    use nix::sys::signal::Signal;
-
-                    let active_pid = run.opencode_active_pid.lock().ok().and_then(|pid| *pid);
-                    if let Some(active_pid) = active_pid {
-                        let mut env = WsEnvelope::new(
-                            "run.output",
-                            json!({
-                                "stream": "stderr",
-                                "text": "opencode previous prompt still active; interrupting it before sending the new input\n"
-                            }),
-                        );
-                        env.host_id = Some(self.host_id.clone());
-                        env.run_id = Some(run.run_id.clone());
-                        env.seq = Some(run.next_seq());
-                        let _ = self.events.send(env);
-                        let _ = signal_opencode_process_group(active_pid, Signal::SIGINT);
-                    }
-                }
-
                 let run2 = run.clone();
-                let runs = self.runs.clone();
-                let redactor = self.redactor.clone();
-                let events = self.events.clone();
-                let host_id = self.host_id.clone();
+                let manager = self.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = opencode_submit_prompt(
-                        run2.clone(),
-                        runs,
-                        redactor.clone(),
-                        events.clone(),
-                        host_id.clone(),
-                        prompt,
-                    )
-                    .await
-                    {
-                        let mut env = WsEnvelope::new(
-                            "run.output",
-                            json!({ "stream": "stderr", "text": format!("opencode prompt failed: {e:#}") }),
-                        );
-                        env.host_id = Some(host_id);
-                        env.run_id = Some(run2.run_id.clone());
-                        env.seq = Some(run2.next_seq());
-                        let _ = events.send(env);
-                    }
+                    serve_send_prompt(manager, run2, prompt).await;
                 });
             }
         }
@@ -2495,8 +2703,8 @@ impl RunManager {
         .context("unknown run_id")?;
 
         let is_codex_mcp = { run.codex_mcp.lock().await.is_some() };
-        let is_opencode_structured = run.opencode_structured;
-        if !is_codex_mcp && !is_opencode_structured {
+        let is_opencode_serve = run.opencode_serve;
+        if !is_codex_mcp && !is_opencode_serve {
             let mut w = run.writer.lock().await;
             w.write_all(bytes).context("write stdin")?;
             w.flush().ok();
@@ -2594,37 +2802,13 @@ impl RunManager {
                         }
                     });
                 }
-            } else if is_opencode_structured {
-                if *run.opencode_stop_requested.lock().await {
-                    anyhow::bail!("opencode run is stopping");
-                }
+            } else if is_opencode_serve {
                 let prompt = text.trim_end_matches(&['\r', '\n'][..]).to_string();
                 if !prompt.trim().is_empty() {
                     let run2 = run.clone();
-                    let runs = self.runs.clone();
-                    let redactor = self.redactor.clone();
-                    let events = self.events.clone();
-                    let host_id = self.host_id.clone();
+                    let manager = self.clone();
                     tokio::spawn(async move {
-                        if let Err(e) = opencode_submit_prompt(
-                            run2.clone(),
-                            runs,
-                            redactor.clone(),
-                            events.clone(),
-                            host_id.clone(),
-                            prompt,
-                        )
-                        .await
-                        {
-                            let mut env = WsEnvelope::new(
-                                "run.output",
-                                json!({ "stream": "stderr", "text": format!("opencode prompt failed: {e:#}") }),
-                            );
-                            env.host_id = Some(host_id);
-                            env.run_id = Some(run2.run_id.clone());
-                            env.seq = Some(run2.next_seq());
-                            let _ = events.send(env);
-                        }
+                        serve_send_prompt(manager, run2, prompt).await;
                     });
                 }
             }
@@ -2728,6 +2912,76 @@ impl RunManager {
             return Ok(());
         }
 
+        if let Some(serve) = pending.serve_permission.clone() {
+            {
+                let mut processed = run.processed_input_ids.lock().await;
+                if processed.contains(request_id) {
+                    return Ok(());
+                }
+                processed.insert(request_id.to_string());
+            }
+
+            let reply = match decision {
+                "approve" => "once",
+                "deny" => "reject",
+                _ => {
+                    if let Some(action_id) = selected_action_id
+                        && let Some(actions) = pending.actions.as_ref()
+                        && let Some(action) = actions.iter().find(|a| a.id == action_id)
+                    {
+                        match action.behavior {
+                            Some(PermissionActionBehavior::Approve) => "once",
+                            Some(PermissionActionBehavior::Deny)
+                            | Some(PermissionActionBehavior::Abort) => "reject",
+                            Some(PermissionActionBehavior::Custom) | None => {
+                                return Err(anyhow::anyhow!("custom action has no serve mapping"));
+                            }
+                        }
+                    } else {
+                        return Err(anyhow::anyhow!("invalid decision"));
+                    }
+                }
+            };
+
+            let endpoint = crate::opencode_serve::global()
+                .endpoint()
+                .await
+                .context("opencode serve not running")?;
+            crate::opencode_serve::reply_permission(
+                &endpoint,
+                &serve.session_id,
+                &serve.permission_id,
+                reply,
+            )
+            .await?;
+
+            {
+                let mut awaiting = run.awaiting_input.lock().await;
+                *awaiting = false;
+            }
+            {
+                let mut pending = run.pending_permission.lock().await;
+                *pending = None;
+            }
+
+            let redacted = self.redactor.redact(reply);
+            let mut env = WsEnvelope::new(
+                "run.input",
+                json!({
+                    "actor": actor,
+                    "input_id": request_id,
+                    "text_redacted": redacted.text_redacted,
+                    "text_sha256": redacted.text_sha256
+                }),
+            );
+            env.host_id = Some(self.host_id.clone());
+            env.run_id = Some(run.run_id.clone());
+            env.seq = Some(run.next_seq());
+            let _ = self.events.send(env);
+
+            return Ok(());
+        }
+
         let text = match decision {
             "approve" => pending.approve_text.clone(),
             "deny" => pending.deny_text.clone(),
@@ -2780,64 +3034,45 @@ impl RunManager {
             return Ok(());
         }
 
-        if run.opencode_structured {
-            #[cfg(unix)]
+        if run.opencode_serve {
+            let session_id = run.opencode_session_id.lock().ok().and_then(|v| v.clone());
+            if let (Some(session_id), Some(endpoint)) =
+                (session_id, crate::opencode_serve::global().endpoint().await)
             {
-                use nix::sys::signal::Signal;
-
-                let sig = match signal {
-                    "kill" => Signal::SIGKILL,
-                    "int" => Signal::SIGINT,
-                    _ => Signal::SIGTERM,
-                };
-
-                let pid = run.opencode_active_pid.lock().ok().and_then(|pid| *pid);
-                if let Some(pid) = pid {
-                    if signal != "int" {
-                        let mut stopping = run.opencode_stop_requested.lock().await;
-                        *stopping = true;
-                    }
-
-                    signal_opencode_process_group(pid, sig)?;
-
-                    if signal == "term" {
-                        let run = run.clone();
-                        tokio::spawn(async move {
-                            tokio::time::sleep(Duration::from_secs(2)).await;
-
-                            let should_force_kill = {
-                                let stopping = run.opencode_stop_requested.lock().await;
-                                if !*stopping {
-                                    false
-                                } else {
-                                    run.opencode_active_pid.lock().ok().and_then(|pid| *pid)
-                                        == Some(pid)
-                                }
-                            };
-                            if should_force_kill {
-                                #[cfg(unix)]
-                                {
-                                    use nix::sys::signal::Signal;
-
-                                    let _ = signal_opencode_process_group(pid, Signal::SIGKILL);
-                                }
-                            }
-                        });
-                    }
-                    return Ok(());
+                // "int" cancels the current generation and keeps the run
+                // alive; anything else tears the serve session down.
+                // W2: surface abort/delete failures as stderr diagnostics
+                // (old PTY path returned Err on kill failure).
+                if let Err(e) = crate::opencode_serve::abort_session(&endpoint, &session_id).await {
+                    tracing::warn!(run_id=%run.run_id, "serve abort failed: {e:#}");
+                    serve_emit_output(
+                        &self.events,
+                        &self.host_id,
+                        &run,
+                        "stderr",
+                        serve_stop_error_text("abort", &e),
+                    );
+                }
+                if signal != "int"
+                    && let Err(e) =
+                        crate::opencode_serve::delete_session(&endpoint, &session_id).await
+                {
+                    tracing::warn!(run_id=%run.run_id, "serve delete failed: {e:#}");
+                    serve_emit_output(
+                        &self.events,
+                        &self.host_id,
+                        &run,
+                        "stderr",
+                        serve_stop_error_text("delete", &e),
+                    );
                 }
             }
 
-            // "int" is treated as "cancel current prompt" and keeps the run alive.
             if signal == "int" {
                 return Ok(());
             }
 
-            {
-                let mut stopping = run.opencode_stop_requested.lock().await;
-                *stopping = false;
-            }
-            finalize_structured_run_exit(
+            finalize_serve_run_exit(
                 self.runs.clone(),
                 self.events.clone(),
                 self.host_id.clone(),
@@ -2845,6 +3080,7 @@ impl RunManager {
                 0,
             )
             .await;
+            crate::opencode_serve::global().release().await;
             return Ok(());
         }
 
@@ -2870,8 +3106,8 @@ impl RunManager {
         }
         .context("unknown run_id")?;
 
-        // Structured (opencode) runs don't have a PTY to resize.
-        if run.opencode_structured {
+        // Serve-backed (opencode) runs don't have a PTY to resize.
+        if run.opencode_serve {
             return Ok(());
         }
 
@@ -2970,8 +3206,8 @@ pub struct RunSummary {
 #[cfg(test)]
 mod tests {
     use super::{
-        opencode_model_choices, opencode_structured_config_value,
-        opencode_structured_model_choices, validate_opencode_structured_model, validate_run_cwd,
+        opencode_model_choices, opencode_structured_model_choices,
+        validate_opencode_structured_model, validate_run_cwd,
     };
     use serde_json::json;
     use std::fs;
@@ -3023,57 +3259,6 @@ mod tests {
     fn validate_run_cwd_accepts_existing_directory() {
         let cwd = std::env::current_dir().expect("current_dir");
         validate_run_cwd(cwd.to_str().expect("utf8 cwd")).expect("existing cwd should pass");
-    }
-
-    #[test]
-    fn opencode_structured_config_disables_share_and_plugins() {
-        let temp = std::env::temp_dir().join(format!(
-            "relay-opencode-config-test-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let config_dir = temp.join("opencode");
-        fs::create_dir_all(&config_dir).expect("create config dir");
-        let config_path = config_dir.join("opencode.json");
-        fs::write(
-            &config_path,
-            serde_json::to_string(&json!({
-                "share": "auto",
-                "plugin": ["demo-plugin"],
-                "model": "cch-oai/gpt-5.4"
-            }))
-            .expect("encode config"),
-        )
-        .expect("write config");
-
-        let _xdg = EnvVarGuard::set("XDG_CONFIG_HOME", temp.to_str().expect("utf8 temp"));
-        let value = opencode_structured_config_value(None).expect("structured config value");
-        assert_eq!(
-            value.get("share").and_then(|v| v.as_str()),
-            Some("disabled")
-        );
-        assert!(value.get("plugin").is_none());
-        assert_eq!(
-            value.get("model").and_then(|v| v.as_str()),
-            Some("cch-oai/gpt-5.4")
-        );
-
-        fs::remove_dir_all(&temp).ok();
-    }
-
-    #[test]
-    fn opencode_structured_config_defaults_when_global_missing() {
-        let _xdg = EnvVarGuard::unset("XDG_CONFIG_HOME");
-        let temp_home = std::env::temp_dir().join(format!(
-            "relay-opencode-home-test-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        fs::create_dir_all(&temp_home).expect("create temp home");
-        let _home = EnvVarGuard::set("HOME", temp_home.to_str().expect("utf8 temp home"));
-
-        let value = opencode_structured_config_value(None).expect("default structured config");
-        assert_eq!(value, json!({ "share": "disabled" }));
-
-        fs::remove_dir_all(&temp_home).ok();
     }
 
     #[test]
@@ -3165,5 +3350,317 @@ mod tests {
         let err = validate_opencode_structured_model(Some("cch-g/g3-flash-preview"))
             .expect_err("cch-g model should be rejected");
         assert!(err.to_string().contains("cch-g/g3-flash-preview"));
+    }
+
+    #[test]
+    fn serve_tool_transitions_emit_call_then_result() {
+        use super::{ServeToolTransition, serve_tool_transitions};
+        let running = json!({
+            "id": "prt_1", "type": "tool", "callID": "call_1", "tool": "edit",
+            "state": { "status": "running", "input": { "path": "a.ts" } }
+        });
+        assert_eq!(
+            serve_tool_transitions(&running, false),
+            vec![ServeToolTransition::Call {
+                call_id: "call_1".to_string(),
+                tool: "edit".to_string()
+            }]
+        );
+        assert!(
+            serve_tool_transitions(&running, true).is_empty(),
+            "repeat running state must not re-emit call"
+        );
+
+        let done = json!({
+            "id": "prt_1", "type": "tool", "callID": "call_1", "tool": "edit",
+            "state": { "status": "completed", "input": {}, "output": "ok",
+                       "title": "Edited a.ts", "metadata": {},
+                       "time": { "start": 1, "end": 2 } }
+        });
+        assert_eq!(
+            serve_tool_transitions(&done, true),
+            vec![ServeToolTransition::ResultOk {
+                call_id: "call_1".to_string(),
+                tool: "edit".to_string()
+            }]
+        );
+        // First sight already completed: call + result together (catch-up path).
+        let both = serve_tool_transitions(&done, false);
+        assert_eq!(both.len(), 2);
+        assert!(matches!(both[0], ServeToolTransition::Call { .. }));
+        assert!(matches!(both[1], ServeToolTransition::ResultOk { .. }));
+
+        let failed = json!({
+            "id": "prt_2", "type": "tool", "callID": "call_2", "tool": "bash",
+            "state": { "status": "error", "input": {}, "error": "exit 1",
+                       "time": { "start": 1, "end": 2 } }
+        });
+        assert_eq!(
+            serve_tool_transitions(&failed, true),
+            vec![ServeToolTransition::ResultErr {
+                call_id: "call_2".to_string(),
+                tool: "bash".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn serve_tool_transitions_ignore_non_tool_parts() {
+        use super::serve_tool_transitions;
+        let text = json!({ "id": "prt_9", "type": "text", "text": "hi" });
+        assert!(serve_tool_transitions(&text, false).is_empty());
+        let no_id = json!({ "type": "tool", "state": { "status": "completed" } });
+        assert!(serve_tool_transitions(&no_id, false).is_empty());
+    }
+
+    #[test]
+    fn serve_permission_summary_shapes() {
+        use super::serve_permission_summary;
+        let asked = json!({
+            "permission": "edit", "patterns": ["**/*.ts"], "metadata": {}
+        });
+        let (name, args) = serve_permission_summary(&asked, false);
+        assert_eq!(name, "edit");
+        assert_eq!(args.get("detail").and_then(|v| v.as_str()), Some("**/*.ts"));
+        let v2 = json!({ "action": "bash", "resources": ["ls -la"] });
+        let (name, args) = serve_permission_summary(&v2, true);
+        assert_eq!(name, "bash");
+        assert_eq!(args.get("detail").and_then(|v| v.as_str()), Some("ls -la"));
+    }
+
+    use super::{Run, RunManager, ServePumpState, map_serve_event};
+    use std::sync::Arc;
+
+    fn test_serve_run(session_id: &str) -> (RunManager, Arc<Run>) {
+        let redactor = Arc::new(relay_protocol::redaction::Redactor::new(&[]).expect("redactor"));
+        let (tx, _rx) = tokio::sync::broadcast::channel(64);
+        let manager = RunManager::new(
+            "test-host".to_string(),
+            "/tmp/relay-test.sock".to_string(),
+            redactor,
+            tx,
+        );
+        let run = Arc::new(Run {
+            run_id: "run-test".to_string(),
+            seq: std::sync::atomic::AtomicI64::new(0),
+            pty: None,
+            writer: tokio::sync::Mutex::new(Box::new(std::io::sink())),
+            pid: 0,
+            cwd: "/tmp".to_string(),
+            tool: "opencode".to_string(),
+            prompt_regex: crate::runners::base_prompt_regex("opencode"),
+            awaiting_input: tokio::sync::Mutex::new(false),
+            stdin_line_buf: tokio::sync::Mutex::new(Vec::new()),
+            processed_input_ids: tokio::sync::Mutex::new(std::collections::HashSet::new()),
+            session_allow_tools: tokio::sync::Mutex::new(std::collections::HashSet::new()),
+            pending_permission: tokio::sync::Mutex::new(None),
+            codex_mcp: tokio::sync::Mutex::new(None),
+            codex_rpc_waiters: std::sync::Mutex::new(std::collections::HashMap::new()),
+            codex_call_lock: tokio::sync::Mutex::new(()),
+            opencode_serve: true,
+            opencode_session_id: std::sync::Mutex::new(Some(session_id.to_string())),
+            serve_sse_abort: std::sync::Mutex::new(None),
+            opencode_call_lock: tokio::sync::Mutex::new(()),
+            opencode_model: None,
+            tmux_session: None,
+            default_approve_text: String::new(),
+            default_deny_text: String::new(),
+        });
+        (manager, run)
+    }
+
+    fn drain(
+        rx: &mut tokio::sync::broadcast::Receiver<relay_protocol::WsEnvelope>,
+    ) -> Vec<relay_protocol::WsEnvelope> {
+        let mut out = Vec::new();
+        while let Ok(env) = rx.try_recv() {
+            out.push(env);
+        }
+        out
+    }
+
+    fn serve_event(etype: &str, payload: serde_json::Value) -> crate::opencode_serve::ServeEvent {
+        crate::opencode_serve::ServeEvent {
+            etype: etype.to_string(),
+            payload,
+        }
+    }
+
+    #[test]
+    fn serve_stop_error_text_surfaces_op_and_cause() {
+        let err = anyhow::anyhow!("http 500: boom");
+        assert_eq!(
+            super::serve_stop_error_text("abort", &err),
+            "opencode abort failed: http 500: boom"
+        );
+        assert_eq!(
+            super::serve_stop_error_text("delete", &err),
+            "opencode delete failed: http 500: boom"
+        );
+    }
+
+    #[tokio::test]
+    async fn serve_concurrent_prompts_serialize_behind_call_lock() {
+        let (_manager, run) = test_serve_run("ses_test");
+        let guard = run.opencode_call_lock.lock().await;
+        assert!(
+            run.opencode_call_lock.try_lock().is_err(),
+            "second prompt must wait behind opencode_call_lock (serialize-behind-lock semantics)"
+        );
+        drop(guard);
+        assert!(run.opencode_call_lock.try_lock().is_ok());
+    }
+
+    #[tokio::test]
+    async fn serve_delta_reaches_broadcast_receiver() {
+        let (manager, run) = test_serve_run("ses_test");
+        let mut rx = manager.subscribe();
+        let mut state = ServePumpState::default();
+
+        // Assistant role learned first (mirrors live message.updated order).
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.updated",
+                json!({
+                    "sessionID": "ses_test",
+                    "info": { "id": "msg_a", "role": "assistant", "sessionID": "ses_test" }
+                }),
+            ),
+        )
+        .await;
+        assert!(drain(&mut rx).is_empty());
+
+        // Live shape from 08:08:27 probe: must produce exactly one run.output.
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.part.delta",
+                json!({
+                    "sessionID": "ses_test",
+                    "messageID": "msg_a",
+                    "partID": "prt_1",
+                    "field": "text",
+                    "delta": "2E_DETAIL"
+                }),
+            ),
+        )
+        .await;
+        let got = drain(&mut rx);
+        assert_eq!(got.len(), 1, "delta must emit one envelope, got {got:?}");
+        assert_eq!(got[0].r#type, "run.output");
+        assert_eq!(
+            got[0].data.get("text").and_then(|v| v.as_str()),
+            Some("2E_DETAIL")
+        );
+        assert_eq!(got[0].run_id.as_deref(), Some("run-test"));
+
+        // Final full-text part for the already-streamed part: no duplicate.
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.part.updated",
+                json!({
+                    "sessionID": "ses_test",
+                    "part": {
+                        "id": "prt_1", "messageID": "msg_a", "sessionID": "ses_test",
+                        "type": "text", "text": "E2E_DETAIL"
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(drain(&mut rx).is_empty());
+
+        // Fresh unseen text part (role unknown): emits full text once.
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.part.updated",
+                json!({
+                    "sessionID": "ses_test",
+                    "part": {
+                        "id": "prt_9", "messageID": "msg_a", "sessionID": "ses_test",
+                        "type": "text", "text": "hello"
+                    }
+                }),
+            ),
+        )
+        .await;
+        let got = drain(&mut rx);
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            got[0].data.get("text").and_then(|v| v.as_str()),
+            Some("hello")
+        );
+    }
+
+    #[tokio::test]
+    async fn serve_permission_asked_reaches_broadcast_receiver() {
+        let (manager, run) = test_serve_run("ses_test");
+        let mut rx = manager.subscribe();
+        let mut state = ServePumpState::default();
+
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "permission.asked",
+                json!({
+                    "id": "per_1",
+                    "sessionID": "ses_test",
+                    "permission": "edit",
+                    "patterns": ["**/*.ts"],
+                    "metadata": {},
+                    "always": []
+                }),
+            ),
+        )
+        .await;
+        let got = drain(&mut rx);
+        let types = got.iter().map(|e| e.r#type.as_str()).collect::<Vec<_>>();
+        assert!(types.contains(&"run.permission_requested"), "got {types:?}");
+        assert!(types.contains(&"run.awaiting_input"), "got {types:?}");
+        assert!(*run.awaiting_input.lock().await);
+        let pending = run.pending_permission.lock().await;
+        let serve = pending
+            .as_ref()
+            .and_then(|p| p.serve_permission.clone())
+            .expect("serve pending stored");
+        assert_eq!(serve.permission_id, "per_1");
+    }
+
+    #[tokio::test]
+    async fn serve_foreign_session_events_are_ignored() {
+        let (manager, run) = test_serve_run("ses_test");
+        let mut rx = manager.subscribe();
+        let mut state = ServePumpState::default();
+
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.part.delta",
+                json!({
+                    "sessionID": "ses_OTHER",
+                    "messageID": "msg_x",
+                    "partID": "prt_x",
+                    "field": "text",
+                    "delta": "nope"
+                }),
+            ),
+        )
+        .await;
+        assert!(drain(&mut rx).is_empty());
     }
 }
