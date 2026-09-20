@@ -121,7 +121,31 @@
         "warnings": 0,
         "exit_code": 0
       }
+    },
+    {
+      "type": "validate",
+      "timestamp": "2026-09-20T03:47:08Z",
+      "payload": {
+        "ok": true,
+        "strict": true,
+        "allow_truth_drift": false,
+        "check_evidence": false,
+        "check_scope": false,
+        "errors": 0,
+        "warnings": 0,
+        "exit_code": 0
+      }
+    },
+    {
+      "type": "finish_local",
+      "timestamp": "2026-09-20T03:47:48Z",
+      "payload": {
+        "into": "main",
+        "from": "change/pwa-prompt-filter-v2",
+        "push": false,
+        "gateTier": "strict"
+      }
     }
   ],
-  "updated_at": "2026-09-20T03:46:30Z"
+  "updated_at": "2026-09-20T03:47:48Z"
 }

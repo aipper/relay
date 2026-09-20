@@ -137,6 +137,17 @@ memories:
     tags:
       - seed:plan
     summary: '- 日期：2026-09-18 - 复杂度：medium（前端 3 文件 + 单测 + 浏览器验证；后端不动） - ChangeType: frontend-logic - 步骤数：10 步，每步 ≤3 原子操作'
+  change://2026-09-20-11-40-00-pwa-prompt-filter-v2:
+    title: 'Plan: pwa-prompt-filter-v2'
+    domain: change
+    path: change/2026-09-20-11-40-00-pwa-prompt-filter-v2.md
+    created: '2026-09-20T03:47:14.064Z'
+    updated: '2026-09-20T03:47:14.065Z'
+    tags:
+      - seed:plan
+    summary: >-
+      - ChangeID: pwa-prompt-filter-v2 - ProblemID: PROB-001 - ContractRow: ProblemID=PROB-001 - PlanFile:
+      .aiws/plan/2026-09-2011-40-00-pwa-prompt-filter-v2.md - EvidencePath: .aiws/changes/pwa-prompt-f...
   change://20260413-pwa-playwright-intake-intake:
     title: 'Intake: Playwright Testing & PWA Capability Assessment'
     domain: change
@@ -227,3 +238,13 @@ memories:
     updated: '2026-09-19T16:58:26.666Z'
     tags: []
     summary: 填写原则：只写“确实在用且影响决策”的信息，避免长篇大论。
+  decision://pwa-prompt-filter-v2:
+    title: Pwa Prompt Filter V2
+    domain: decision
+    path: decision/pwa-prompt-filter-v2.md
+    created: '2026-09-20T03:47:20.563Z'
+    updated: '2026-09-20T03:47:20.564Z'
+    tags: []
+    summary: >-
+      PROB-001后续修复：isPromptLike v1行首锚定漏掉真实starship
+      prompt行中relay-run形态；v2规则=行内relay-run-uuid+字形/日期时间才判prompt，裸子串引用永不命中(F-1锁)；改动web/src/lib/stores/utils.ts+clean-terminal.test.ts(+4用例)，单测100过，build成功，双审查无...
