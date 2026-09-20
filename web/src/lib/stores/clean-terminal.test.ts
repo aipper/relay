@@ -77,6 +77,30 @@ describe("正常输出锁定（修复不得洗掉）", () => {
   });
 });
 
+describe("v2 中段 prompt 形态（PROB-001）", () => {
+  it("真 starship 空闲行（行中 relay-run-<uuid> + 日期时间，无 ❯ 字形）判为 prompt", () => {
+    // 粘贴行无 ❯，须由日期时间子句捕获；含 U+E0B6 powerline 分隔符（此处略去，纯文本等价）。
+    const line =
+      "6f2b3d74-a09a-4f7d-820d-770f1d9a1470  inux   2026-09-20 11:28    relay-run-6f2b3d74-a09a-4f7d-820d-770f1d9a1470  inux   2026-09-20 11:28 ";
+    expect(isPromptLike(line)).toBe(true);
+    expect(stripPromptOnlyLines(line)).toBe("");
+  });
+  it("行中 relay-run- + 行内字形判为 prompt", () => {
+    expect(isPromptLike("relay-run-abc123 in ~/x ❯")).toBe(true);
+    expect(isPromptLike("6f2b3d74 inux relay-run-6f2b3d74-a09a-4f7d-820d-770f1d9a1470 ➜")).toBe(true);
+    // 字形在行中（非行尾）：仅 v2 子句可捕获，行尾锚规则够不着。
+    expect(isPromptLike("foo relay-run-6f2b3d74-a09a-4f7d-820d-770f1d9a1470 ❯ bar")).toBe(true);
+  });
+  it("uuid 但无字形/日期时间仍非 prompt（F-1 锁）", () => {
+    expect(isPromptLike("connecting to relay-run-6f2b3d74 host")).toBe(false);
+    expect(isPromptLike("connecting to relay-run-6f2b3d74-a09a-4f7d-820d-770f1d9a1470 host")).toBe(false);
+  });
+  it("裸 #/%/$ 行非 prompt", () => {
+    expect(isPromptLike("Progress: 100%")).toBe(false);
+    expect(isPromptLike("cost: 5$")).toBe(false);
+  });
+});
+
 describe("mergeOutputFrames 事件视图逐行去重", () => {
   it("心跳重绘帧整帧吞掉", () => {
     const frame = `${PROMPT}\nstatus ok`;

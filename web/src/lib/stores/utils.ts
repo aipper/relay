@@ -144,6 +144,8 @@ export function isPromptLike(line: string): boolean {
   if (/^\$\s*$/.test(t) || /^\$ /.test(t)) return true;
   // relay-run- 必须是行首提示符形态（后接 " in "/" on " 或提示符字形），而非任意子串——正常日志引用会话名不得被吞。
   if (/^relay-run-\S+(?:\s+(?:in|on)\s|\s*[❯➜›])/.test(t)) return true;
+  // v2 中段形态（PROB-001）：真 starship 空闲行把 relay-run-<uuid> 放行中，须凭 uuid +（行内字形 ❯/➜/› 任一处或日期时间）才算 prompt；裸子串仍不算（F-1 锁）。
+  if (/relay-run-[0-9a-f-]{8,}/.test(t) && (/[❯➜›]/.test(t) || /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(t))) return true;
   return false;
 }
 
