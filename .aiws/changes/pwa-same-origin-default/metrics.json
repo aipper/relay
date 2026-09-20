@@ -37,7 +37,17 @@
         "warnings": 5,
         "exit_code": 0
       }
+    },
+    {
+      "type": "finish_local",
+      "timestamp": "2026-09-20T06:02:03Z",
+      "payload": {
+        "into": "main",
+        "from": "change/pwa-same-origin-default",
+        "push": false,
+        "gateTier": "strict"
+      }
     }
   ],
-  "updated_at": "2026-09-20T06:00:23Z"
+  "updated_at": "2026-09-20T06:02:03Z"
 }
