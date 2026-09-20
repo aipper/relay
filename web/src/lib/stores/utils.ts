@@ -7,11 +7,8 @@ export function uid(): string {
 }
 
 export function inferDefaultApiBaseUrl(): string {
-  if (typeof window === "undefined") return "http://127.0.0.1:8787";
-  const host = window.location?.hostname || "127.0.0.1";
-  const proto = window.location?.protocol === "https:" ? "https" : "http";
-  if (window.location?.port === "8787") return window.location.origin;
-  return `${proto}://${host}:8787`;
+  if (typeof window === "undefined" || !window.location?.origin) return "http://127.0.0.1:8787";
+  return window.location.origin;
 }
 
 export function toWsBase(url: string) {

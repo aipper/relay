@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
 import {
   applyTerminalEdits,
   basename,
@@ -6,6 +6,7 @@ import {
   computeOutputMatches,
   dataBool,
   dataString,
+  inferDefaultApiBaseUrl,
   isProbablyInsecureUrl,
   parseHostToolStatuses,
   sanitizeTerminalOutput,
@@ -163,5 +164,42 @@ describe("computeOutputMatches", () => {
     expect(ms).toHaveLength(2);
     expect(ms[0]).toMatchObject({ line: 0, start: 0, end: 3 });
     expect(ms[1]).toMatchObject({ line: 0, start: 4, end: 7 });
+  });
+});
+
+describe("inferDefaultApiBaseUrl", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("默认返回页面 origin（任意端口，如 :28080）", () => {
+    vi.stubGlobal("window", { location: { origin: "http://192.168.1.10:28080" } });
+    expect(inferDefaultApiBaseUrl()).toBe("http://192.168.1.10:28080");
+  });
+
+  it("在 :8787 页面也返回同源 origin", () => {
+    vi.stubGlobal("window", { location: { origin: "http://127.0.0.1:8787" } });
+    expect(inferDefaultApiBaseUrl()).toBe("http://127.0.0.1:8787");
+  });
+
+  it("https 页面返回 https origin（wss 由 toWsBase 推导）", () => {
+    vi.stubGlobal("window", { location: { origin: "https://example.com" } });
+    expect(inferDefaultApiBaseUrl()).toBe("https://example.com");
+    expect(toWsBase(inferDefaultApiBaseUrl())).toBe("wss://example.com");
+  });
+
+  it("ws 推导跟随同源（http→ws）", () => {
+    vi.stubGlobal("window", { location: { origin: "http://192.168.1.10:28080" } });
+    expect(toWsBase(inferDefaultApiBaseUrl())).toBe("ws://192.168.1.10:28080");
+  });
+
+  it("不读写 localStorage：已自定义的 relay.baseUrl/relay.useCustomServer 不被覆盖", () => {
+    const getItem = vi.fn();
+    const setItem = vi.fn();
+    vi.stubGlobal("window", { location: { origin: "http://10.0.0.5:28080" } });
+    vi.stubGlobal("localStorage", { getItem, setItem, removeItem: vi.fn(), clear: vi.fn() });
+    expect(inferDefaultApiBaseUrl()).toBe("http://10.0.0.5:28080");
+    expect(getItem).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
   });
 });
