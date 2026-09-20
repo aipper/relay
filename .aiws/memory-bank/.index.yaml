@@ -178,6 +178,16 @@ memories:
     summary: >-
       PWA空闲prompt刷屏修复: web侧reduceToBlocks经stripPromptOnlyLines去prompt行(utils新增helper,终端行为不变);
       F-1收紧isPromptLike(行首锚定,去裸#/%/$), F-2 important帧永不丢; unit 96过/build过/E2E 51过; 范围web/src/lib 4文件+csv, 无server/h...
+  decision://pwa-prompt-filter-v2:
+    title: Pwa Prompt Filter V2
+    domain: decision
+    path: decision/pwa-prompt-filter-v2.md
+    created: '2026-09-20T03:47:20.563Z'
+    updated: '2026-09-20T03:47:20.564Z'
+    tags: []
+    summary: >-
+      PROB-001后续修复：isPromptLike v1行首锚定漏掉真实starship
+      prompt行中relay-run形态；v2规则=行内relay-run-uuid+字形/日期时间才判prompt，裸子串引用永不命中(F-1锁)；改动web/src/lib/stores/utils.ts+clean-terminal.test.ts(+4用例)，单测100过，build成功，双审查无...
   general://implementation-plan:
     title: Implementation Plan
     domain: general
@@ -238,13 +248,3 @@ memories:
     updated: '2026-09-19T16:58:26.666Z'
     tags: []
     summary: 填写原则：只写“确实在用且影响决策”的信息，避免长篇大论。
-  decision://pwa-prompt-filter-v2:
-    title: Pwa Prompt Filter V2
-    domain: decision
-    path: decision/pwa-prompt-filter-v2.md
-    created: '2026-09-20T03:47:20.563Z'
-    updated: '2026-09-20T03:47:20.564Z'
-    tags: []
-    summary: >-
-      PROB-001后续修复：isPromptLike v1行首锚定漏掉真实starship
-      prompt行中relay-run形态；v2规则=行内relay-run-uuid+字形/日期时间才判prompt，裸子串引用永不命中(F-1锁)；改动web/src/lib/stores/utils.ts+clean-terminal.test.ts(+4用例)，单测100过，build成功，双审查无...
