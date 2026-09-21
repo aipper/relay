@@ -77,8 +77,8 @@ memories:
     title: 'Plan: 吸收 paseo 回显与指令设计（全序列）'
     domain: change
     path: change/2026-09-17-11-04-38-paseo-absorb.md
-    created: '2026-09-20T10:34:07.965Z'
-    updated: '2026-09-20T10:34:07.966Z'
+    created: '2026-09-21T06:36:36.717Z'
+    updated: '2026-09-21T06:36:36.717Z'
     tags:
       - seed:plan
     summary: >-
@@ -88,8 +88,8 @@ memories:
     title: 'Plan: PWA e2e 套件全绿（修 30 个预置失败）'
     domain: change
     path: change/2026-09-17-17-20-56-pwa-e2e-green.md
-    created: '2026-09-20T10:34:07.976Z'
-    updated: '2026-09-20T10:34:07.976Z'
+    created: '2026-09-21T06:36:36.724Z'
+    updated: '2026-09-21T06:36:36.724Z'
     tags:
       - seed:plan
     summary: >-
@@ -99,8 +99,8 @@ memories:
     title: 'Plan: web 前端 vitest 单测基建 + 首批用例'
     domain: change
     path: change/2026-09-17-18-25-00-web-unit-vitest.md
-    created: '2026-09-20T10:34:07.987Z'
-    updated: '2026-09-20T10:34:07.987Z'
+    created: '2026-09-21T06:36:36.729Z'
+    updated: '2026-09-21T06:36:36.729Z'
     tags:
       - seed:plan
     summary: >-
@@ -110,8 +110,8 @@ memories:
     title: 'plan: web-unit-blocks（blocks 单测覆盖）'
     domain: change
     path: change/2026-09-17-19-10-00-web-unit-blocks.md
-    created: '2026-09-20T10:34:07.996Z'
-    updated: '2026-09-20T10:34:07.996Z'
+    created: '2026-09-21T06:36:36.738Z'
+    updated: '2026-09-21T06:36:36.738Z'
     tags:
       - seed:plan
     summary: >-
@@ -121,8 +121,8 @@ memories:
     title: 'plan: web-unit-more（stores/utils 剩余纯函数单测）'
     domain: change
     path: change/2026-09-17-19-40-00-web-unit-more.md
-    created: '2026-09-20T10:34:08.007Z'
-    updated: '2026-09-20T10:34:08.007Z'
+    created: '2026-09-21T06:36:36.745Z'
+    updated: '2026-09-21T06:36:36.745Z'
     tags:
       - seed:plan
     summary: >-
@@ -132,8 +132,8 @@ memories:
     title: 'Plan: pwa-clean-terminal（PWA 会话终端干净化）'
     domain: change
     path: change/2026-09-18-11-15-00-pwa-clean-terminal.md
-    created: '2026-09-20T10:34:08.020Z'
-    updated: '2026-09-20T10:34:08.020Z'
+    created: '2026-09-21T06:36:36.751Z'
+    updated: '2026-09-21T06:36:36.752Z'
     tags:
       - seed:plan
     summary: '- 日期：2026-09-18 - 复杂度：medium（前端 3 文件 + 单测 + 浏览器验证；后端不动） - ChangeType: frontend-logic - 步骤数：10 步，每步 ≤3 原子操作'
@@ -141,8 +141,8 @@ memories:
     title: 'Plan: pwa-prompt-filter-v2'
     domain: change
     path: change/2026-09-20-11-40-00-pwa-prompt-filter-v2.md
-    created: '2026-09-20T10:34:08.025Z'
-    updated: '2026-09-20T10:34:08.025Z'
+    created: '2026-09-21T06:36:36.756Z'
+    updated: '2026-09-21T06:36:36.756Z'
     tags:
       - seed:plan
     summary: >-
@@ -152,8 +152,8 @@ memories:
     title: Intake — opencode 走 serve + SDK 结构化（frozen）
     domain: change
     path: change/2026-09-20-14-40-23-opencode-serve-sdk-intake.md
-    created: '2026-09-20T10:34:08.031Z'
-    updated: '2026-09-20T10:34:08.031Z'
+    created: '2026-09-21T06:36:36.761Z'
+    updated: '2026-09-21T06:36:36.761Z'
     tags:
       - seed:plan
     summary: '- ChangeID: - ReqID: HST-023（后补合同行） / Problem_ID: PROB-001（PWA 空闲 prompt 刷屏根因级修复） - Ready for ws-plan: yes'
@@ -161,13 +161,24 @@ memories:
     title: 'Plan: opencode serve + SDK structured (opencode-serve-sdk)'
     domain: change
     path: change/2026-09-20-14-51-18-opencode-serve-sdk.md
-    created: '2026-09-20T10:34:08.035Z'
-    updated: '2026-09-20T10:34:08.035Z'
+    created: '2026-09-21T06:36:36.765Z'
+    updated: '2026-09-21T06:36:36.765Z'
     tags:
       - seed:plan
     summary: >-
-      - ChangeID: opencode-serve-sdk - ReqID: HST-023 - ProblemID: PROB-001 - ContractRow: HST-023
-      (.aiws/requirements/requirements-issues.csv) - PlanFile: .aiws/plan/2026-09-2014-51-18-opencode-serve-sd...
+      - ChangeID: opencode-serve-sdk - ReqID: HST-023 - ProblemID: PROB-001 - ContractRow: HST-023, PROB-001 - PlanFile:
+      .aiws/plan/2026-09-2014-51-18-opencode-serve-sdk.md - EvidencePath: .aiws/changes/...
+  change://2026-09-21-11-50-00-host-run-resilience:
+    title: 'Plan: host-run-resilience（host 保活 + 死会话 410）'
+    domain: change
+    path: change/2026-09-21-11-50-00-host-run-resilience.md
+    created: '2026-09-21T06:36:36.770Z'
+    updated: '2026-09-21T06:36:36.770Z'
+    tags:
+      - seed:plan
+    summary: >-
+      - ChangeID: host-run-resilience - ReqID: SRV-001 - ProblemID: none - ContractRow: SRV-001, HST-024, WEB-076 -
+      PlanFile: .aiws/plan/2026-09-2111-50-00-host-run-resilience.md - EvidencePath: .aiws/ch...
   change://20260413-pwa-playwright-intake-intake:
     title: 'Intake: Playwright Testing & PWA Capability Assessment'
     domain: change
@@ -188,16 +199,16 @@ memories:
     summary: >-
       - ChangeID: hapi-actionable-cards - ReqID: WEB-062 - ContractRow(s): ReqID=WEB-062, ReqID=WEB-063, ReqID=WEB-064,
       ReqID=SRV-020, ReqID=HST-020 - PlanFile: plan/hapi-actionable-cards.md - EvidencePa...
-  decision://opencode-serve-sdk:
-    title: Opencode Serve Sdk
+  decision://host-run-resilience:
+    title: Host Run Resilience
     domain: decision
-    path: decision/opencode-serve-sdk.md
-    created: '2026-09-20T10:34:07.669Z'
-    updated: '2026-09-20T10:34:07.670Z'
+    path: decision/host-run-resilience.md
+    created: '2026-09-21T06:36:36.456Z'
+    updated: '2026-09-21T06:36:36.457Z'
     tags: []
     summary: >-
-      hostd自托管opencode serve常驻进程+SSET映射替代逐prompt短进程(HST-023/PROB-001); PTY仅RELAYOPENCODEMODE=tui回退; 审批主POST
-      /permission/:id/reply; W2/W4中断语义已修; test 25过
+      host-run-resilience交付: SRV-001 server心跳超RELAYHOSTOFFLINESTALESECS(60s)标stale, 未知/stale run input回410(JSON reason),
+      正常204不变; HST-024 scripts/hostd-keepalive.sh+relay-hostd.service+docs/deploy.md, se...
   general://implementation-plan:
     title: Implementation Plan
     domain: general
@@ -228,7 +239,7 @@ memories:
     domain: project
     path: project/requirement.md
     created: '2026-07-30T06:32:19.851Z'
-    updated: '2026-09-20T10:34:07.941Z'
+    updated: '2026-09-21T06:36:36.697Z'
     tags:
       - seed:requirement
     summary: <!-- AIWSMANAGEDBEGIN:requirements:contract --> 本文件是工作区需求的唯一真值来源。AI 在制定计划与执行测试时必须以此为准。
