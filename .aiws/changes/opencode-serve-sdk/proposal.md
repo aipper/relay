@@ -9,7 +9,7 @@
 - Change_ID: opencode-serve-sdk
 - Req_ID: HST-023
 - Problem_ID: PROB-001
-- Contract_Row: HST-023
+- Contract_Row: HST-023, PROB-001
 - Plan_File: .aiws/plan/2026-09-20_14-51-18-opencode-serve-sdk.md
 - Evidence_Path: .aiws/changes/opencode-serve-sdk/evidence/
 - Change_Type: backend-api
