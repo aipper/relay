@@ -9,7 +9,7 @@
 - Change_ID: opencode-serve-sdk
 - Req_ID: HST-023
 - Problem_ID: PROB-001
-- Contract_Row: .aiws/requirements/requirements-issues.csv HST-023
+- Contract_Row: HST-023
 - Plan_File: .aiws/plan/2026-09-20_14-51-18-opencode-serve-sdk.md
 - Evidence_Path: .aiws/changes/opencode-serve-sdk/evidence/
 - Change_Type: backend-api
@@ -67,7 +67,7 @@
 
 ## 验证计划（必须可复现）
 
-- 命令：
+- 命令（验证入口见 `AI_WORKSPACE.md`；Rust workspace 用 cargo）：
   - `cargo test -p relay-hostd`
   - `cargo build -p relay-server -p relay-hostd`
   - 真机走查：serve 模式起 opencode 会话，PWA 事件视图结构化渲染、无 ANSI 刷屏；kill serve 进程观察自动重拉

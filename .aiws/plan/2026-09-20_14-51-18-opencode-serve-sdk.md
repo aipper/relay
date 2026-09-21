@@ -4,7 +4,7 @@
 - Change_ID: opencode-serve-sdk
 - Req_ID: HST-023
 - Problem_ID: PROB-001
-- Contract_Row: HST-023 (.aiws/requirements/requirements-issues.csv)
+- Contract_Row: HST-023
 - Plan_File: .aiws/plan/2026-09-20_14-51-18-opencode-serve-sdk.md
 - Evidence_Path: .aiws/changes/opencode-serve-sdk/evidence/
 - Change_Type: backend-api (hostd Rust; Change_Type 判定理由：改动集中在 hostd 进程管理与事件映射，需 cargo test/build + 真机走查验证)
@@ -25,17 +25,14 @@ hostd 托管 `opencode serve` 常驻进程，经 SSE 消费结构化事件替代
 - `.aiws/requirements/requirements-issues.csv`（HST-023 已加）、`REQUIREMENTS.md` + `requirements/CHANGELOG.md`（HST-023 条款待补）
 
 ## Plan
-- Phase 1 实现（delegated, subagent）：
-  - Step 1: 新增 `hostd/src/opencode_serve.rs`（serve 拉起/探活/重拉 + SSE 订阅 + 事件映射 + 单测）
-  - Step 2: 改 `run_manager.rs` 路由（serve 默认；删短进程路径；tui/pty 保留）
-  - Step 3: REST 接入（message/prompt_async/permissions/abort）+ password env 注入 + docs
-- Phase 2 验证（主 session）：
-  - Step 4: `cargo test -p relay-hostd`（期望全过）
-  - Step 5: `cargo build -p relay-server -p relay-hostd`（期望成功）
-  - Step 6: 真机走查（serve 会话结构化渲染无刷屏；kill serve 验证重拉）
-- Phase 3 交付：
-  - Step 7: spec-review + quality-review 双审查落盘
-  - Step 8: verify-bc + commit + MEM_SYNC + finish（stash 噪音模式）
+1. 新增 `hostd/src/opencode_serve.rs`：serve 拉起/探活/重拉 + `GET /event` SSE 订阅 + 事件映射 + 单测（subagent 实现）。
+2. 改 `hostd/src/run_manager.rs`：serve 默认路由，删短进程 `opencode run` 路径，`tui/pty` 保留 PTY。
+3. 接 REST（`prompt_async`/permission reply/abort）+ `OPENCODE_SERVER_PASSWORD` env 注入 + 写 `docs/hostd-local-api.md` serve 小节。
+4. 跑 `cargo test -p relay-hostd`：期望全过（25 passed）。
+5. 跑 `cargo build -p relay-server -p relay-hostd` + `cargo fmt --check` + `cargo clippy`：期望成功且无新增警告。
+6. 落盘双审查：`review/spec-review.md` + `review/quality-review.md`，修 B1/W1/W2 与代码 W2/W4。
+7. 同步需求：HST-023 条款进 `REQUIREMENTS.md` + `.aiws/requirements/CHANGELOG.md`，合同 Evidence 列指向证据目录。
+8. 跑 `aiws verify-bc` + commit + MEM_SYNC（memory write/seed/rebuild-index）+ `aiws change finish`（stash 噪音模式）。
 
 ## Verify
 ```bash
