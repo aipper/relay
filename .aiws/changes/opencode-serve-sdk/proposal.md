@@ -4,6 +4,16 @@
 >
 > Created: 2026-09-20
 
+## Bindings
+
+- Change_ID: opencode-serve-sdk
+- Req_ID: HST-023
+- Problem_ID: PROB-001
+- Contract_Row: .aiws/requirements/requirements-issues.csv HST-023
+- Plan_File: .aiws/plan/2026-09-20_14-51-18-opencode-serve-sdk.md
+- Evidence_Path: .aiws/changes/opencode-serve-sdk/evidence/
+- Change_Type: backend-api
+
 ## 目标与非目标
 
 **目标：**
@@ -32,7 +42,7 @@
 
 - hostd 新增 serve 生命周期管理：`opencode serve --port <auto> --hostname 127.0.0.1` 拉起、探活（`/global/health`）、崩溃重拉、随 run 启停
 - 新增 SSE 订阅：`GET /event` → 事件映射到现有 envelope（text→`run.output` stdout；tool part→`tool.call/tool.result`；`permission.asked`→`run.permission_requested`；`session.status`→状态事件）
-- 发消息走 `POST /session/:id/message` / `prompt_async`；审批走 `POST /session/:id/permissions/:id`；abort 走 `POST /session/:id/abort`
+- 发消息走 `POST /session/:id/prompt_async`（204）；审批走 `POST /permission/:id/reply`（legacy `POST /session/:id/permissions/:id` 仅 404 回退）；abort 走 `POST /session/:id/abort`
 - 删除短进程路径（`opencode_submit_prompt` JSONL spawn/parse、TempOpencodeConfigHome、silent-watchdog 中与短进程相关的部分）；`RELAY_OPENCODE_MODE=tui/pty` 仍走 PTY
 - server 认证：`OPENCODE_SERVER_PASSWORD` 经 env 注入，不入 git
 

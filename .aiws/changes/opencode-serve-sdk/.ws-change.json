@@ -2,7 +2,7 @@
   "ws_change_version": 2,
   "id": "opencode-serve-sdk",
   "title": "opencode-serve-sdk",
-  "phase": "plan",
+  "phase": "planning",
   "created_at": "2026-09-20T06:50:10Z",
   "base_truth_files": {
     "AI_PROJECT.md": {
@@ -19,5 +19,34 @@
     }
   },
   "base_branch": "main",
-  "base_branch_set_at": "2026-09-20T06:50:10Z"
+  "base_branch_set_at": "2026-09-20T06:50:10Z",
+  "synced_at": "2026-09-21T00:57:02Z",
+  "synced_truth_files": {
+    "AI_PROJECT.md": {
+      "mtime": 1785393132,
+      "sha256": "394d09dd6af812711bddd7219d4eb25954d4fde452ff9e3ca978d760c21f9af6"
+    },
+    "AI_WORKSPACE.md": {
+      "mtime": 1789634275,
+      "sha256": "d27fb1bca53205ea6ab8cff4af4e7dfbc1d91a612b2f0d5995732faf367bfb4e"
+    },
+    "REQUIREMENTS.md": {
+      "mtime": 1789900303,
+      "sha256": "6eeff58d9659c126769a5c1d67013c9a0d071a640d588da491ece7745b04f6c0"
+    }
+  },
+  "sync_events": [
+    {
+      "synced_at": "2026-09-21T00:57:02Z",
+      "baseline_from": "creation",
+      "baseline_at": "2026-09-20T06:50:10Z",
+      "changed": [
+        {
+          "file": "REQUIREMENTS.md",
+          "from": "fad124ca76f25aae0f1268333f5df6ae799c9f6cf0363e2fd3d713d7a6a46b9a",
+          "to": "6eeff58d9659c126769a5c1d67013c9a0d071a640d588da491ece7745b04f6c0"
+        }
+      ]
+    }
+  ]
 }
