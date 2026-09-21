@@ -15,6 +15,8 @@
   export let onSelectSession: (id: string) => void = () => {};
   export let onRefresh: () => Promise<void> = async () => {};
   export let onSessionSelect: (e: CustomEvent<string>) => void = () => {};
+  export let deadSessionByRun: Record<string, { reason: string }> = {};
+  export let deadReasonText: (reason: string) => string = () => "";
 
   let showSessionSelector = false;
   let hostGroupCollapsed: Record<string, boolean> = {};
@@ -96,10 +98,11 @@
 {/if}
 
 {#snippet sessionCard(r)}
-  {@const st = statusLabel(r)}
+  {@const deadReason = deadSessionByRun[r.id]?.reason}
+  {@const st = deadReason ? { label: deadReasonText(deadReason), kind: "stale" } : statusLabel(r)}
   {@const title = sessionTitle(r)}
   {@const summary = sessionSummary(r)}
-  <button class="session-item" class:selected={selectedRunId === r.id} on:click={() => onSelectSession(r.id)}>
+  <button class="session-item" class:selected={selectedRunId === r.id} data-stale={r.status === "stale" || deadReason ? "1" : "0"} on:click={() => onSelectSession(r.id)}>
     <div class="session-item-top">
       {#if title}
         <div class="session-title">{title}</div>
@@ -386,6 +389,10 @@
     .session-summary {
       display: none;
     }
+  }
+
+  .session-item[data-stale="1"] {
+    opacity: 0.55;
   }
 
   .session-time {

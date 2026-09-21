@@ -61,6 +61,11 @@ class RelayStore {
   inputModalOpen = $state(false);
   inputModalText = $state("");
   stopConfirmOpen = $state(false);
+  // WEB-076 invariant: all HTTP 410 handling lives in postRunInput() only.
+  deadSessionByRun = $state<Record<string, { reason: "unknown_run" | "stale_run"; hostId: string }>>({});
+  staleConfirmOpen = $state(false);
+  deadRecreating = $state(false);
+  pendingStaleText = $state("");
   chatInputText = $state("");
   startHostId = $state("host-dev");
   startTool = $state("opencode");
@@ -124,6 +129,13 @@ class RelayStore {
   currentStartOpencodeModelsError = $derived(this.currentOpencodeToolStatus()?.models_error?.trim() ?? "");
   currentStartOpencodeModelsNote = $derived(this.currentOpencodeToolStatus()?.models_note?.trim() ?? "");
   isProbablyInsecureUrl = $derived(isProbablyInsecureUrl(this.apiBaseUrl));
+  selectedDeadInfo = $derived(this.selectedRunId ? (this.deadSessionByRun[this.selectedRunId] ?? null) : null);
+  isSelectedRunDead = $derived(this.selectedDeadInfo !== null);
+  isSelectedRunStale = $derived.by(() => {
+    if (this.selectedDeadInfo) return true;
+    const r = this.runs.find((x) => x.id === this.selectedRunId);
+    return r?.status === "stale";
+  });
 
   filteredRuns = $derived.by(() => {
     const q = this.sessionSearch.trim().toLowerCase();
@@ -347,7 +359,6 @@ class RelayStore {
           });
           if (!readyChanged) { nextRunReadyByRun = { ...nextRunReadyByRun }; readyChanged = true; }
           nextRunReadyByRun[msg.run_id] = false;
-          this.status = "running";
         } else if (msg.type === "run.exited") {
           if (!readyChanged) { nextRunReadyByRun = { ...nextRunReadyByRun }; readyChanged = true; }
           nextRunReadyByRun[msg.run_id] = false;
@@ -587,6 +598,7 @@ class RelayStore {
 
   async selectSession(runId: string) {
     this.selectedRunId = runId; this.#subscribeToRun(runId);
+    this.staleConfirmOpen = false; this.pendingStaleText = "";
     this.sessionDetailTab = "messages"; this.outputAutoScroll = true;
     if (!this.messagesByRun[runId]) await this.loadMessages(runId);
     this.#hydrateAwaitingFromMessages(runId);
@@ -626,6 +638,7 @@ class RelayStore {
     if (!this.selectedRunId || this.status !== "connected") return;
     const text = (raw ?? this.chatInputText).trim();
     if (!text) return;
+    if (!this.ensureRunAliveForSend()) { this.pendingStaleText = text; return; }
     this.chatInputText = "";
     const a = this.selectedAwaiting;
     if (a) {
@@ -642,9 +655,87 @@ class RelayStore {
 
   #sendInput(text: string) {
     if (!this.selectedRunId) return;
-    this.#sendWs({ type: "run.send_input", ts: new Date().toISOString(), run_id: this.selectedRunId, data: { input_id: uid(), actor: "web", text: text.replace(/\r\n/g, "\r").replace(/\n/g, "\r") } });
+    void this.postRunInput(this.selectedRunId, text);
   }
 
+  deadReasonText(reason: "unknown_run" | "stale_run"): string {
+    return reason === "unknown_run" ? "会话不存在" : "会话已结束";
+  }
+
+  async postRunInput(runId: string, text: string): Promise<boolean> {
+    if (!runId || !this.token) return false;
+    const url = `${this.apiBaseUrl.replace(/\/$/, "")}/runs/${encodeURIComponent(runId)}/input`;
+    let resp: Response;
+    try {
+      resp = await fetchWithTimeout(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", Authorization: `Bearer ${this.token}` },
+        body: JSON.stringify({ input_id: uid(), actor: "web", text: text.replace(/\r\n/g, "\r").replace(/\n/g, "\r") }),
+      }, 20_000);
+    } catch {
+      this.setToast("发送失败（网络错误）");
+      return false;
+    }
+    if (resp.status === 410) {
+      let reason: "unknown_run" | "stale_run" = "stale_run";
+      try {
+        const body = (await resp.json()) as { reason?: string };
+        if (body?.reason === "unknown_run") reason = "unknown_run";
+      } catch {}
+      const hostId = this.runs.find((r) => r.id === runId)?.host_id ?? this.startHostId;
+      this.deadSessionByRun = { ...this.deadSessionByRun, [runId]: { reason, hostId } };
+      return false;
+    }
+    if (resp.status === 401) {
+      this.setToast("登录已过期");
+      this.disconnect();
+      return false;
+    }
+    if (!resp.ok) {
+      this.setToast(`发送失败（${resp.status}）`);
+      return false;
+    }
+    return true;
+  }
+
+  ensureRunAliveForSend(): boolean {
+    if (!this.isSelectedRunStale) return true;
+    this.staleConfirmOpen = true;
+    return false;
+  }
+
+  async confirmSendDespiteStale() {
+    const runId = this.selectedRunId;
+    const text = this.pendingStaleText.trim();
+    this.staleConfirmOpen = false;
+    this.pendingStaleText = "";
+    if (!runId || !text) return;
+    this.chatInputText = "";
+    await this.postRunInput(runId, text + "\n");
+  }
+
+  async recreateDeadSession() {
+    const runId = this.selectedRunId;
+    const dead = runId ? this.deadSessionByRun[runId] : undefined;
+    const run = this.selectedRun;
+    if (this.deadRecreating) return;
+    this.deadRecreating = true;
+    try {
+      this.startHostId = dead?.hostId || run?.host_id || this.startHostId;
+      if (run?.tool) this.startTool = run.tool;
+      this.startOpencodeSessionId = "";
+      await this.startRun();
+      if (runId) {
+        const next = { ...this.deadSessionByRun };
+        delete next[runId];
+        this.deadSessionByRun = next;
+      }
+      this.staleConfirmOpen = false;
+      this.pendingStaleText = "";
+    } finally {
+      this.deadRecreating = false;
+    }
+  }
   sendDecision(decision: string, selectedActionId?: string) {
     if (!this.selectedRunId) return;
     const a = this.selectedAwaiting; const reqId = a?.request_id;
@@ -735,7 +826,9 @@ class RelayStore {
       if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
       if (this.startCwd.trim()) this.#rememberStartCwd(this.startHostId, this.startCwd);
       await this.refreshRuns(); this.view = "sessions";
-      await this.selectSession(resp.run_id ?? "");
+      const result = dataAny(resp, "result");
+      const newRunId = resp.run_id ?? (isRecord(result) && typeof result["run_id"] === "string" ? result["run_id"] : "");
+      await this.selectSession(newRunId);
       this.setToast(`已启动 ${this.startTool}`);
     } catch (e) { this.startError = e instanceof Error ? e.message : String(e); }
   }
@@ -806,7 +899,10 @@ class RelayStore {
   async refreshSelectedSession() { await Promise.all([this.refreshHosts(), this.refreshRuns()]); if (this.selectedRunId) await this.loadMessages(this.selectedRunId); }
   openInputModal(prefill = "") { this.inputModalText = prefill; this.inputModalOpen = true; }
   closeInputModal() { this.inputModalOpen = false; this.inputModalText = ""; }
-  sendQuickInput(text: string) { this.#sendInput(text); this.closeInputModal(); }
+  sendQuickInput(text: string) {
+    if (!this.ensureRunAliveForSend()) { this.closeInputModal(); return; }
+    this.#sendInput(text); this.closeInputModal();
+  }
   runOutputSearch() { this.outputSearchActive = this.outputSearchText.trim(); this.outputSearchCursor = 0; }
   nextOutputMatch() { if (this.outputSearchMatches.length) this.outputSearchCursor = (this.outputSearchCursor + 1) % this.outputSearchMatches.length; }
   prevOutputMatch() { if (this.outputSearchMatches.length) this.outputSearchCursor = (this.outputSearchCursor - 1 + this.outputSearchMatches.length) % this.outputSearchMatches.length; }
@@ -823,6 +919,7 @@ class RelayStore {
   async copyOutput() { try { await navigator.clipboard.writeText(this.selectedOutput || ""); this.setToast("已复制"); } catch { this.setToast("复制失败"); } }
 
   sendInputModalText() {
+    if (!this.ensureRunAliveForSend()) { this.closeInputModal(); return; }
     let t = this.inputModalText;
     if (t && !t.includes("\n") && !t.endsWith("\r")) t += "\n";
     this.#sendInput(t); this.closeInputModal();
@@ -916,6 +1013,7 @@ class RelayStore {
   }
 
   statusLabel(r: any): { label: string; kind: string } {
+    if (r.status === "stale") return { label: "已结束", kind: "stale" };
     if (r.status === "awaiting_approval") return { label: "待审批", kind: "warning" };
     if (r.status === "awaiting_input") return { label: "待输入", kind: "warning" };
     if (r.status === "running") return { label: "运行中", kind: "running" };

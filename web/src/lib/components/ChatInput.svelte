@@ -10,6 +10,7 @@
     awaitingWantsYesNo = ((a: any) => false) as (a: any) => boolean,
     onSendChatInput = ((text: string) => {}) as (text: string) => void,
     onOpenInputModal = ((text: string) => {}) as (text: string) => void,
+    isStale = false,
   } = $props();
 
   const commands = [
@@ -198,6 +199,7 @@
   {/if}
   <div class="chat-inputbar">
     <textarea
+      data-testid="chat-input"
       class="chat-textarea"
       bind:this={textareaEl}
       bind:value={localText}
@@ -205,14 +207,16 @@
       onkeydown={handleKeydown}
       oninput={handleInput}
       placeholder={
-        selectedAwaiting && (awaitingIsApproval(selectedAwaiting) || awaitingWantsYesNo(selectedAwaiting))
-          ? "待确认（Proceed?）：输入 y/n 或用上方按钮"
-          : "输入消息（/ 命令，# 快速 prompt，Enter 发送）"
+        isStale
+          ? "会话已结束：发送前会先确认，建议新建会话"
+          : selectedAwaiting && (awaitingIsApproval(selectedAwaiting) || awaitingWantsYesNo(selectedAwaiting))
+            ? "待确认（Proceed?）：输入 y/n 或用上方按钮"
+            : "输入消息（/ 命令，# 快速 prompt，Enter 发送）"
       }
       disabled={!selectedRunId || status !== "connected"}
     ></textarea>
     <div class="chat-input-actions">
-      <button onclick={handleSend} disabled={!selectedRunId || status !== "connected" || !localText.trim()} type="button">
+      <button data-testid="chat-send" onclick={handleSend} disabled={!selectedRunId || status !== "connected" || !localText.trim()} type="button">
         发送
       </button>
       <button class="secondary" onclick={() => onOpenInputModal(localText)} disabled={!selectedRunId || status !== "connected"} type="button">

@@ -10,6 +10,7 @@ pub struct Config {
     pub admin_password_hash: String,
     pub store_raw_input: bool,
     pub redaction_extra_regex: Vec<String>,
+    pub host_offline_stale_secs: u64,
 }
 
 impl Config {
@@ -59,6 +60,15 @@ impl Config {
             admin_password_hash,
             store_raw_input,
             redaction_extra_regex,
+            host_offline_stale_secs: host_offline_stale_secs(),
         })
     }
+}
+
+pub fn host_offline_stale_secs() -> u64 {
+    std::env::var("RELAY_HOST_OFFLINE_STALE_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(60)
 }

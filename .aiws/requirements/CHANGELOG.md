@@ -1,5 +1,10 @@
 # Requirements Changelog
 
+## 2026-09-21
+- SRV-001：host 心跳超 `RELAY_HOST_OFFLINE_STALE_SECS`（默认 60s）其 running runs 标 stale；`POST /runs/:id/input` 对未知 run 回 410 `{"reason":"unknown_run"}`、stale run 回 410 `{"reason":"stale_run"}`、正常 run 204 不变。
+- HST-024：hostd 保活交付（`scripts/hostd-keepalive.sh` + `scripts/relay-hostd.service` + `docs/deploy.md`）；server 对超阈值离线 host 写 WARN 告警。
+- WEB-076：PWA 收到 410 弹“会话已结束”提示 + 一键新建会话（复用 `rpc.run.start`）；stale 会话视觉区分；正常会话零打扰。
+
 ## 2026-09-20
 - HST-023：hostd 自行托管 `opencode serve` 常驻进程（懒启动、`/global/health` 探活、崩溃重拉）作为默认结构化路径；SSE 事件映射到现有 `run.output`/`tool.call`/`tool.result`/`run.permission_requested` 包络；移除一次性 `opencode run` 短进程路径；PTY 仅保留为 `RELAY_OPENCODE_MODE=tui` 回退；server/web 无变更。
 

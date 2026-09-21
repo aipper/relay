@@ -1,0 +1,44 @@
+[Unit]
+Description=relay hostd (host daemon, HST-024 keepalive)
+Documentation=file:docs/deploy.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# --- 必改：二进制路径（本机实际安装位置） ---
+ExecStart=/usr/local/bin/relay-hostd
+# 无 systemd 兜底时可用同目录的 hostd-keepalive.sh（见 docs/deploy.md 保活一节）：
+# ExecStart=/opt/relay/scripts/hostd-keepalive.sh run
+
+# --- 必改：连接信息（不要把真实 token 写进 unit 文件，推荐 EnvironmentFile） ---
+# 推荐做法：把真实值写进 /etc/relay/hostd.env（chmod 600），下面两行只留占位。
+# EnvironmentFile=-/etc/relay/hostd.env
+Environment=SERVER_BASE_URL=wss://your-server:8787
+Environment=HOST_ID=change-me-host-id
+Environment=HOST_TOKEN=change-me
+# 每个 hostd 实例必须使用独立的 spool DB 文件，否则多实例共用一个文件会
+# SQLITE_BUSY 静默丢行（2026-09 线上事故）。默认 ~/.relay/hostd-spool.db；
+# 同机多实例务必各自指定不同路径（见 EnvironmentFile 示例）。
+Environment=SPOOL_DB_PATH=%h/.relay/hostd-spool.db
+Environment=LOCAL_UNIX_SOCKET=%h/.relay/relay-hostd.sock
+Environment=HOSTD_LOG_PATH=%h/.relay/hostd.log
+Environment=RUST_LOG=warn
+
+# --- 保活核心：崩溃/异常退出后总是拉起 ---
+Restart=always
+RestartSec=5
+StartLimitIntervalSec=300
+StartLimitBurst=20
+
+# 日志走 journal（另可用 journalctl -u relay-hostd -f 查看）
+StandardOutput=journal
+StandardError=journal
+
+# 安全加固（按需放开）
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
+# 系统级服务（/etc/systemd/system/）请改为 multi-user.target

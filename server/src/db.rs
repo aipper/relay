@@ -485,6 +485,43 @@ WHERE id=?1
     Ok(())
 }
 
+pub async fn mark_stale_runs_for_host(pool: &Db, host_id: &str) -> anyhow::Result<u64> {
+    let res = sqlx::query(
+        r#"
+UPDATE runs
+SET status='stale'
+WHERE host_id=?1 AND status IN ('running', 'awaiting_input', 'awaiting_approval')
+"#,
+    )
+    .bind(host_id)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected())
+}
+
+pub async fn unstale_runs_for_host(pool: &Db, host_id: &str) -> anyhow::Result<u64> {
+    let res = sqlx::query(
+        r#"
+UPDATE runs
+SET status='running'
+WHERE host_id=?1 AND status='stale'
+"#,
+    )
+    .bind(host_id)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected())
+}
+
+pub async fn host_last_seen_at(pool: &Db, host_id: &str) -> anyhow::Result<Option<String>> {
+    let row = sqlx::query_scalar::<_, Option<String>>("SELECT last_seen_at FROM hosts WHERE id=?1")
+        .bind(host_id)
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+    Ok(row)
+}
+
 #[derive(sqlx::FromRow, serde::Serialize)]
 pub struct RunRow {
     pub id: String,

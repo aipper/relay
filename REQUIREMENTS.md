@@ -200,6 +200,7 @@
   - 支持可选 `include_output=false`，用于事件/卡片视图抑制海量 `run.output` 回放，仅保留结构化事件。
 - 提供 server 日志 tail（排障）：`GET /server/logs/tail?lines=200&max_bytes=200000`（需要 JWT；默认 docker 写入 `/data/relay-server.log`，可用 `SERVER_LOG_PATH` 覆盖）。
 - 提供密码哈希生成能力（Argon2），用于创建可登录的凭据（见 README 的 `--hash-password` 用法）。
+- [Req_ID: SRV-001] host 心跳超 `RELAY_HOST_OFFLINE_STALE_SECS`（默认 60s）其 running runs 标 stale；`POST /runs/:id/input` 对未知 run 回 410 `{"reason":"unknown_run"}`、stale run 回 410 `{"reason":"stale_run"}`、正常 run 204 不变（成功 204 仍不入库，保持 host 回显语义）。
 
 ### hostd（Rust）
 
@@ -249,6 +250,7 @@
   - 将待发送事件持久化到本地 SQLite spool DB。
   - 断线后重连时重放未送达事件。
   - 可通过 `SPOOL_DB_PATH` 配置 spool DB 路径（默认：`data/hostd-spool.db`）。
+- [Req_ID: HST-024] hostd 保活交付（`scripts/hostd-keepalive.sh` + `scripts/relay-hostd.service` + `docs/deploy.md`）；server 对超阈值离线 host 写 WARN 告警（联动 SRV-001 的 stale 标记；默认阈值可配；不改 spool/事件协议）。
 
 ### cli（Bun）
 
@@ -373,6 +375,7 @@
     - 审批决定（decision/allow_tools/answers）必须可回放：server 落库并在 messages API 中返回（MVP：允许挂在 `tool.result.data` 或新增 `run.permission_decided` 事件；不允许仅存在于前端内存）。
     - 向后兼容：上述字段均以“新增字段”方式扩展；旧版本 client/hostd 必须忽略未知字段并保持 approve/deny 基本闭环可用。
   - 消息流区分用户/助手/系统角色的视觉样式（用户右对齐、助手左对齐、系统居中；系统消息更小字号与弱色，且无气泡仅文本；用户/助手使用气泡背景；用户用品牌色，助手用中性灰；用户/助手/系统均显示时间戳，格式为绝对时间，位置在气泡下方小字；气泡最大宽度 70%；长文本自动换行并保留换行）。
+- [Req_ID: WEB-076] PWA 收到 410 弹“会话已结束”提示 + 一键新建会话（复用 `rpc.run.start`）；stale 会话视觉区分（发送按钮置灰或先确认）；正常会话零打扰（仅 410/stale 时触发）。
 
 ## 配置与安全（Configuration & Security Requirements）
 

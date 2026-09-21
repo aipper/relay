@@ -158,6 +158,8 @@
       apiBaseUrl={relay.apiBaseUrl}
       runGroups={relay.runGroups}
       statusLabel={relay.statusLabel}
+      deadSessionByRun={relay.deadSessionByRun}
+      deadReasonText={(reason: string) => relay.deadReasonText(reason as "unknown_run" | "stale_run")}
       sessionTitle={relay.sessionTitle}
       sessionSummary={relay.sessionSummary}
       formatRelativeTime={relay.formatRelativeTime}
@@ -240,6 +242,14 @@
         onSearchKeydown={(e: KeyboardEvent) => relay.handleOutputSearchKeydown(e)}
         onResumeFromStoredToken={() => relay.resumeFromStoredToken()}
         onRefreshSelectedSession={() => relay.refreshSelectedSession()}
+        deadInfo={relay.selectedDeadInfo}
+        deadText={relay.selectedDeadInfo ? relay.deadReasonText(relay.selectedDeadInfo.reason) : ""}
+        isStale={relay.isSelectedRunStale}
+        staleConfirmOpen={relay.staleConfirmOpen}
+        deadRecreating={relay.deadRecreating}
+        onRecreateDeadSession={() => relay.recreateDeadSession()}
+        onCloseStaleConfirm={() => (relay.staleConfirmOpen = false)}
+        onConfirmStaleSend={() => relay.confirmSendDespiteStale()}
         onContinueSession={(run) => {
           relay.startHostId = run.host_id;
           relay.startTool = run.tool;

@@ -1,0 +1,52 @@
+{
+  "ws_change_version": 2,
+  "id": "host-run-resilience",
+  "title": "host-run-resilience",
+  "phase": "in-progress",
+  "created_at": "2026-09-21T05:43:39Z",
+  "base_truth_files": {
+    "AI_PROJECT.md": {
+      "mtime": 1785393132,
+      "sha256": "394d09dd6af812711bddd7219d4eb25954d4fde452ff9e3ca978d760c21f9af6"
+    },
+    "AI_WORKSPACE.md": {
+      "mtime": 1789634275,
+      "sha256": "d27fb1bca53205ea6ab8cff4af4e7dfbc1d91a612b2f0d5995732faf367bfb4e"
+    },
+    "REQUIREMENTS.md": {
+      "mtime": 1789952431,
+      "sha256": "6eeff58d9659c126769a5c1d67013c9a0d071a640d588da491ece7745b04f6c0"
+    }
+  },
+  "base_branch": "main",
+  "base_branch_set_at": "2026-09-21T05:43:39Z",
+  "synced_at": "2026-09-21T06:32:15Z",
+  "synced_truth_files": {
+    "AI_PROJECT.md": {
+      "mtime": 1785393132,
+      "sha256": "394d09dd6af812711bddd7219d4eb25954d4fde452ff9e3ca978d760c21f9af6"
+    },
+    "AI_WORKSPACE.md": {
+      "mtime": 1789634275,
+      "sha256": "d27fb1bca53205ea6ab8cff4af4e7dfbc1d91a612b2f0d5995732faf367bfb4e"
+    },
+    "REQUIREMENTS.md": {
+      "mtime": 1789971670,
+      "sha256": "ec5bda6cd89d5a3651020952caff5d0fe534a3d7bfd1f805ba5c845562ccb7ea"
+    }
+  },
+  "sync_events": [
+    {
+      "synced_at": "2026-09-21T06:32:15Z",
+      "baseline_from": "creation",
+      "baseline_at": "2026-09-21T05:43:39Z",
+      "changed": [
+        {
+          "file": "REQUIREMENTS.md",
+          "from": "6eeff58d9659c126769a5c1d67013c9a0d071a640d588da491ece7745b04f6c0",
+          "to": "ec5bda6cd89d5a3651020952caff5d0fe534a3d7bfd1f805ba5c845562ccb7ea"
+        }
+      ]
+    }
+  ]
+}

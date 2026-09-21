@@ -82,6 +82,15 @@
   export let onResumeFromStoredToken: () => void = () => {};
   export let onRefreshSelectedSession: () => void = () => {};
   export let onContinueSession: (run: any) => void = () => {};
+
+  export let deadInfo: { reason: string } | null = null;
+  export let deadText: string = "";
+  export let isStale: boolean = false;
+  export let staleConfirmOpen: boolean = false;
+  export let deadRecreating: boolean = false;
+  export let onRecreateDeadSession: () => void = () => {};
+  export let onCloseStaleConfirm: () => void = () => {};
+  export let onConfirmStaleSend: () => void = () => {};
 </script>
 
 {#if !selectedRun}
@@ -150,6 +159,36 @@
     </div>
   {/if}
 
+  {#if deadInfo}
+    <div class="dead-banner" data-testid="dead-session-banner" role="alert">
+      <span class="dead-dot" aria-hidden="true"></span>
+      <div class="dead-text">
+        <div class="dead-title">{deadText}，消息已无法送达</div>
+        <div class="dead-sub">新建会话后可继续对话，原会话内容不受影响。</div>
+      </div>
+      <button data-testid="dead-session-new" on:click={onRecreateDeadSession} disabled={deadRecreating} type="button">
+        {deadRecreating ? "新建中…" : "新建会话"}
+      </button>
+    </div>
+  {/if}
+
+  {#if staleConfirmOpen}
+    <div class="modal-overlay" data-testid="stale-confirm" role="dialog" aria-modal="true">
+      <div class="modal">
+        <div class="modal-head">
+          <div class="modal-title">会话已结束，仍要发送吗？</div>
+          <button class="secondary" on:click={onCloseStaleConfirm} type="button">关闭</button>
+        </div>
+        <div class="modal-body">对方可能已收不到这条消息。建议新建会话继续。</div>
+        <div class="modal-actions">
+          <button class="secondary" on:click={onCloseStaleConfirm} type="button">取消</button>
+          <button class="secondary" data-testid="stale-confirm-new" on:click={onRecreateDeadSession} disabled={deadRecreating} type="button">新建会话</button>
+          <button data-testid="stale-confirm-send" on:click={onConfirmStaleSend} type="button">仍要发送</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
   <div class="detail-tabs" role="tablist" aria-label="session detail tabs">
     <button class="active" role="tab">事件</button>
     <button on:click={onRefreshMessages} disabled={!selectedRunId || !token} style="margin-left:auto">刷新</button>
@@ -199,16 +238,17 @@
          <button on:click={onOpenStopConfirm} disabled={!selectedRunId || status !== "connected"} type="button">停止</button>
        </div>
      {/if}
-     <ChatInput
-      {selectedRunId}
-      {status}
-      {selectedRunReady}
-      {selectedAwaiting}
-      {awaitingIsApproval}
-      {awaitingWantsYesNo}
-      onSendChatInput={onSendChatInput}
-      onOpenInputModal={onOpenInputModal}
-    />
+      <ChatInput
+       {selectedRunId}
+       {status}
+       {selectedRunReady}
+       {selectedAwaiting}
+       {awaitingIsApproval}
+       {awaitingWantsYesNo}
+       isStale={isStale}
+       onSendChatInput={onSendChatInput}
+       onOpenInputModal={onOpenInputModal}
+     />
 {/if}
 
 <style>
@@ -360,6 +400,91 @@
     font-size: 12px;
     font-weight: 900;
     color: var(--danger);
+  }
+
+  .dead-banner {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-lg);
+    border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+    background: color-mix(in srgb, var(--warning) 10%, transparent);
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+    font-size: 12px;
+  }
+
+  .dead-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--warning);
+    flex: 0 0 auto;
+  }
+
+  .dead-text {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .dead-title {
+    font-weight: 900;
+    color: var(--text-strong);
+  }
+
+  .dead-sub {
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(17, 24, 39, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 100;
+  }
+
+  .modal {
+    width: 100%;
+    max-width: 520px;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    padding: 14px;
+    box-shadow:
+      0 2px 12px rgba(0, 0, 0, 0.4),
+      0 18px 50px rgba(0, 0, 0, 0.5);
+  }
+
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .modal-title {
+    font-weight: 900;
+    font-size: 14px;
+  }
+
+  .modal-body {
+    margin-top: 10px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .modal-actions {
+    margin-top: 12px;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 
   .detail-tabs {

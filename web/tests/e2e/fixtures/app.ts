@@ -38,6 +38,7 @@ export const test = base.extend<TestFixtures>({
       };
 
       const originalFetch = window.fetch.bind(window);
+      (window as unknown as Record<string, unknown>).__e2eInputGone = null;
       (window as unknown as Record<string, unknown>).WebSocket = class extends EventTarget {
         static CONNECTING = 0;
         static OPEN = 1;
@@ -93,6 +94,7 @@ export const test = base.extend<TestFixtures>({
             }
             if (msg.type === "rpc.run.start") {
               const runId = "run-" + Date.now();
+              DEFAULT_SESSIONS.unshift({ id: runId, host_id: "host-dev", tool: msg.data?.tool ?? "opencode", cwd: "/tmp/web-076-recreated", status: "running", started_at: new Date().toISOString(), last_active_at: new Date().toISOString() });
               this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id, ok: true, result: { run_id: runId } } }) }));
               this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "run.started", ts: new Date().toISOString(), run_id: runId, host_id: "host-dev", data: { tool: msg.data?.tool ?? "opencode" } }) }));
             }
@@ -142,6 +144,15 @@ export const test = base.extend<TestFixtures>({
         const msgMatch = path.match(/^\/sessions\/([^/]+)\/messages$/);
         if (msgMatch && method === "GET") {
           return new Response(JSON.stringify(DEFAULT_MESSAGES), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        const inputMatch = path.match(/^\/runs\/([^/]+)\/input$/);
+        if (inputMatch && method === "POST") {
+          const gone = (window as unknown as Record<string, unknown>).__e2eInputGone as Record<string, string> | null;
+          const reason = inputMatch[1] ? gone?.[inputMatch[1]] : undefined;
+          if (reason === "unknown_run" || reason === "stale_run") {
+            return new Response(JSON.stringify({ reason, run_id: inputMatch[1], status: "stale" }), { status: 410, headers: { "Content-Type": "application/json" } });
+          }
+          return new Response(null, { status: 204 });
         }
         return originalFetch(input, init);
       } as typeof fetch;

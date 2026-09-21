@@ -128,6 +128,41 @@ struct SendInputBody {
     actor: Option<String>,
 }
 
+enum InputTarget {
+    Unknown,
+    Stale,
+    Live(String),
+}
+
+fn classify_input_target(run: Option<&db::RunRow>, host_offline: bool) -> InputTarget {
+    match run {
+        None => InputTarget::Unknown,
+        Some(row) if row.status == "stale" => InputTarget::Stale,
+        Some(_row) if host_offline => InputTarget::Stale,
+        Some(row) => InputTarget::Live(row.host_id.clone()),
+    }
+}
+
+async fn is_host_offline(state: &AppState, host_id: &str) -> bool {
+    {
+        let hosts = state.hosts_tx.read().await;
+        if hosts.contains_key(host_id) {
+            return false;
+        }
+    }
+    let Ok(last_seen) = db::host_last_seen_at(&state.db, host_id).await else {
+        return false;
+    };
+    let Some(last_seen) = last_seen else {
+        return false;
+    };
+    let Ok(ts) = chrono::DateTime::parse_from_rfc3339(&last_seen) else {
+        return false;
+    };
+    let age = (Utc::now() - ts.with_timezone(&Utc)).num_seconds().max(0) as u64;
+    age >= state.cfg.host_offline_stale_secs
+}
+
 async fn http_send_input(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -141,10 +176,37 @@ async fn http_send_input(
         return (StatusCode::UNAUTHORIZED, "invalid token").into_response();
     }
 
-    let host_id = resolve_host_id_for_run(&state, &run_id).await;
-    let Some(host_id) = host_id else {
-        return (StatusCode::NOT_FOUND, "unknown run_id").into_response();
+    let run = db::get_run(&state.db, &run_id).await.ok().flatten();
+    let host_offline = match &run {
+        Some(row) => is_host_offline(&state, &row.host_id).await,
+        None => false,
     };
+    let target = classify_input_target(run.as_ref(), host_offline);
+    let host_id = match target {
+        InputTarget::Unknown => {
+            return (
+                StatusCode::GONE,
+                Json(serde_json::json!({"reason": "unknown_run", "run_id": run_id})),
+            )
+                .into_response();
+        }
+        InputTarget::Stale => {
+            if let Some(row) = &run {
+                let _ = db::mark_stale_runs_for_host(&state.db, &row.host_id).await;
+            }
+            return (
+                StatusCode::GONE,
+                Json(
+                    serde_json::json!({"reason": "stale_run", "run_id": run_id, "status": "stale"}),
+                ),
+            )
+                .into_response();
+        }
+        InputTarget::Live(host_id) => host_id,
+    };
+
+    let routed = resolve_host_id_for_run(&state, &run_id).await;
+    let host_id = routed.unwrap_or(host_id);
 
     let actor = body.actor.as_deref().unwrap_or("web");
     tracing::warn!(
@@ -963,6 +1025,7 @@ ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at
         .await;
     };
     update_seen.await;
+    let _ = db::unstale_runs_for_host(&state.db, &host_id).await;
 
     let seen_update_interval = StdDuration::from_secs(5);
     let run_touch_interval = StdDuration::from_secs(1);
@@ -1422,6 +1485,57 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
+    // HST-024: host offline watchdog. Emits a WARN log when a known host has
+    // been silent longer than RELAY_HOST_OFFLINE_STALE_SECS (default 60s).
+    // Reads hosts.last_seen_at directly, so it works independently of
+    // SRV-001's stale-run marking (parallel worker); this task only logs
+    // (one WARN per offline episode), never mutates business state.
+    let watchdog_db = state.db.clone();
+    let watchdog_hosts = state.hosts_tx.clone();
+    let watchdog_stale_secs = state.cfg.host_offline_stale_secs;
+    tokio::spawn(async move {
+        let mut warned: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut interval = tokio::time::interval(StdDuration::from_secs(30));
+        loop {
+            interval.tick().await;
+            let rows = match db::list_hosts(&watchdog_db).await {
+                Ok(rows) => rows,
+                Err(_) => continue,
+            };
+            let online = watchdog_hosts
+                .read()
+                .await
+                .keys()
+                .cloned()
+                .collect::<std::collections::HashSet<_>>();
+            let now = Utc::now();
+            for h in rows {
+                let Some(last_seen) = h.last_seen_at.as_deref() else {
+                    continue;
+                };
+                let age_secs = chrono::DateTime::parse_from_rfc3339(last_seen)
+                    .map(|ts| (now - ts.with_timezone(&Utc)).num_seconds())
+                    .unwrap_or(-1);
+                if online.contains(&h.id)
+                    || age_secs < 0
+                    || (age_secs as u64) <= watchdog_stale_secs
+                {
+                    warned.remove(&h.id);
+                    continue;
+                }
+                if warned.insert(h.id.clone()) {
+                    tracing::warn!(
+                        host_id = %h.id,
+                        last_seen = %last_seen,
+                        age_secs,
+                        stale_threshold_secs = watchdog_stale_secs,
+                        "host offline: no heartbeat beyond threshold",
+                    );
+                }
+            }
+        }
+    });
+
     let app = Router::new()
         .route("/health", get(health))
         .route("/auth/login", post(login))
@@ -1575,5 +1689,92 @@ mod tests {
             .await
             .unwrap();
         assert!(no_output.is_empty());
+    }
+
+    #[test]
+    fn classify_unknown_run_is_unknown() {
+        assert!(matches!(
+            classify_input_target(None, false),
+            InputTarget::Unknown
+        ));
+    }
+
+    #[test]
+    fn classify_stale_run_is_stale() {
+        let row = stale_test_row("run-1", "host-1");
+        assert!(matches!(
+            classify_input_target(Some(&row), false),
+            InputTarget::Stale
+        ));
+    }
+
+    #[test]
+    fn classify_running_run_with_live_host_is_live() {
+        let row = running_test_row("run-1", "host-1");
+        match classify_input_target(Some(&row), false) {
+            InputTarget::Live(host) => assert_eq!(host, "host-1"),
+            other => panic!("expected Live, got {}", target_name(&other)),
+        }
+    }
+
+    #[test]
+    fn classify_running_run_with_offline_host_is_stale() {
+        let row = running_test_row("run-1", "host-1");
+        assert!(matches!(
+            classify_input_target(Some(&row), true),
+            InputTarget::Stale
+        ));
+    }
+
+    #[tokio::test]
+    async fn stale_mark_and_unstale_roundtrip() {
+        let db = db::connect("sqlite::memory:").await.unwrap();
+        db::init(&db).await.unwrap();
+        let ts = Utc::now();
+        db::upsert_run_started(&db, "run-1", "host-1", "opencode", None, ".", ts)
+            .await
+            .unwrap();
+        let n = db::mark_stale_runs_for_host(&db, "host-1").await.unwrap();
+        assert_eq!(n, 1);
+        let row = db::get_run(&db, "run-1").await.unwrap().unwrap();
+        assert_eq!(row.status, "stale");
+        let m = db::unstale_runs_for_host(&db, "host-1").await.unwrap();
+        assert_eq!(m, 1);
+        let row = db::get_run(&db, "run-1").await.unwrap().unwrap();
+        assert_eq!(row.status, "running");
+    }
+
+    fn target_name(t: &InputTarget) -> &'static str {
+        match t {
+            InputTarget::Unknown => "unknown",
+            InputTarget::Stale => "stale",
+            InputTarget::Live(_) => "live",
+        }
+    }
+
+    fn running_test_row(id: &str, host: &str) -> db::RunRow {
+        db::RunRow {
+            id: id.to_string(),
+            host_id: host.to_string(),
+            tool: "opencode".to_string(),
+            opencode_session_id: None,
+            cwd: ".".to_string(),
+            status: "running".to_string(),
+            started_at: Utc::now().to_rfc3339(),
+            last_active_at: None,
+            pending_request_id: None,
+            pending_reason: None,
+            pending_prompt: None,
+            pending_op_tool: None,
+            pending_op_args_summary: None,
+            ended_at: None,
+            exit_code: None,
+        }
+    }
+
+    fn stale_test_row(id: &str, host: &str) -> db::RunRow {
+        let mut row = running_test_row(id, host);
+        row.status = "stale".to_string();
+        row
     }
 }
