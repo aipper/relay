@@ -23,7 +23,89 @@
         "current_branch": "change/opencode-serve-sdk",
         "hooks": false
       }
+    },
+    {
+      "type": "validate",
+      "timestamp": "2026-09-20T10:38:09Z",
+      "payload": {
+        "ok": false,
+        "strict": true,
+        "allow_truth_drift": false,
+        "check_evidence": true,
+        "check_scope": false,
+        "errors": 11,
+        "warnings": 1,
+        "exit_code": 2
+      }
+    },
+    {
+      "type": "truth_sync",
+      "timestamp": "2026-09-21T00:57:02Z",
+      "payload": {
+        "synced_at": "2026-09-21T00:57:02Z",
+        "baseline_from": "creation",
+        "baseline_at": "2026-09-20T06:50:10Z",
+        "changed_files": [
+          "REQUIREMENTS.md"
+        ]
+      }
+    },
+    {
+      "type": "validate",
+      "timestamp": "2026-09-21T00:57:29Z",
+      "payload": {
+        "ok": false,
+        "strict": true,
+        "allow_truth_drift": false,
+        "check_evidence": true,
+        "check_scope": false,
+        "errors": 6,
+        "warnings": 1,
+        "exit_code": 2
+      }
+    },
+    {
+      "type": "validate",
+      "timestamp": "2026-09-21T00:57:36Z",
+      "payload": {
+        "ok": true,
+        "strict": false,
+        "allow_truth_drift": false,
+        "check_evidence": false,
+        "check_scope": false,
+        "errors": 0,
+        "warnings": 7,
+        "exit_code": 0
+      }
+    },
+    {
+      "type": "validate",
+      "timestamp": "2026-09-21T00:58:13Z",
+      "payload": {
+        "ok": false,
+        "strict": true,
+        "allow_truth_drift": false,
+        "check_evidence": true,
+        "check_scope": false,
+        "errors": 1,
+        "warnings": 0,
+        "exit_code": 2
+      }
+    },
+    {
+      "type": "validate",
+      "timestamp": "2026-09-21T00:59:45Z",
+      "payload": {
+        "ok": true,
+        "strict": true,
+        "allow_truth_drift": false,
+        "check_evidence": true,
+        "check_scope": false,
+        "errors": 0,
+        "warnings": 0,
+        "exit_code": 0
+      }
     }
   ],
-  "updated_at": "2026-09-20T06:50:10Z"
+  "updated_at": "2026-09-21T00:59:45Z"
 }
