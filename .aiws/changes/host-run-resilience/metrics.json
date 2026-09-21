@@ -119,7 +119,17 @@
         "warnings": 1,
         "exit_code": 0
       }
+    },
+    {
+      "type": "finish_local",
+      "timestamp": "2026-09-21T06:37:07Z",
+      "payload": {
+        "into": "main",
+        "from": "change/host-run-resilience",
+        "push": false,
+        "gateTier": "strict"
+      }
     }
   ],
-  "updated_at": "2026-09-21T06:35:43Z"
+  "updated_at": "2026-09-21T06:37:07Z"
 }
