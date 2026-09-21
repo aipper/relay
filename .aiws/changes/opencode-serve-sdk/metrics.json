@@ -105,7 +105,17 @@
         "warnings": 0,
         "exit_code": 0
       }
+    },
+    {
+      "type": "finish_local",
+      "timestamp": "2026-09-21T01:00:31Z",
+      "payload": {
+        "into": "main",
+        "from": "change/opencode-serve-sdk",
+        "push": false,
+        "gateTier": "strict"
+      }
     }
   ],
-  "updated_at": "2026-09-21T00:59:45Z"
+  "updated_at": "2026-09-21T01:00:31Z"
 }
