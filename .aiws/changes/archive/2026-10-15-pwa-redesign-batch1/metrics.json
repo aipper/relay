@@ -51,7 +51,28 @@
         "warnings": 0,
         "exit_code": 0
       }
+    },
+    {
+      "type": "validate",
+      "timestamp": "2026-10-15T09:05:13Z",
+      "payload": {
+        "ok": true,
+        "strict": true,
+        "allow_truth_drift": false,
+        "check_evidence": false,
+        "check_scope": false,
+        "errors": 0,
+        "warnings": 0,
+        "exit_code": 0
+      }
+    },
+    {
+      "type": "archive",
+      "timestamp": "2026-10-15T09:05:13Z",
+      "payload": {
+        "archived_to": ".aiws/changes/archive/2026-10-15-pwa-redesign-batch1"
+      }
     }
   ],
-  "updated_at": "2026-10-15T09:03:53Z"
+  "updated_at": "2026-10-15T09:05:13Z"
 }

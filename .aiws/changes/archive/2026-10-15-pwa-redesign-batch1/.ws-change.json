@@ -19,5 +19,21 @@
     }
   },
   "base_branch": "main",
-  "base_branch_set_at": "2026-09-22T04:00:02Z"
+  "base_branch_set_at": "2026-09-22T04:00:02Z",
+  "archived_at": "2026-10-15T09:05:13Z",
+  "archived_to": "/home/ab/code/relay/.aiws/changes/archive/2026-10-15-pwa-redesign-batch1",
+  "archived_truth_files": {
+    "AI_PROJECT.md": {
+      "mtime": 1785393132,
+      "sha256": "394d09dd6af812711bddd7219d4eb25954d4fde452ff9e3ca978d760c21f9af6"
+    },
+    "AI_WORKSPACE.md": {
+      "mtime": 1789634275,
+      "sha256": "d27fb1bca53205ea6ab8cff4af4e7dfbc1d91a612b2f0d5995732faf367bfb4e"
+    },
+    "REQUIREMENTS.md": {
+      "mtime": 1789972627,
+      "sha256": "ec5bda6cd89d5a3651020952caff5d0fe534a3d7bfd1f805ba5c845562ccb7ea"
+    }
+  }
 }

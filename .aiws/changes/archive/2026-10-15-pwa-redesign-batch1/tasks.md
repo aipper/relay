@@ -31,7 +31,7 @@
 
 - [x] 4.1 证据落盘到 `.agentdocs/tmp/...`（报告/日志/请求响应等）——实际落盘 `.aiws/changes/pwa-redesign-batch1/evidence/`（以 proposal Evidence_Path 为准）
 - [x] 4.2 交叉审计（可选但推荐）：在 AI 工具内运行 `/ws-review`（或按 `AI_PROJECT.md` 手工审计）（已完成：codex-review/spec-review/quality-review 均落盘；均为 Warning 无 Critical，scope 漂移已在 proposal 补录，sl-dot 已修复）
-- [ ] 4.3 归档：`aiws change archive pwa-redesign-batch1`
+- [x] 4.3 归档：`aiws change archive pwa-redesign-batch1`
 
 ## Scope 补录 (2026-10-02)
 
