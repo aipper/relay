@@ -376,6 +376,12 @@
     - 向后兼容：上述字段均以“新增字段”方式扩展；旧版本 client/hostd 必须忽略未知字段并保持 approve/deny 基本闭环可用。
   - 消息流区分用户/助手/系统角色的视觉样式（用户右对齐、助手左对齐、系统居中；系统消息更小字号与弱色，且无气泡仅文本；用户/助手使用气泡背景；用户用品牌色，助手用中性灰；用户/助手/系统均显示时间戳，格式为绝对时间，位置在气泡下方小字；气泡最大宽度 70%；长文本自动换行并保留换行）。
 - [Req_ID: WEB-076] PWA 收到 410 弹“会话已结束”提示 + 一键新建会话（复用 `rpc.run.start`）；stale 会话视觉区分（发送按钮置灰或先确认）；正常会话零打扰（仅 410/stale 时触发）。
+- [Req_ID: WEB-078] PWA 侧栏对齐 pi-web 布局 + 详情头部模型切换（与 WEB-075 的 per-run 覆盖互补，本条款覆盖本机默认模型写）：
+  - 侧栏 `Sessions | Files` 双 tab；host 分组折叠，标题带运行数（`status=running` 的 runs）与待审批数（含 `run.permission_requested` / `run.awaiting_input` 的 runs）；不做未读数（服务端无已读字段）。
+  - 会话行单行紧凑（状态圆点 + 标题 + 摘要 + 相对时间）；桌面端悬停/右键菜单（跳转/刷新/停止），手机端底部弹层；菜单动作复用既有入口，不新增语义。
+  - Files tab 复用既有只读能力（文件读/搜索、`git status/diff`，限 run.cwd 内）；不新增文件写/上传/预览格式。
+  - 详情头部模型下拉：选项来自 host info 模型列表；切换写回本机 `opencode.json` 的 `model` 字段（写前备份、只改该字段、失败恢复文件）；并发写 last-write-wins；回执含旧值/新值 + hostd 日志审计，不入 events 表。
+  - 新增 WS-RPC 均为 additive；旧版本 client/hostd 忽略未知字段。
 
 ## 配置与安全（Configuration & Security Requirements）
 

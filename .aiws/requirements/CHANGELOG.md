@@ -1,5 +1,8 @@
 # Requirements Changelog
 
+## 2026-10-15
+- WEB-078：PWA 侧栏对齐 pi-web 布局（Sessions|Files 双 tab、host 分组折叠带运行/待审批计数、紧凑行、菜单/底部弹层；不做未读）+ 详情头部模型切换（写回本机 `opencode.json` 的 `model`，备份+最小写+失败恢复；并发 last-write-wins；回执审计不入 events；新增 WS-RPC 均为 additive）。
+
 ## 2026-09-21
 - SRV-001：host 心跳超 `RELAY_HOST_OFFLINE_STALE_SECS`（默认 60s）其 running runs 标 stale；`POST /runs/:id/input` 对未知 run 回 410 `{"reason":"unknown_run"}`、stale run 回 410 `{"reason":"stale_run"}`、正常 run 204 不变。
 - HST-024：hostd 保活交付（`scripts/hostd-keepalive.sh` + `scripts/relay-hostd.service` + `docs/deploy.md`）；server 对超阈值离线 host 写 WARN 告警。
