@@ -15,8 +15,8 @@ test.describe("会话列表", () => {
   });
 
   test("显示会话列表", async ({ page }) => {
-    await expect(page.getByText(/^relay /).first()).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText(/^web /).first()).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText("relay", { exact: true }).first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("web", { exact: true }).first()).toBeVisible({ timeout: 5000 });
   });
 
   test("显示主机分组", async ({ page }) => {
@@ -24,17 +24,17 @@ test.describe("会话列表", () => {
   });
 
   test("点击会话进入详情", async ({ page }) => {
-    const relayBtn = page.locator('button').filter({ hasText: /^relay / });
+    const relayBtn = page.locator('button.sl-row').filter({ hasText: /relay/ });
     await relayBtn.click();
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.locator(".messages")).toBeVisible({ timeout: 10000 }).catch(async () => {
+    await expect(page.locator(".chat-feed")).toBeVisible({ timeout: 10000 }).catch(async () => {
       await expect(page.getByText("run started")).toBeVisible({ timeout: 5000 });
     });
   });
 
   test("会话状态标签", async ({ page }) => {
-    await expect(page.getByText("运行中")).toBeVisible({ timeout: 5000 });
-    await expect(page.getByText("已结束")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('.sl-dot[data-kind="running"]')).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('.sl-dot[data-kind="done"]')).toBeVisible({ timeout: 5000 });
     await expect(page.getByText("待审批")).toBeVisible({ timeout: 5000 });
   });
 
@@ -42,21 +42,21 @@ test.describe("会话列表", () => {
     const searchInput = page.getByRole("searchbox", { name: "搜索会话" });
     await searchInput.fill("web");
     await page.waitForTimeout(300);
-    await expect(page.getByText(/^web /).first()).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText("web", { exact: true }).first()).toBeVisible({ timeout: 5000 });
   });
 });
 
 test.describe("会话详情", () => {
   test.beforeEach(async ({ page }) => {
     await login(page);
-    const relayBtn = page.locator('button').filter({ hasText: /^relay / });
+    const relayBtn = page.locator('button.sl-row').first();
     await relayBtn.click();
     await page.waitForLoadState("domcontentloaded");
   });
 
   test("消息流渲染", async ({ page }) => {
     await expect(page.getByText("run started")).toBeVisible({ timeout: 5000 });
-    await expect(page.getByText("tool.call fs.read")).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(/fs\.read/).first()).toBeVisible({ timeout: 5000 });
   });
 
   test("切换到输出视图", async ({ page }) => {

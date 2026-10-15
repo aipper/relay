@@ -156,9 +156,19 @@
     updateCommands();
     updatePrompts();
   }
+
+  function insertSlash() {
+    localText = "/";
+    showPrompts = false;
+    updateCommands();
+    tick().then(() => textareaEl?.focus());
+  }
 </script>
 
 <div class="chat-input-wrapper">
+  {#if isStale}
+    <div class="stale-strip" role="status">会话已结束：发送前会先确认，建议新建会话</div>
+  {/if}
   {#if showCommands}
     <div class="cmd-popup" role="listbox">
       {#each filteredCommands as cmd, i (cmd.cmd)}
@@ -197,7 +207,25 @@
       {/each}
     </div>
   {/if}
-  <div class="chat-inputbar">
+  <div class="chat-inputbar" data-stale={isStale ? "1" : "0"}>
+    <button
+      class="icon-btn"
+      onclick={() => onOpenInputModal(localText)}
+      disabled={!selectedRunId || status !== "connected"}
+      type="button"
+      title="附件 / 更多"
+      aria-label="附件 / 更多"
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button
+      class="icon-btn slash-btn"
+      onclick={insertSlash}
+      disabled={!selectedRunId || status !== "connected"}
+      type="button"
+      title="插入 / 命令"
+      aria-label="插入斜杠命令"
+    >/</button>
     <textarea
       data-testid="chat-input"
       class="chat-textarea"
@@ -215,20 +243,39 @@
       }
       disabled={!selectedRunId || status !== "connected"}
     ></textarea>
-    <div class="chat-input-actions">
-      <button data-testid="chat-send" onclick={handleSend} disabled={!selectedRunId || status !== "connected" || !localText.trim()} type="button">
-        发送
-      </button>
-      <button class="secondary" onclick={() => onOpenInputModal(localText)} disabled={!selectedRunId || status !== "connected"} type="button">
-        更多
-      </button>
-    </div>
+    <button
+      data-testid="chat-send"
+      class="send-btn"
+      onclick={handleSend}
+      disabled={!selectedRunId || status !== "connected" || !localText.trim()}
+      type="button"
+      title="发送"
+      aria-label="发送"
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+    </button>
   </div>
 </div>
 
 <style>
   .chat-input-wrapper {
-    position: relative;
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .stale-strip {
+    font-size: 12px;
+    color: var(--warning);
+    background: var(--surface-2);
+    border: 1px dashed var(--warning);
+    border-radius: 10px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
   }
 
   .cmd-popup {
@@ -239,12 +286,12 @@
     z-index: 30;
     max-height: 240px;
     overflow-y: auto;
-    border-radius: 12px;
+    border-radius: 14px;
     border: 1px solid var(--border);
-    background: var(--bg-surface);
-    box-shadow: var(--shadow-md);
-    margin-bottom: 4px;
-    padding: 4px;
+    background: var(--surface);
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.4);
+    margin-bottom: 8px;
+    padding: 6px;
   }
 
   .cmd-item {
@@ -252,9 +299,9 @@
     align-items: center;
     gap: 8px;
     width: 100%;
-    padding: 8px 10px;
+    padding: 9px 10px;
     border: none;
-    border-radius: 8px;
+    border-radius: 10px;
     background: transparent;
     color: var(--text);
     font-size: 13px;
@@ -263,23 +310,23 @@
   }
 
   .cmd-item.selected {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
+    background: var(--user-bubble-bg);
   }
 
   .cmd-key {
     font-family: "Geist Mono", monospace;
-    font-weight: 600;
-    color: var(--accent);
+    font-weight: 700;
+    color: var(--accent-bright);
     min-width: 80px;
   }
 
   .cmd-label {
-    font-weight: 500;
+    font-weight: 600;
     min-width: 60px;
   }
 
   .cmd-desc {
-    color: var(--muted);
+    color: var(--text-dim);
     font-size: 12px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -290,29 +337,110 @@
     display: flex;
     gap: 8px;
     align-items: flex-end;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 8px;
+  }
+
+  .chat-inputbar[data-stale="1"] {
+    border-style: dashed;
+    border-color: var(--warning);
   }
 
   .chat-textarea {
     flex: 1;
     min-height: 44px;
-    resize: vertical;
+    max-height: 160px;
+    resize: none;
+    background: transparent;
+    border: none;
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.5;
+    padding: 10px 8px;
+    outline: none;
   }
 
-  .chat-input-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    align-items: stretch;
+  .chat-textarea::placeholder {
+    color: var(--text-dim);
+    opacity: 0.7;
+  }
+
+  .icon-btn {
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface-2);
+    color: var(--text-dim);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    font-size: 16px;
+    font-weight: 700;
+    padding: 0;
+  }
+
+  .icon-btn:hover:not(:disabled) {
+    color: var(--text);
+    border-color: var(--user-bubble-border);
+  }
+
+  .send-btn {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .send-btn:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+
+  .send-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
   }
 
   @media (max-width: 640px) {
     .chat-inputbar {
-      flex-direction: column;
-      align-items: stretch;
+      border-radius: 18px;
     }
-    .chat-input-actions {
-      flex-direction: row;
-      justify-content: flex-end;
+  }
+
+  /* Mobile paseo-style slim composer: compact single row, desktop untouched. */
+  @media (max-width: 767px) {
+    .chat-input-wrapper {
+      padding-top: 6px;
+    }
+    .chat-inputbar {
+      gap: 6px;
+      padding: 4px;
+    }
+    .icon-btn {
+      width: 28px;
+      height: 28px;
+      font-size: 14px;
+    }
+    .send-btn {
+      width: 32px;
+      height: 32px;
+    }
+    .chat-textarea {
+      font-size: 15px;
+      min-height: 32px;
+      padding: 6px 10px;
     }
   }
 </style>

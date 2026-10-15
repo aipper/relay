@@ -99,6 +99,7 @@
   {@const st = statusLabel(selectedRun)}
   {@const host = hostsById[selectedRun.host_id] ?? null}
   {@const title = sessionTitle(selectedRun)}
+  <div class="chat-tab-layout">
   <div class="detail-head">
     <div class="detail-title">
       {#if title}
@@ -142,11 +143,11 @@
       {/if}
       <span class="session-status" data-kind={st.kind}>{st.label}</span>
       {#if selectedAwaiting && awaitingIsApproval(selectedAwaiting)}
-        <button on:click={onOpenApprovalModal} disabled={!selectedRunId} type="button">审批</button>
+        <button class="btn-approval" on:click={onOpenApprovalModal} disabled={!selectedRunId} type="button">审批</button>
       {/if}
       <button class="secondary" on:click={() => onSendStop("int")} disabled={!selectedRunId || status !== "connected"} type="button" title="Ctrl+C">中断</button>
       <button on:click={onOpenStopConfirm} disabled={!selectedRunId || status !== "connected"}>停止</button>
-      <button class="secondary" on:click={() => onContinueSession(selectedRun)} type="button">继续此会话</button>
+      <button class="secondary btn-continue" on:click={() => onContinueSession(selectedRun)} type="button">继续此会话</button>
     </div>
   </div>
 
@@ -238,21 +239,39 @@
          <button on:click={onOpenStopConfirm} disabled={!selectedRunId || status !== "connected"} type="button">停止</button>
        </div>
      {/if}
-      <ChatInput
-       {selectedRunId}
-       {status}
-       {selectedRunReady}
-       {selectedAwaiting}
-       {awaitingIsApproval}
-       {awaitingWantsYesNo}
-       isStale={isStale}
-       onSendChatInput={onSendChatInput}
-       onOpenInputModal={onOpenInputModal}
-     />
+       <ChatInput
+        {selectedRunId}
+        {status}
+        {selectedRunReady}
+        {selectedAwaiting}
+        {awaitingIsApproval}
+        {awaitingWantsYesNo}
+        isStale={isStale}
+        onSendChatInput={onSendChatInput}
+        onOpenInputModal={onOpenInputModal}
+      />
+  </div>
 {/if}
 
 <style>
+  .chat-tab-layout {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - 60px - 72px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    min-height: 0;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  .chat-tab-layout > * {
+    min-width: 0;
+  }
+
   .detail-head {
+    position: static;
+    flex: 0 0 auto;
+    min-width: 0;
+    background: var(--bg);
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
@@ -264,12 +283,17 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    min-width: 0;
+    flex: 1 1 auto;
   }
 
   .detail-title-main {
     font-weight: 900;
     font-size: 15px;
     line-height: 1.2;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    min-width: 0;
   }
 
   .detail-title-sub {
@@ -279,11 +303,25 @@
     align-items: center;
     font-size: 12px;
     color: var(--muted);
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .detail-host {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
   }
 
   .detail-host code {
     font-weight: 900;
     color: var(--text-strong);
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    white-space: normal;
+    vertical-align: bottom;
   }
 
   .detail-meta {
@@ -292,6 +330,8 @@
     flex-wrap: wrap;
     align-items: center;
     font-size: 12px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .meta-pill {
@@ -304,24 +344,47 @@
     background: var(--surface-2);
     max-width: 100%;
     min-width: 0;
+    overflow: hidden;
   }
 
   .meta-k {
     color: var(--muted);
     font-weight: 900;
+    flex: 0 0 auto;
   }
 
   .meta-v {
     color: var(--text-strong);
     font-weight: 900;
     min-width: 0;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .meta-v code {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    white-space: normal;
+    vertical-align: bottom;
+  }
+
   .meta-pill-cwd {
-    flex: 1 1 360px;
+    flex: 1 1 200px;
+    min-width: 0;
+    max-width: 100%;
+    word-break: break-all;
+    overflow-wrap: anywhere;
+  }
+
+  .meta-pill-cwd code {
+    word-break: break-all;
+    overflow-wrap: anywhere;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .ctx-bar {
@@ -331,6 +394,7 @@
     font-size: 11px;
     color: var(--muted);
     max-width: 360px;
+    min-width: 0;
   }
 
   .ctx-label {
@@ -373,6 +437,8 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .dot {
@@ -496,6 +562,9 @@
     border-radius: var(--radius-lg);
     background: rgba(148, 163, 184, 0.16);
     border: 1px solid rgba(148, 163, 184, 0.24);
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .detail-tabs button {
@@ -518,6 +587,28 @@
     flex-direction: column;
     gap: 10px;
     margin: 10px 0 12px;
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .pinned-actions > :global(*) {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  :global(.pinned-actions .approval-card) {
+    box-sizing: border-box;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  :global(.pinned-actions .approval-card .session-op-args) {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    min-width: 0;
   }
 
   .mobile-action-bar {
@@ -529,10 +620,92 @@
     bottom: 0;
     background: var(--bg);
     z-index: 10;
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .mobile-action-bar button {
     flex: 1;
     max-width: 120px;
+  }
+
+  /* Mobile detail view: SessionsPage chrome (stats + tools/search bar) and the
+     TodoPanel siblings stay in flow around the fixed-height chat box and force
+     page-level vertical scroll. SessionDetail styles are only injected while
+     the detail is mounted, so these globals apply solely to the chat view;
+     list and other views are untouched. !important is required: the page rules
+     are Svelte-scoped (.stats-strip.svelte-xxx = 0,2,0, ties a qualified
+     global selector) and TodoPanel's row carries an inline display style.
+     .page-content's own top/bottom padding (60px/72px for the fixed topbar +
+     bottomnav) is also dead space once the chat box is fixed-height, so it is
+     zeroed on mobile detail: the layout height calc already reserves
+     60px + 72px + safe-areas. The grid gap on .sessions-layout (12px, from
+     align:start grid) is zeroed for the same reason. Net: feed + composer
+     exactly fill the viewport with no page-level scroll. */
+  @media (max-width: 767px) {
+    /* Slim mobile chat: header + messages + composer only. */
+    .detail-meta,
+    .ctx-bar,
+    .detail-title-sub,
+    .detail-tabs,
+    .detail-actions .m-hide {
+      display: none !important;
+    }
+    /* Single compact mobile action row: hide continue + bottom duplicate bar,
+       keep only back/interrupt/stop in .detail-actions (sticky top). */
+    .detail-actions .btn-continue,
+    .detail-actions .session-status,
+    .detail-actions .btn-approval,
+    .mobile-action-bar {
+      display: none !important;
+    }
+    .detail-head {
+      gap: 6px;
+      align-items: center;
+      flex-wrap: nowrap;
+      min-height: 44px;
+      padding: 4px 0;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: var(--bg);
+    }
+    .detail-title {
+      gap: 2px;
+    }
+    .detail-title-main {
+      font-size: 13px;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .detail-actions {
+      gap: 4px;
+      flex-wrap: nowrap;
+      flex: 0 0 auto;
+    }
+    .detail-actions button {
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 10px;
+    }
+    :global(.page-content > .stats-strip),
+    :global(.page-content > .tools-bar),
+    :global(.sessions-main > h2),
+    :global(.sessions-main > div:not(.chat-tab-layout)) {
+      display: none !important;
+    }
+    :global(.page-content:has(.sessions-layout.mobile-detail-open)) {
+      padding: 0 !important;
+      min-height: auto;
+    }
+    :global(.page-content > .sessions-layout.mobile-detail-open) {
+      gap: 0;
+      margin-top: 60px;
+      margin-bottom: 72px;
+      margin-bottom: calc(72px + env(safe-area-inset-bottom));
+    }
   }
 </style>

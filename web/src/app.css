@@ -1,26 +1,79 @@
-:root {
-  --bg-canvas: #0f172a;
-  --bg: #0f172a;
-  --bg-2: #1e293b;
-  --bg-surface: #1e293b;
-  --bg-input: #1e293b;
-  --surface: #1e293b;
-  --surface-2: #0f172a;
-  --surface-muted: #1e293b;
-  --text: #e2e8f0;
-  --text-strong: #f8fafc;
-  --text-secondary: #cbd5e1;
-  --muted: #94a3b8;
-  --accent: #0891b2;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(8, 145, 178, 0.4);
+/* relay design tokens — dark/light with auto follow-system.
+ * Frozen var names (components depend on them, do not rename):
+ * --bg --surface --surface-2 --border --accent --accent-bright
+ * --text --text-dim --danger --warning --user-bubble-bg --user-bubble-border
+ */
+
+/* Dark (default): :root + explicit [data-theme="dark"] */
+:root,
+:root[data-theme="dark"],
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1512;
+  --surface: #111a14;
+  --surface-2: #16211b;
+  --border: rgba(255, 255, 255, 0.06);
+  --accent: #20744a;
+  --accent-bright: #7ccba0;
+  --text: #e8f0eb;
+  --text-dim: #9db3a5;
+  --danger: #c64f43;
+  --warning: #d9a441;
+  --user-bubble-bg: rgba(32, 116, 74, 0.25);
+  --user-bubble-border: rgba(124, 203, 160, 0.35);
+
+  /* Back-compat aliases for existing component CSS (do not use in new code) */
+  --bg-canvas: var(--bg);
+  --bg-2: var(--surface-2);
+  --bg-surface: var(--surface);
+  --bg-input: var(--surface-2);
+  --surface-muted: var(--surface-2);
+  --text-strong: var(--text);
+  --text-secondary: var(--text-dim);
+  --muted: var(--text-dim);
+  --primary: var(--accent);
+  --primary-2: var(--accent-bright);
+  --success: var(--accent-bright);
+  --border-strong: var(--user-bubble-border);
   --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 20px 48px rgba(0, 0, 0, 0.4);
-  --primary: #0891b2;
-  --primary-2: #06b6d4;
-  --success: #22c55e;
-  --warning: #f97316;
-  --danger: #ef4444;
+  --radius-lg: 18px;
+  --radius-md: 13px;
+  --radius-sm: 10px;
+}
+
+/* Light */
+:root[data-theme="light"],
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f6f4;
+  --surface: #ffffff;
+  --surface-2: #e9efeb;
+  --border: rgba(20, 32, 26, 0.08);
+  --accent: #20744a;
+  --accent-bright: #1a7a48;
+  --text: #14201a;
+  --text-dim: #5a6f63;
+  --danger: #c64f43;
+  --warning: #b07d1e;
+  --user-bubble-bg: #e3f0e8;
+  --user-bubble-border: #bcd9c6;
+
+  /* Back-compat aliases */
+  --bg-canvas: var(--bg);
+  --bg-2: var(--surface-2);
+  --bg-surface: var(--surface);
+  --bg-input: var(--surface);
+  --surface-muted: var(--surface-2);
+  --text-strong: var(--text);
+  --text-secondary: var(--text-dim);
+  --muted: var(--text-dim);
+  --primary: var(--accent);
+  --primary-2: var(--accent-bright);
+  --success: var(--accent-bright);
+  --border-strong: var(--user-bubble-border);
+  --shadow-sm: 0 2px 12px rgba(20, 32, 26, 0.08);
+  --shadow-md: 0 20px 48px rgba(20, 32, 26, 0.12);
   --radius-lg: 18px;
   --radius-md: 13px;
   --radius-sm: 10px;
@@ -74,7 +127,7 @@
 
 :root input:focus, :root textarea:focus, :root select:focus {
   border-color: var(--border-strong);
-  box-shadow: 0 0 0 3px rgba(8, 145, 178, 0.15);
+  box-shadow: 0 0 0 3px var(--user-bubble-bg);
 }
 
 :root input::placeholder, :root textarea::placeholder {
@@ -113,17 +166,17 @@
 }
 
 :root button.danger {
-  background: rgba(239, 68, 68, 0.15);
+  background: var(--user-bubble-bg);
   color: var(--danger);
-  border: 1px solid rgba(239, 68, 68, 0.25);
+  border: 1px solid var(--border);
 }
 :root button.danger:hover {
-  background: rgba(239, 68, 68, 0.25);
+  filter: brightness(1.1);
 }
 
 :root select {
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%2394a3b8'%3E%3Cpath d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%239db3a5'%3E%3Cpath d='M6 8L1 3h10z'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 10px center;
   padding-right: 30px;
@@ -167,12 +220,12 @@
 :root pre {
   font-family: "Geist", "JetBrains Mono", "Fira Code", "Noto Sans Mono CJK SC", "Noto Sans SC", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   font-size: 12px;
-  background: #0a0f1a;
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 12px;
   overflow: auto;
-  color: #e2e8f0;
+  color: var(--text);
   line-height: 1.5;
 }
 
@@ -212,41 +265,42 @@
 }
 
 .session-status[data-kind="running"] {
-  background: rgba(34, 197, 94, 0.12);
-  border-color: rgba(34, 197, 94, 0.28);
-  color: #4ade80;
+  background: var(--user-bubble-bg);
+  border-color: var(--user-bubble-border);
+  color: var(--accent-bright);
 }
 
 .session-status[data-kind="warning"] {
-  background: rgba(249, 115, 22, 0.12);
-  border-color: rgba(249, 115, 22, 0.28);
-  color: #fb923c;
+  background: var(--user-bubble-bg);
+  border-color: var(--warning);
+  color: var(--warning);
 }
 
 .session-status[data-kind="error"] {
-  background: rgba(239, 68, 68, 0.1);
-  border-color: rgba(239, 68, 68, 0.22);
-  color: #f87171;
+  background: var(--user-bubble-bg);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .session-status[data-kind="done"] {
-  background: rgba(148, 163, 184, 0.1);
-  border-color: rgba(148, 163, 184, 0.18);
-  color: #94a3b8;
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-dim);
 }
 
 .session-status[data-kind="stale"] {
-  background: rgba(251, 191, 36, 0.1);
-  border-color: rgba(251, 191, 36, 0.35);
+  background: var(--surface-2);
+  border-color: var(--warning);
   border-style: dashed;
-  color: #fbbf24;
+  color: var(--warning);
 }
 
 .conn-dot {
   width: 8px;
   height: 8px;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.6);
+  background: var(--text-dim);
+  opacity: 0.6;
   flex: 0 0 auto;
 }
 
@@ -254,12 +308,14 @@
   width: 10px;
   height: 10px;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.6);
+  background: var(--text-dim);
+  opacity: 0.6;
   flex: 0 0 auto;
 }
 
 .dot[data-online="1"] {
   background: var(--success);
+  opacity: 1;
 }
 
 .chat-row {
@@ -290,12 +346,12 @@
 }
 
 .chat-bubble[data-role="assistant"] {
-  background: rgba(30, 41, 59, 0.9);
+  background: var(--surface-2);
 }
 
 .chat-bubble[data-role="user"] {
-  background: rgba(8, 145, 178, 0.15);
-  border-color: rgba(8, 145, 178, 0.3);
+  background: var(--user-bubble-bg);
+  border-color: var(--user-bubble-border);
 }
 
 .chat-system {
@@ -348,7 +404,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
-  background: #0a0f1a;
+  background: var(--surface-2);
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;
@@ -357,13 +413,13 @@
 }
 
 .out-mark {
-  background: rgba(245, 158, 11, 0.35);
+  background: var(--user-bubble-bg);
   color: inherit;
   border-radius: 4px;
   padding: 0 1px;
 }
 .out-mark.current {
-  background: rgba(245, 158, 11, 0.7);
+  border: 1px solid var(--warning);
 }
 
 .meta-pill {

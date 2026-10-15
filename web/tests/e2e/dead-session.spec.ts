@@ -11,8 +11,8 @@ async function login(page: import("@playwright/test").Page) {
 }
 
 async function openRun001(page: import("@playwright/test").Page) {
-  const relayBtn = page.locator("button").filter({ hasText: /^relay / });
-  await relayBtn.first().click();
+  const run001Row = page.locator("button.sl-row").filter({ hasText: "relay" });
+  await run001Row.first().click();
   await expect(page.getByTestId("chat-input")).toBeVisible({ timeout: 10000 });
 }
 
@@ -41,7 +41,7 @@ test.describe("WEB-076 死会话提示 + 一键新建", () => {
     await expect(banner).toBeVisible({ timeout: 10000 });
     await expect(banner).toContainText("会话已结束");
 
-    const staleCard = page.locator('.session-item[data-stale="1"]');
+    const staleCard = page.locator('.sl-row[data-stale="1"]');
     await expect(staleCard.first()).toBeVisible();
 
     await page.getByTestId("dead-session-new").click();

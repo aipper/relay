@@ -211,4 +211,15 @@
     font-weight: 600;
     letter-spacing: 0.02em;
   }
+
+  /* Mobile slim bottom nav: desktop untouched. */
+  @media (max-width: 767px) {
+    .nav-btn {
+      padding: 6px 4px;
+    }
+    .nav-icon {
+      width: 20px;
+      height: 20px;
+    }
+  }
 </style>

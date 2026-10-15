@@ -99,12 +99,16 @@
 <style>
   .chat-feed {
     margin-top: 12px;
-    max-height: clamp(320px, 60vh, 720px);
-    overflow: auto;
-    border-radius: var(--radius-lg);
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    border-radius: 16px;
     border: 1px solid var(--border);
-    background: var(--bg-surface);
-    padding: 12px;
+    background: var(--bg);
+    padding: 12px 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
 
   .empty-feed {
@@ -112,9 +116,10 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 32px 16px;
-    color: var(--muted);
+    padding: 40px 16px;
+    color: var(--text-dim);
     gap: 12px;
+    text-align: center;
   }
 
   .empty-feed p {
@@ -124,24 +129,24 @@
 
   .scroll-btn {
     position: fixed;
-    bottom: 80px;
+    bottom: 96px;
     left: 50%;
     transform: translateX(-50%);
     z-index: 20;
     padding: 8px 16px;
     border-radius: 999px;
     border: 1px solid var(--border);
-    background: var(--bg-surface);
+    background: var(--surface-2);
     color: var(--text);
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     cursor: pointer;
-    box-shadow: var(--shadow-md);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   }
 
   .scroll-btn:hover {
-    border-color: var(--accent);
-    color: var(--accent);
+    border-color: var(--accent-bright);
+    color: var(--accent-bright);
   }
 
   .quick-options {
@@ -156,17 +161,17 @@
   .opt-btn {
     padding: 8px 14px;
     border-radius: 999px;
-    border: 1px solid var(--border-strong);
-    background: color-mix(in srgb, var(--accent) 8%, var(--bg-surface));
-    color: var(--accent);
+    border: 1px solid var(--user-bubble-border);
+    background: var(--user-bubble-bg);
+    color: var(--accent-bright);
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     cursor: pointer;
-    transition: background 150ms ease;
+    transition: filter 150ms ease;
   }
 
   .opt-btn:hover {
-    background: color-mix(in srgb, var(--accent) 20%, var(--bg-surface));
+    filter: brightness(1.15);
   }
 
   :global(.chat-row) {
@@ -174,6 +179,15 @@
     flex-direction: column;
     gap: 4px;
     margin: 10px 0;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  :global(.chat-row > *) {
+    min-width: 0;
+    max-width: 100%;
   }
 
   :global(.chat-row[data-role="assistant"]) {
@@ -191,25 +205,48 @@
 
   :global(.chat-bubble) {
     position: relative;
-    max-width: 70%;
-    padding: 10px 12px;
-    border-radius: 16px;
+    max-width: 78%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 10px 14px;
+    border-radius: 18px;
     border: 1px solid var(--border);
     background: var(--surface);
+    color: var(--text);
     word-break: break-word;
+    overflow-wrap: anywhere;
     white-space: pre-wrap;
-    line-height: 1.5;
+    line-height: 1.55;
+    font-size: 14px;
+  }
+
+  :global(.chat-bubble p),
+  :global(.chat-bubble code) {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  :global(.chat-bubble pre) {
+    overflow-x: auto;
+    max-width: 100%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   :global(.chat-bubble[data-role="assistant"]) {
-    background: var(--bg-surface);
-    border-bottom-left-radius: 4px;
+    background: var(--surface);
+    border-bottom-left-radius: 6px;
+    align-self: flex-start;
   }
 
   :global(.chat-bubble[data-role="user"]) {
-    background: color-mix(in srgb, var(--accent) 20%, var(--bg-surface));
-    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-    border-bottom-right-radius: 4px;
+    background: var(--user-bubble-bg);
+    border-color: var(--user-bubble-border);
+    border-bottom-right-radius: 6px;
+    align-self: flex-end;
   }
 
   :global(.chat-bubble:hover .copy-btn) {
@@ -218,15 +255,15 @@
 
   :global(.copy-btn) {
     position: absolute;
-    top: 4px;
-    right: 4px;
+    top: 6px;
+    right: 6px;
     opacity: 0;
-    background: var(--bg-surface);
+    background: var(--surface-2);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 8px;
     padding: 4px;
     cursor: pointer;
-    color: var(--muted);
+    color: var(--text-dim);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -237,27 +274,28 @@
   :global(.copy-btn:active),
   :global(.copy-btn:focus-visible) {
     opacity: 1;
-    color: var(--accent);
+    color: var(--accent-bright);
   }
 
   :global(.chat-system) {
-    max-width: 70%;
+    max-width: 78%;
     font-size: 12px;
-    color: var(--muted);
+    color: var(--text-dim);
     word-break: break-word;
   }
 
   :global(.chat-ts) {
     font-size: 11px;
-    color: var(--muted);
+    color: var(--text-dim);
   }
 
   :global(.tool-card) {
     width: 100%;
-    border-radius: var(--radius-lg);
+    border-radius: 14px;
     border: 1px solid var(--border);
-    background: var(--bg-surface);
+    background: var(--surface);
     padding: 10px 12px;
+    text-align: left;
   }
 
   :global(.tool-card summary) {
@@ -287,20 +325,72 @@
 
   :global(.tool-card-label) {
     font-size: 12px;
-    color: var(--muted);
+    color: var(--text-dim);
     margin-bottom: 6px;
   }
 
   :global(.tool-json) {
     margin: 0;
     padding: 10px 12px;
-    border-radius: var(--radius-lg);
+    border-radius: 10px;
     border: 1px solid var(--border);
-    background: var(--bg-canvas);
+    background: var(--surface-2);
+    color: var(--text);
     font-size: 12px;
     white-space: pre-wrap;
     word-break: break-word;
     overflow: auto;
     max-height: 240px;
+  }
+
+  /* Mobile compact execution strip: tighter feed + tool/thinking blocks,
+     single-line status rows with ellipsis. Desktop untouched. */
+  @media (max-width: 767px) {
+    .chat-feed {
+      margin-top: 8px;
+      padding: 8px 8px 12px;
+      border-radius: 12px;
+    }
+    :global(.chat-row) {
+      gap: 2px;
+      margin: 6px 0;
+    }
+    :global(.chat-bubble) {
+      padding: 8px 12px;
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+    :global(.tool-card) {
+      padding: 6px 8px;
+      border-radius: 10px;
+    }
+    :global(.tool-card summary) {
+      gap: 6px;
+      flex-wrap: nowrap;
+      overflow: hidden;
+    }
+    :global(.tool-card-body) {
+      margin-top: 6px;
+    }
+    :global(.tool-card-actions) {
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    :global(.tool-card-label) {
+      margin-bottom: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    :global(.chat-ts) {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .quick-options {
+      gap: 6px;
+      margin-top: 8px;
+      padding-top: 8px;
+    }
   }
 </style>

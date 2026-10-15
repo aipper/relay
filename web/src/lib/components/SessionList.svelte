@@ -71,332 +71,406 @@
   $: hostGroups = runGroups;
 </script>
 
-<div class="list-head">
-  <h2 style="margin:0">会话</h2>
-  <button class="secondary" on:click={onRefresh} disabled={!token}>
-    刷新
-  </button>
-  <button
-    class="secondary"
-    on:click={() => { showSessionSelector = !showSessionSelector; }}
-    disabled={!token}
-  >
-    {showSessionSelector ? "关闭" : "切换"}
-  </button>
-</div>
-<div class="list-search">
-  <input bind:value={sessionSearch} placeholder="搜索" />
-</div>
-
-{#if showSessionSelector}
-  <SessionSelector
-    {token}
-    baseUrl={apiBaseUrl}
-    currentSessionId={selectedRunId}
-    on:select={onSessionSelect}
-  />
-{/if}
-
-{#snippet sessionCard(r)}
-  {@const deadReason = deadSessionByRun[r.id]?.reason}
-  {@const st = deadReason ? { label: deadReasonText(deadReason), kind: "stale" } : statusLabel(r)}
-  {@const title = sessionTitle(r)}
-  {@const summary = sessionSummary(r)}
-  <button class="session-item" class:selected={selectedRunId === r.id} data-stale={r.status === "stale" || deadReason ? "1" : "0"} on:click={() => onSelectSession(r.id)}>
-    <div class="session-item-top">
-      {#if title}
-        <div class="session-title">{title}</div>
-      {/if}
-      <span class="session-status" data-kind={st.kind}>{st.label}</span>
-    </div>
-    {#if r.status === "awaiting_approval"}
-      <div class="session-meta">
-        <span class="session-tool">{r.tool}</span>
-        {#if r.pending_op_tool}<span class="session-op">{r.pending_op_tool}</span>{/if}
-        {#if r.pending_op_args_summary}<span class="session-op-args">{r.pending_op_args_summary}</span>{/if}
-      </div>
-    {:else}
-      {#if summary}
-        <div class="session-summary">{summary}</div>
-      {/if}
-    {/if}
-    <div class="session-time">{formatRelativeTime(r.last_active_at ?? r.started_at)}</div>
-  </button>
-{/snippet}
-
-{#each runGroups as g (g.host_id)}
-  {@const projects = groupByProject(g.sessions)}
-  {@const useProjectLayer = projects.length >= 2}
-  <div class="host-group">
-    <button class="host-group-header" on:click={() => toggleHostGroup(g.host_id)} aria-expanded={!hostGroupCollapsed[g.host_id]}>
-      <span class="chevron">{hostGroupCollapsed[g.host_id] ? "▸" : "▾"}</span>
-      <span class="dot" data-online={g.online ? "1" : "0"} aria-hidden="true"></span>
-      <span class="host-name">{g.display_name}</span>
-      <span class="host-last-seen">{formatRelativeTime(g.last_seen_at)}</span>
+<div class="sl-root">
+  <header class="sl-appbar">
+    <span class="sl-brand">CodeRemote</span>
+    <span class="sl-live">
+      <span class="sl-online-dot" data-on={token ? "1" : "0"} aria-hidden="true"></span>
+      Agent Live
+    </span>
+    <button class="sl-refresh" on:click={onRefresh} disabled={!token} title="刷新" aria-label="刷新">
+      ↻
     </button>
-    {#if !hostGroupCollapsed[g.host_id]}
-      <div class="session-items">
-        {#if useProjectLayer}
-          {#each projects as p (p.key)}
-            {@const pid = `${g.host_id}|${p.key}`}
-            <div class="project-group">
-              <button class="project-header" on:click={() => toggleProject(pid)} aria-expanded={!projectCollapsed[pid]} title={p.cwd || "未指定项目"}>
-                <span class="chevron">{projectCollapsed[pid] ? "▸" : "▾"}</span>
-                <span class="project-name">{p.label}</span>
-                <span class="project-count">{p.sessions.length}</span>
-              </button>
-              {#if !projectCollapsed[pid]}
-                <div class="project-sessions">
-                  {#each p.sessions as r (r.id)}
-                    {@render sessionCard(r)}
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/each}
-        {:else}
-          {#each projects[0]?.sessions ?? [] as r (r.id)}
-            {@render sessionCard(r)}
-          {/each}
-        {/if}
-      </div>
-    {/if}
+  </header>
+
+  <div class="sl-search">
+    <span class="sl-search-icon" aria-hidden="true">⌕</span>
+    <input bind:value={sessionSearch} placeholder="Search sessions, repos, tools…" aria-label="搜索会话" />
   </div>
-{/each}
+
+  {#if showSessionSelector}
+    <SessionSelector
+      {token}
+      baseUrl={apiBaseUrl}
+      currentSessionId={selectedRunId}
+      on:select={onSessionSelect}
+    />
+  {/if}
+
+  {#snippet sessionCard(r)}
+    {@const deadReason = deadSessionByRun[r.id]?.reason}
+    {@const st = deadReason ? { label: deadReasonText(deadReason), kind: "stale" } : statusLabel(r)}
+    {@const title = sessionTitle(r)}
+    {@const summary = sessionSummary(r)}
+    <button class="sl-row" class:selected={selectedRunId === r.id} data-stale={r.status === "stale" || deadReason ? "1" : "0"} on:click={() => onSelectSession(r.id)}>
+      <span class="sl-dot" data-kind={st.kind} title={st.label} aria-hidden="true"></span>
+      <span class="sl-main">
+        {#if title}
+          <span class="sl-title">{title}</span>
+        {/if}
+        <span class="sl-sub">
+          <span class="sl-tool">{r.tool ?? ""}</span>
+          {#if r.pending_op_tool}<span class="sl-op">{r.pending_op_tool}</span>{/if}
+          {#if r.pending_op_args_summary}<span class="sl-op-args">{r.pending_op_args_summary}</span>{/if}
+          {#if r.status === "awaiting_approval"}
+            <span class="sl-await">· {st.label}</span>
+          {:else if summary}
+            <span class="sl-summary">· {summary}</span>
+          {/if}
+          <span class="sl-time">· {formatRelativeTime(r.last_active_at ?? r.started_at)}</span>
+        </span>
+      </span>
+      <span class="sl-go" aria-hidden="true">›</span>
+    </button>
+  {/snippet}
+
+  <div class="sl-groups">
+    {#each runGroups as g (g.host_id)}
+      {@const projects = groupByProject(g.sessions)}
+      {@const useProjectLayer = projects.length >= 2}
+      <section class="sl-group">
+        <button class="sl-group-header" on:click={() => toggleHostGroup(g.host_id)} aria-expanded={!hostGroupCollapsed[g.host_id]}>
+          <span class="sl-group-name">{g.display_name}</span>
+          <span class="sl-count">{g.sessions.length}</span>
+          <span class="sl-collapse">{hostGroupCollapsed[g.host_id] ? "▸" : "▾"}</span>
+        </button>
+        {#if !hostGroupCollapsed[g.host_id]}
+          <div class="sl-rows">
+            {#if useProjectLayer}
+              {#each projects as p (p.key)}
+                {@const pid = `${g.host_id}|${p.key}`}
+                <div class="sl-project">
+                  <button class="sl-project-header" on:click={() => toggleProject(pid)} aria-expanded={!projectCollapsed[pid]} title={p.cwd || "未指定项目"}>
+                    <span class="sl-project-name">{p.label}</span>
+                    <span class="sl-count">{p.sessions.length}</span>
+                    <span class="sl-collapse">{projectCollapsed[pid] ? "▸" : "▾"}</span>
+                  </button>
+                  {#if !projectCollapsed[pid]}
+                    <div class="sl-rows">
+                      {#each p.sessions as r (r.id)}
+                        {@render sessionCard(r)}
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/each}
+            {:else}
+              {#each projects[0]?.sessions ?? [] as r (r.id)}
+                {@render sessionCard(r)}
+              {/each}
+            {/if}
+          </div>
+        {/if}
+      </section>
+    {/each}
+  </div>
+
+  <div class="sl-new-wrap">
+    <button
+      class="sl-new"
+      on:click={() => { showSessionSelector = !showSessionSelector; }}
+      disabled={!token}
+    >
+      + {showSessionSelector ? "Close" : "New Session"}
+    </button>
+  </div>
+</div>
 
 <style>
-  .list-head {
+  .sl-root {
     display: flex;
-    justify-content: space-between;
+    flex-direction: column;
+    gap: 12px;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100%;
+  }
+
+  .sl-appbar {
+    display: flex;
     align-items: center;
     gap: 10px;
+    padding: 12px 4px 0 4px;
   }
 
-  .list-search {
-    margin: 10px 0 12px 0;
+  .sl-brand {
+    font-weight: 800;
+    font-size: 15px;
+    letter-spacing: -0.01em;
   }
 
-  .list-search input {
+  .sl-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-dim);
+    background: var(--surface);
+    border: 1px solid var(--border);
     border-radius: 999px;
-    padding-left: 14px;
-    padding-right: 14px;
+    padding: 3px 10px;
   }
 
-  .host-group {
-    margin: 10px 0;
+  .sl-online-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--text-dim);
+    flex: 0 0 auto;
   }
 
-  .host-group-header {
+  .sl-online-dot[data-on="1"] {
+    background: #22c55e;
+    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
+  }
+
+  .sl-refresh {
+    margin-left: auto;
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-dim);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .sl-refresh:hover:not(:disabled) {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+
+  .sl-refresh:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .sl-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 9px 12px;
+  }
+
+  .sl-search-icon {
+    color: var(--text-dim);
+    font-size: 14px;
+    flex: 0 0 auto;
+  }
+
+  .sl-search input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 13px;
+  }
+
+  .sl-search input::placeholder {
+    color: var(--text-dim);
+  }
+
+  .sl-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-bottom: 76px;
+  }
+
+  .sl-group-header,
+  .sl-project-header {
     width: 100%;
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 10px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-surface);
+    background: transparent;
+    border: none;
+    padding: 2px 4px;
+    cursor: pointer;
     text-align: left;
-    box-shadow: var(--shadow-sm);
   }
 
-  .host-group-header:hover {
-    border-color: var(--border-strong);
-    background: color-mix(in srgb, var(--bg-surface) 96%, var(--accent));
-  }
-
-  .chevron {
-    width: 16px;
-    color: var(--muted);
-    flex: 0 0 auto;
-  }
-
-  .dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 999px;
-    background: rgba(100, 116, 139, 0.7);
-    flex: 0 0 auto;
-  }
-
-  .dot[data-online="1"] {
-    background: var(--success);
-  }
-
-  .host-name {
+  .sl-group-name,
+  .sl-project-name {
+    font-size: 11px;
     font-weight: 800;
-    font-size: 13px;
-    flex: 1;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-dim);
   }
 
-  .host-last-seen {
-    font-size: 12px;
-    color: var(--muted);
-    flex: 0 0 auto;
+  .sl-count {
+    font-size: 10px;
+    font-weight: 800;
+    color: var(--text-dim);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 1px 7px;
+    min-width: 20px;
+    text-align: center;
   }
 
-  .session-items {
+  .sl-collapse {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+
+  .sl-rows {
     display: flex;
     flex-direction: column;
     gap: 8px;
     margin-top: 8px;
   }
 
-  .project-group {
-    margin: 6px 0;
-    margin-left: 12px;
-    padding-left: 10px;
-    border-left: 1px solid var(--border);
+  .sl-project {
+    display: flex;
+    flex-direction: column;
   }
 
-  .project-header {
+  .sl-row {
     width: 100%;
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 4px 8px;
-    background: transparent;
-    border: none;
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 700;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .project-header:hover {
-    color: var(--text-strong);
-    background: var(--bg-canvas);
-  }
-
-  .project-header .chevron {
-    width: 12px;
-    color: var(--muted);
-  }
-
-  .project-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .project-count {
-    font-size: 11px;
-    color: var(--muted);
-    flex: 0 0 auto;
-  }
-
-  .project-sessions {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 6px;
-  }
-
-  .session-item {
-    width: 100%;
-    text-align: left;
-    position: relative;
-    padding: 10px 12px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-surface);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    box-shadow: var(--shadow-sm);
-    transition:
-      border-color 160ms ease,
-      background-color 160ms ease,
-      box-shadow 160ms ease;
-  }
-
-  .session-item:hover {
-    border-color: var(--border-strong);
-    box-shadow: 0 10px 20px rgba(2, 6, 23, 0.1);
-  }
-
-  .session-item.selected {
-    border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-    background: color-mix(in srgb, var(--bg-surface) 90%, var(--accent));
-  }
-
-  .session-item.selected::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 10px;
-    bottom: 10px;
-    width: 3px;
-    border-radius: 999px;
-    background: var(--accent);
-  }
-
-  .session-item-top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
     gap: 10px;
+    text-align: left;
+    padding: 11px 12px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease;
   }
 
-  .session-title {
-    font-weight: 900;
-    font-size: 13px;
-    line-height: 1.2;
-    color: var(--text-strong);
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .sl-row:hover {
+    border-color: var(--accent);
   }
 
-  .session-meta {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    align-items: center;
-    font-size: 12px;
-    color: var(--text-secondary);
+  .sl-row.selected {
+    border-color: var(--accent);
+    background: var(--surface-2);
   }
 
-  .session-tool {
-    font-weight: 900;
-    color: var(--text-strong);
-  }
-
-  .session-op,
-  .session-op-args {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-    font-size: 12px;
-    background: var(--bg-canvas);
-    border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
-    padding: 2px 6px;
-    border-radius: 8px;
-  }
-
-  .session-summary {
-    font-size: 12px;
-    color: var(--muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  @media (max-width: 1024px) {
-    .session-summary {
-      display: none;
-    }
-  }
-
-  .session-item[data-stale="1"] {
+  .sl-row[data-stale="1"] {
     opacity: 0.55;
   }
 
-  .session-time {
-    font-size: 12px;
-    color: var(--muted);
+  .sl-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #6b7280;
+    flex: 0 0 auto;
+  }
+
+  .sl-dot[data-kind="running"] {
+    background: #22c55e;
+  }
+
+  .sl-dot[data-kind="warning"] {
+    background: var(--warning);
+  }
+
+  .sl-dot[data-kind="error"] {
+    background: var(--danger);
+  }
+
+  .sl-dot[data-kind="done"],
+  .sl-dot[data-kind="stale"] {
+    background: #6b7280;
+  }
+
+  .sl-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .sl-title {
+    font-weight: 700;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sl-sub {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sl-tool {
+    font-weight: 700;
+    flex: 0 0 auto;
+  }
+
+  .sl-op,
+  .sl-op-args,
+  .sl-summary,
+  .sl-await,
+  .sl-time {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sl-await {
+    color: var(--warning);
+    font-weight: 700;
+  }
+
+  .sl-go {
+    color: var(--text-dim);
+    font-size: 18px;
+    line-height: 1;
+    flex: 0 0 auto;
+  }
+
+  .sl-new-wrap {
+    position: sticky;
+    bottom: 12px;
+    padding-top: 8px;
+    background: linear-gradient(to top, var(--bg) 70%, transparent);
+  }
+
+  .sl-new {
+    width: 100%;
+    border: none;
+    border-radius: 14px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 800;
+    padding: 13px 16px;
+    cursor: pointer;
+  }
+
+  .sl-new:hover:not(:disabled) {
+    background: var(--accent-bright);
+  }
+
+  .sl-new:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 </style>
