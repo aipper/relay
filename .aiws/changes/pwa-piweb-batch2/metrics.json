@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "change_id": "pwa-piweb-batch2",
+  "events": [
+    {
+      "type": "change_new",
+      "timestamp": "2026-10-15T09:54:12Z",
+      "payload": {
+        "title": "pwa-piweb-batch2",
+        "created_at": "2026-10-15T09:54:12Z",
+        "base_branch": "main",
+        "templates": "/home/ab/code/relay/.aiws/changes/templates",
+        "no_design": false
+      }
+    },
+    {
+      "type": "change_start",
+      "timestamp": "2026-10-15T09:54:12Z",
+      "payload": {
+        "mode": "switch",
+        "branch": "change/pwa-piweb-batch2",
+        "from_branch": "main",
+        "current_branch": "change/pwa-piweb-batch2",
+        "hooks": false
+      }
+    }
+  ],
+  "updated_at": "2026-10-15T09:54:12Z"
+}

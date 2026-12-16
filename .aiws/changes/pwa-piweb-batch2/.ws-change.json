@@ -1,0 +1,23 @@
+{
+  "ws_change_version": 2,
+  "id": "pwa-piweb-batch2",
+  "title": "pwa-piweb-batch2",
+  "phase": "in-progress",
+  "created_at": "2026-10-15T09:54:12Z",
+  "base_truth_files": {
+    "AI_PROJECT.md": {
+      "mtime": 1785393132,
+      "sha256": "394d09dd6af812711bddd7219d4eb25954d4fde452ff9e3ca978d760c21f9af6"
+    },
+    "AI_WORKSPACE.md": {
+      "mtime": 1789634275,
+      "sha256": "d27fb1bca53205ea6ab8cff4af4e7dfbc1d91a612b2f0d5995732faf367bfb4e"
+    },
+    "REQUIREMENTS.md": {
+      "mtime": 1792058468,
+      "sha256": "e7d92a16aa013bafa539a47cb3a14251f042dc5af860e4bfec5493c5a2354100"
+    }
+  },
+  "base_branch": "main",
+  "base_branch_set_at": "2026-10-15T09:54:12Z"
+}

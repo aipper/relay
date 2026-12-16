@@ -15,6 +15,12 @@
   // Data helpers
   export let statusLabel: (r: any) => any = () => ({ kind: "", label: "" });
   export let hostsById: Record<string, any> = () => ({});
+  export let hostOpencodeModels: string[] = [];
+  export let hostOpencodeDefaultModel: string = "";
+  export let hostOpencodeModelsError: string = "";
+  export let modelSwitchBusy: boolean = false;
+  export let modelSwitchError: string = "";
+  export let onSelectHostModel: (model: string) => void = () => {};
   export let sessionTitle: (r: any) => string = () => "";
   export let formatRelativeTime: (ts: string | null) => string = () => "";
 
@@ -130,6 +136,27 @@
           <span class="meta-k">cwd</span>
           <span class="meta-v"><code>{selectedRun.cwd}</code></span>
         </span>
+        {#if hostOpencodeModels.length > 0}
+          <span class="meta-pill meta-pill-model">
+            <span class="meta-k">model</span>
+            <select
+              class="model-select"
+              data-testid="host-default-model"
+              aria-label="默认模型"
+              disabled={modelSwitchBusy || status !== "connected"}
+              on:change={(e) => onSelectHostModel(e.currentTarget.value)}
+            >
+              {#each hostOpencodeModels as model (model)}
+                <option value={model} selected={model === (hostOpencodeDefaultModel || hostOpencodeModels[0])}>{model}</option>
+              {/each}
+            </select>
+          </span>
+        {:else if hostOpencodeModelsError}
+          <span class="meta-pill meta-pill-model" title={hostOpencodeModelsError}>模型列表不可用</span>
+        {/if}
+        {#if modelSwitchError}
+          <span class="model-switch-error" role="alert">{modelSwitchError}</span>
+        {/if}
       </div>
       <div class="ctx-bar" data-kind={uiBlocks.length < 80 ? "ok" : uiBlocks.length < 150 ? "warn" : "high"} title="当前上下文消息数（估算，非 token 精确值）">
         <span class="ctx-label">上下文</span>
@@ -385,6 +412,34 @@
     overflow-wrap: anywhere;
     min-width: 0;
     max-width: 100%;
+  }
+
+  .meta-pill-model {
+    gap: 4px;
+  }
+
+  .model-select {
+    border: none;
+    background: transparent;
+    color: var(--text-strong);
+    font-size: 12px;
+    font-weight: 800;
+    font-family: inherit;
+    max-width: 180px;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .model-select:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .model-switch-error {
+    color: var(--danger);
+    font-size: 12px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
   }
 
   .ctx-bar {

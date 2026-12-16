@@ -341,8 +341,28 @@ function handleWsMessage(client: WsClient, raw: string) {
             ok: true,
             result: {
               tools: [
-                { tool: "opencode", bin: "opencode", ok: true, models: ["gpt-4o"], default_model: "gpt-4o" },
+                { tool: "opencode", bin: "opencode", ok: true, models: ["gpt-4o", "claude-3-5-sonnet"], default_model: "gpt-4o" },
               ],
+            },
+          },
+        }),
+      );
+    }
+
+    if (type === "rpc.host.set_default_model") {
+      sendToClient(
+        client,
+        wsMessage("rpc.response", {
+          data: {
+            request_id: (msg.data as Record<string, unknown>)?.request_id,
+            ok: true,
+            rpc_type: "rpc.host.set_default_model",
+            result: {
+              previous_default_model: "gpt-4o",
+              new_default_model: (msg.data as Record<string, unknown>)?.new_default_model ?? "gpt-4o",
+              backup_file: "opencode.json.bak-mock",
+              serve_restarted: false,
+              serve_restart_error: null,
             },
           },
         }),

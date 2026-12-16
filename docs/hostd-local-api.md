@@ -108,3 +108,25 @@ logged), `RELAY_OPENCODE_SERVE_PORT` (0 = auto), `RELAY_OPENCODE_SERVE_HOST`
 (default `127.0.0.1`), `RELAY_OPENCODE_SERVE_HEALTH_MS`,
 `RELAY_OPENCODE_SERVE_START_TIMEOUT_MS`, `RELAY_OPENCODE_PERMISSION_MODE`
 (`inherit` disables the non-TTY allow-all default).
+
+## Default model (opencode)
+
+Switch the host-wide opencode default model (WEB-078). Backs up `opencode.json`
+next to itself (`opencode.json.bak-<timestamp>`), rewrites only the top-level
+`model` value (all other bytes preserved), and restores the backup when the
+write or the post-write verification fails. The value must already appear in
+the host's model list (`rpc.host.info`); unknown or empty models are rejected
+and the file is left untouched. Because `opencode serve` never hot-reloads
+`opencode.json`, an already running serve child is restarted with a fresh
+generation (live runs keep their snapshot model; new runs pick up the new
+default). Concurrent writes are last-write-wins.
+
+```sh
+curl --unix-socket /tmp/relay-hostd.sock http://localhost/opencode/default_model \
+  -H 'content-type: application/json' \
+  -d '{"new_default_model":"provider/model"}'
+```
+
+Response: `previous_default_model`, `new_default_model`, `backup_file`,
+`serve_restarted` (false when no serve child was running), and
+`serve_restart_error` (null unless the file was updated but the restart failed).

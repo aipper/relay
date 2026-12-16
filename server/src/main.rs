@@ -904,6 +904,7 @@ async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
                             || env.r#type == "rpc.host.doctor"
                             || env.r#type == "rpc.host.capabilities"
                             || env.r#type == "rpc.host.logs.tail"
+                            || env.r#type == "rpc.host.set_default_model"
                         {
                             let host_id =
                                 env.data.get("host_id").and_then(|v| v.as_str()).map(|s| s.to_string());

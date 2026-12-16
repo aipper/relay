@@ -793,6 +793,25 @@ impl ServeManager {
         st.port = None;
     }
 
+    /// Restart the serve child so a changed `opencode.json` default model
+    /// takes effect (serve never hot-reloads config; see WEB-078 spike).
+    /// Reuses [`Self::start_now`] (fresh port + `generation` bump), so live
+    /// runs observe the restart via `generation` and resume their sessions.
+    /// Returns `false` when no child is running (nothing to restart; the next
+    /// `acquire` will start fresh with the new config).
+    pub async fn restart(&self) -> anyhow::Result<bool> {
+        let _guard = self.start_lock.lock().await;
+        let running = {
+            let st = self.state.read().await;
+            st.child.is_some()
+        };
+        if !running {
+            return Ok(false);
+        }
+        self.start_now().await?;
+        Ok(true)
+    }
+
     /// Spawn (or re-spawn) the child and wait until healthy. Lock scopes are
     /// kept short: the health wait runs without holding the state lock.
     async fn start_now(&self) -> anyhow::Result<()> {

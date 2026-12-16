@@ -351,6 +351,50 @@ Response `result`:
 - `text`: last N lines of text
 - `truncated`: boolean (when file exceeds `max_bytes`)
 
+### `rpc.host.set_default_model` (web/cli → server → hostd)
+
+Switch the host-wide opencode default model (WEB-078). This complements the
+per-run `model` override in `rpc.run.start`: per-run values snapshot at run
+start, while this RPC rewrites the host default for future runs.
+
+`data`:
+
+- `request_id`: UUID
+- `host_id`: target host machine id
+- `new_default_model`: `provider/model` (must already appear in the host's
+  model list from `rpc.host.info`; unknown values are rejected and the file
+  is left untouched)
+
+hostd behavior:
+
+- Validates `new_default_model` against the existing model list.
+- Backs up `opencode.json` next to itself
+  (`opencode.json.bak-<timestamp>`) before writing.
+- Rewrites only the top-level `model` value (other bytes preserved);
+  on write/verify failure the backup is restored.
+- Restarts the managed `opencode serve` so the new default takes effect
+  (serve never hot-reloads config). Live runs keep their snapshot model;
+  new runs pick up the new default. Concurrent writes are last-write-wins.
+- Audit goes to the hostd log; nothing is written to the events table.
+
+Response (`rpc.response`):
+
+- `result` (when `ok=true`):
+  - `previous_default_model`: string or null
+  - `new_default_model`: string
+  - `backup_file`: backup file name (host-local)
+  - `serve_restarted`: boolean (false when no serve child was running;
+    the next run starts fresh with the new config)
+  - `serve_restart_error`: string or null (set when the file was updated
+    but the serve restart failed; the model change itself still holds)
+- `error` (when `ok=false`)
+
+Notes:
+
+- The server forwards this RPC opaquely: no persistence, no validation,
+  and no model-value logging (redaction constraint).
+- Additive: old clients/hosts ignore unknown fields/types.
+
 ### `rpc.runs.list` (web/cli → server → hostd)
 
 List currently running runs on the host that owns the selected `run_id`.

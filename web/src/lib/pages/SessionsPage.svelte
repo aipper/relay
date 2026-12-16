@@ -4,10 +4,8 @@
   import TaskBoard from "../components/TaskBoard.svelte";
   import SessionDetail from "../components/SessionDetail.svelte";
   import TodoPanel from "../components/TodoPanel.svelte";
-  import ToolsPanel from "../components/ToolsPanel.svelte";
   import HostDiagnostics from "../components/HostDiagnostics.svelte";
 
-  let showTools = $state(false);
   let showHostDiag = $state(false);
   let showTaskBoard = $state(false);
 
@@ -30,6 +28,10 @@
   function refreshAll() {
     Promise.all([relay.refreshHosts(), relay.refreshRuns()]);
   }
+
+  function handleStopSession(runId: string) {
+    void relay.selectSession(runId).then(() => { relay.stopConfirmOpen = true; });
+  }
 </script>
 
 <div class="stats-strip" role="status" aria-label="会话统计">
@@ -50,12 +52,6 @@
 </div>
 
 <div class="tools-bar">
-  <button class="icon-btn" class:active={showTools} onclick={() => showTools = !showTools}>
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/>
-    </svg>
-    工具
-  </button>
   <button class="icon-btn" class:active={showHostDiag} onclick={() => showHostDiag = !showHostDiag}>
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
@@ -73,43 +69,8 @@
     </svg>
     看板
   </button>
-  <div class="search-box">
-    <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <circle cx="11" cy="11" r="7"/>
-      <line x1="21" y1="21" x2="16.5" y2="16.5"/>
-    </svg>
-    <input
-      class="search-input"
-      type="search"
-      placeholder="搜索会话（标题/项目/host）"
-      bind:value={relay.sessionSearch}
-      onkeydown={(e) => e.key === "Escape" ? (relay.sessionSearch = "") : null}
-      aria-label="搜索会话"
-    />
-  </div>
 </div>
 
-{#if showTools}
-  <ToolsPanel
-    bind:filePath={relay.filePath}
-    fileContent={relay.fileContent}
-    fileError={relay.fileError}
-    bind:searchQuery={relay.searchQuery}
-    searchMatches={relay.searchMatches}
-    searchTruncated={relay.searchTruncated}
-    searchError={relay.searchError}
-    bind:gitDiffPath={relay.gitDiffPath}
-    gitStatus={relay.gitStatus}
-    gitDiff={relay.gitDiff}
-    gitError={relay.gitError}
-    selectedRunId={relay.selectedRunId}
-    status={relay.status}
-    onFetchFile={() => relay.fetchFile()}
-    onSearchFiles={() => relay.searchFiles()}
-    onFetchGitStatus={() => relay.fetchGitStatus()}
-    onFetchGitDiff={() => relay.fetchGitDiff()}
-  />
-{/if}
 
 {#if showHostDiag}
   <HostDiagnostics
@@ -154,7 +115,7 @@
       <SessionList
       token={relay.token}
       selectedRunId={relay.selectedRunId}
-      sessionSearch={relay.sessionSearch}
+      bind:sessionSearch={relay.sessionSearch}
       apiBaseUrl={relay.apiBaseUrl}
       runGroups={relay.runGroups}
       statusLabel={relay.statusLabel}
@@ -163,9 +124,29 @@
       sessionTitle={relay.sessionTitle}
       sessionSummary={relay.sessionSummary}
       formatRelativeTime={relay.formatRelativeTime}
+      isMobile={relay.isMobile}
+      status={relay.status}
+      hostGroupCollapsed={relay.hostGroupCollapsed}
+      onToggleHostGroup={(hostId: string) => relay.toggleHostGroup(hostId)}
       onSelectSession={(id) => relay.selectSession(id)}
       onRefresh={refreshAll}
       onSessionSelect={handleSessionSelect}
+      onStopSession={handleStopSession}
+      bind:filePath={relay.filePath}
+      fileContent={relay.fileContent}
+      fileError={relay.fileError}
+      bind:searchQuery={relay.searchQuery}
+      searchMatches={relay.searchMatches}
+      searchTruncated={relay.searchTruncated}
+      searchError={relay.searchError}
+      bind:gitDiffPath={relay.gitDiffPath}
+      gitStatus={relay.gitStatus}
+      gitDiff={relay.gitDiff}
+      gitError={relay.gitError}
+      onFetchFile={() => relay.fetchFile()}
+      onSearchFiles={() => relay.searchFiles()}
+      onFetchGitStatus={() => relay.fetchGitStatus()}
+      onFetchGitDiff={() => relay.fetchGitDiff()}
     />
     {/if}
   </div>
@@ -181,6 +162,12 @@
         sessionDetailTab={relay.sessionDetailTab}
         statusLabel={relay.statusLabel}
         hostsById={relay.hostsById}
+        hostOpencodeModels={relay.selectedHostOpencodeModels}
+        hostOpencodeDefaultModel={relay.selectedHostOpencodeDefaultModel}
+        hostOpencodeModelsError={relay.selectedHostOpencodeModelsError}
+        modelSwitchBusy={relay.selectedHostModelSwitchBusy}
+        modelSwitchError={relay.selectedHostModelSwitchError}
+        onSelectHostModel={(model: string) => { const hostId = relay.selectedRun?.host_id ?? ""; if (hostId) void relay.setHostDefaultModel(hostId, model); }}
         sessionTitle={relay.sessionTitle}
         formatRelativeTime={relay.formatRelativeTime}
         selectedAwaiting={relay.selectedAwaiting}

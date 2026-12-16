@@ -7,7 +7,7 @@
 ## Bindings
 
 - `Change_ID:` pwa-piweb-batch2
-- `Req_ID:` WEB-078（新建，侧栏对齐；待 `ws-req-change` 落盘）+ WEB-075（既有，模型切换）
+- `Req_ID:` WEB-078, WEB-075
 - `Problem_ID:` none
 - `Contract_Row:` WEB-078
 - `Plan_File:` .aiws/plan/2026-10-15_17-45-00-pwa-piweb-batch2.md

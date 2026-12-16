@@ -78,6 +78,8 @@ class RelayStore {
   startHostToolsById = $state<Record<string, HostToolStatus[] | undefined>>({});
   startHostToolsLoadingById = $state<Record<string, boolean | undefined>>({});
   filePath = $state("README.md");
+  hostModelsSwitchingById = $state<Record<string, boolean | undefined>>({});
+  hostModelSwitchErrorByHost = $state<Record<string, string | undefined>>({});
   fileContent = $state("");
   fileError = $state("");
   searchQuery = $state("TODO");
@@ -128,6 +130,16 @@ class RelayStore {
   currentStartOpencodeDefaultModel = $derived(this.currentOpencodeToolStatus()?.default_model?.trim() ?? "");
   currentStartOpencodeModelsError = $derived(this.currentOpencodeToolStatus()?.models_error?.trim() ?? "");
   currentStartOpencodeModelsNote = $derived(this.currentOpencodeToolStatus()?.models_note?.trim() ?? "");
+  selectedRunOpencodeStatus = $derived.by(() => {
+    const hostId = this.selectedRun?.host_id ?? "";
+    const statuses = hostId ? this.startHostToolsById[hostId] : null;
+    return statuses?.find((item) => item.tool === "opencode") ?? null;
+  });
+  selectedHostOpencodeModels = $derived(this.selectedRunOpencodeStatus?.models?.slice() ?? []);
+  selectedHostOpencodeDefaultModel = $derived(this.selectedRunOpencodeStatus?.default_model?.trim() ?? "");
+  selectedHostOpencodeModelsError = $derived(this.selectedRunOpencodeStatus?.models_error?.trim() ?? "");
+  selectedHostModelSwitchBusy = $derived(Boolean(this.hostModelsSwitchingById[this.selectedRun?.host_id ?? ""]));
+  selectedHostModelSwitchError = $derived(this.hostModelSwitchErrorByHost[this.selectedRun?.host_id ?? ""] ?? "");
   isProbablyInsecureUrl = $derived(isProbablyInsecureUrl(this.apiBaseUrl));
   selectedDeadInfo = $derived(this.selectedRunId ? (this.deadSessionByRun[this.selectedRunId] ?? null) : null);
   isSelectedRunDead = $derived(this.selectedDeadInfo !== null);
@@ -600,6 +612,8 @@ class RelayStore {
     this.selectedRunId = runId; this.#subscribeToRun(runId);
     this.staleConfirmOpen = false; this.pendingStaleText = "";
     this.sessionDetailTab = "messages"; this.outputAutoScroll = true;
+    const hostId = this.runs.find((r) => r.id === runId)?.host_id ?? "";
+    if (hostId) void this.ensureStartHostTools(hostId);
     if (!this.messagesByRun[runId]) await this.loadMessages(runId);
     this.#hydrateAwaitingFromMessages(runId);
   }
@@ -813,6 +827,32 @@ class RelayStore {
       this.startHostToolsById = { ...this.startHostToolsById, [normalized]: tools };
     } catch { if (!(normalized in this.startHostToolsById)) this.startHostToolsById = { ...this.startHostToolsById, [normalized]: [] };
     } finally { this.startHostToolsLoadingById = { ...this.startHostToolsLoadingById, [normalized]: false }; }
+  }
+
+  async setHostDefaultModel(hostId: string, model: string) {
+    const h = hostId.trim(); const wanted = model.trim();
+    if (!h || !wanted || this.status !== "connected") return;
+    if (this.hostModelsSwitchingById[h]) return;
+    this.hostModelSwitchErrorByHost = { ...this.hostModelSwitchErrorByHost, [h]: undefined };
+    this.hostModelsSwitchingById = { ...this.hostModelsSwitchingById, [h]: true };
+    try {
+      const resp = await this.#rpcCall("rpc.host.set_default_model", { host_id: h, new_default_model: wanted });
+      const ok = dataBool(resp, "ok");
+      if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
+      const result = dataAny(resp, "result");
+      const newModel = isRecord(result) && typeof result["new_default_model"] === "string" ? result["new_default_model"].trim() : wanted;
+      const previousModel = isRecord(result) && typeof result["previous_default_model"] === "string" ? result["previous_default_model"] : "";
+      const prevStatuses = this.startHostToolsById[h] ?? [];
+      const nextStatuses = prevStatuses.map((item) => item.tool === "opencode" ? { ...item, default_model: newModel } : item);
+      this.startHostToolsById = { ...this.startHostToolsById, [h]: nextStatuses };
+      this.setToast(previousModel ? `默认模型：${previousModel} → ${newModel}` : `默认模型已切换：${newModel}`);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.hostModelSwitchErrorByHost = { ...this.hostModelSwitchErrorByHost, [h]: message };
+      this.setToast(`模型切换失败：${message || "未知错误"}`);
+    } finally {
+      this.hostModelsSwitchingById = { ...this.hostModelsSwitchingById, [h]: false };
+    }
   }
 
   async startRun() {

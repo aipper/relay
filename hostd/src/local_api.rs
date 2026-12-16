@@ -1056,6 +1056,63 @@ async fn bash_run(
     }))
 }
 
+#[derive(Deserialize)]
+pub struct SetDefaultModelRequest {
+    pub new_default_model: String,
+}
+
+#[derive(Serialize)]
+pub struct SetDefaultModelResponse {
+    pub previous_default_model: Option<String>,
+    pub new_default_model: String,
+    pub backup_file: String,
+    pub serve_restarted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub serve_restart_error: Option<String>,
+}
+
+async fn set_default_model(
+    Json(req): Json<SetDefaultModelRequest>,
+) -> Result<Json<SetDefaultModelResponse>, (StatusCode, String)> {
+    let model = req.new_default_model.clone();
+    let outcome =
+        tokio::task::spawn_blocking(move || crate::run_manager::set_opencode_default_model(&model))
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("set default model task failed: {e}"),
+                )
+            })?
+            .map_err(|e| (StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+
+    // Config changed: restart serve so the new default takes effect
+    // (serve never hot-reloads opencode.json).
+    let (serve_restarted, serve_restart_error) =
+        match crate::opencode_serve::global().restart().await {
+            Ok(restarted) => (restarted, None),
+            Err(e) => (false, Some(format!("{e:#}"))),
+        };
+    let backup_file = outcome
+        .backup_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_string();
+    tracing::info!(
+        backup_file = %backup_file,
+        serve_restarted = serve_restarted,
+        "opencode default model updated (local api)"
+    );
+    Ok(Json(SetDefaultModelResponse {
+        previous_default_model: outcome.previous_model,
+        new_default_model: outcome.new_model,
+        backup_file,
+        serve_restarted,
+        serve_restart_error,
+    }))
+}
+
 pub fn router(state: Arc<LocalState>) -> Router {
     Router::new()
         .route("/runs", post(start_run).get(list_runs))
@@ -1069,5 +1126,6 @@ pub fn router(state: Arc<LocalState>) -> Router {
         .route("/runs/:run_id/git/status", get(git_status))
         .route("/runs/:run_id/git/diff", get(git_diff))
         .route("/runs/:run_id/bash", post(bash_run))
+        .route("/opencode/default_model", post(set_default_model))
         .with_state(state)
 }

@@ -99,7 +99,10 @@ export const test = base.extend<TestFixtures>({
               this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "run.started", ts: new Date().toISOString(), run_id: runId, host_id: "host-dev", data: { tool: msg.data?.tool ?? "opencode" } }) }));
             }
             if (msg.type === "rpc.host.info") {
-              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id ?? "req", ok: true, result: { tools: [{ tool: "opencode", bin: "opencode", ok: true, models: ["gpt-4o"], default_model: "gpt-4o" }] } } }) }));
+              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id ?? "req", ok: true, result: { tools: [{ tool: "opencode", bin: "opencode", ok: true, models: ["gpt-4o", "claude-3-5-sonnet"], default_model: "gpt-4o" }] } } }) }));
+            }
+            if (msg.type === "rpc.host.set_default_model") {
+              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id ?? "req", ok: true, rpc_type: "rpc.host.set_default_model", result: { previous_default_model: "gpt-4o", new_default_model: msg.data?.new_default_model ?? "gpt-4o", backup_file: "opencode.json.bak-test", serve_restarted: false, serve_restart_error: null } } }) }));
             }
           } catch { /* ignore */ }
         }

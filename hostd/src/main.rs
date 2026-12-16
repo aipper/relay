@@ -420,7 +420,8 @@ async fn connect_and_run(
                                     "rpc.host.info",
                                     "rpc.host.doctor",
                                     "rpc.host.capabilities",
-                                    "rpc.host.logs.tail"
+                                    "rpc.host.logs.tail",
+                                    "rpc.host.set_default_model"
                                 ],
                                 "tools": tools,
                                 "deps": [
@@ -526,6 +527,108 @@ async fn connect_and_run(
                                     serde_json::to_string(&resp)?.into(),
                                 ))
                                 .await;
+                        } else if env.r#type == "rpc.host.set_default_model" {
+                            let request_id = env
+                                .data
+                                .get("request_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            if request_id.is_empty() {
+                                continue;
+                            }
+                            // Host-wide default model switch (WEB-078). No run_id:
+                            // this is a host-level operation like rpc.host.info.
+                            let new_model = env
+                                .data
+                                .get("new_default_model")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let rpc_type = env.r#type.clone();
+                            let request_id_task = request_id.to_string();
+                            let out_tx_task = out_tx.clone();
+                            task_set.spawn(async move {
+                                let outcome = tokio::task::spawn_blocking(move || {
+                                    crate::run_manager::set_opencode_default_model(&new_model)
+                                })
+                                .await;
+                                let (ok, payload) = match outcome {
+                                    Ok(Ok(o)) => {
+                                        let backup_file = o
+                                            .backup_path
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .unwrap_or("")
+                                            .to_string();
+                                        // Config changed: restart serve so the new
+                                        // default takes effect (serve never
+                                        // hot-reloads opencode.json).
+                                        let (restarted, restart_error) =
+                                            match crate::opencode_serve::global()
+                                                .restart()
+                                                .await
+                                            {
+                                                Ok(r) => (r, None),
+                                                Err(e) => (false, Some(format!("{e:#}"))),
+                                            };
+                                        tracing::info!(
+                                            request_id = %request_id_task,
+                                            backup_file = %backup_file,
+                                            serve_restarted = restarted,
+                                            "opencode default model updated"
+                                        );
+                                        (
+                                            true,
+                                            json!({
+                                                "result": json!({
+                                                    "previous_default_model": o.previous_model,
+                                                    "new_default_model": o.new_model,
+                                                    "backup_file": backup_file,
+                                                    "serve_restarted": restarted,
+                                                    "serve_restart_error": restart_error,
+                                                }),
+                                            }),
+                                        )
+                                    }
+                                    Ok(Err(e)) => {
+                                        tracing::warn!(
+                                            request_id = %request_id_task,
+                                            error = %format!("{e:#}"),
+                                            "opencode default model update rejected"
+                                        );
+                                        (false, json!({ "error": format!("{e:#}") }))
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!(
+                                            request_id = %request_id_task,
+                                            error = %e,
+                                            "opencode default model update task failed"
+                                        );
+                                        (false, json!({ "error": "internal error" }))
+                                    }
+                                };
+
+                                let mut resp_data = json!({
+                                    "request_id": request_id_task,
+                                    "ok": ok,
+                                    "rpc_type": rpc_type,
+                                });
+                                if let Some(map) = resp_data.as_object_mut()
+                                    && let Some(obj) = payload.as_object()
+                                {
+                                    for (k, v) in obj {
+                                        map.insert(k.clone(), v.clone());
+                                    }
+                                }
+                                let resp = WsEnvelope::new("rpc.response", resp_data);
+                                if let Ok(text) = serde_json::to_string(&resp) {
+                                    let _ = out_tx_task
+                                        .send(tokio_tungstenite::tungstenite::Message::Text(
+                                            text.into(),
+                                        ))
+                                        .await;
+                                }
+                            });
                         } else if env.r#type == "run.ack" {
                             let run_id = env
                                 .data
