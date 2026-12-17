@@ -571,12 +571,15 @@
 {/if}
 <style>
   .sl-root {
+    height: 100%;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--s-2);
     background: var(--bg);
     color: var(--text);
-    min-height: 100%;
+    overflow: hidden;
+    box-sizing: border-box;
   }
 
 
@@ -642,10 +645,14 @@
   }
 
   .sl-groups {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
     gap: 14px;
-    padding-bottom: 76px;
+    padding-bottom: var(--s-2);
   }
 
   .sl-project-head {
@@ -1127,15 +1134,19 @@
   }
 
   .sl-files {
+    flex: 1 1 auto;
+    min-height: 0;
     min-width: 0;
-    padding-bottom: 76px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: var(--s-2);
   }
 
   .sl-new-wrap {
-    position: sticky;
-    bottom: 12px;
-    padding-top: 8px;
-    background: linear-gradient(to top, var(--bg) 70%, transparent);
+    flex: 0 0 auto;
+    padding-top: var(--s-2);
+    background: var(--bg);
+    border-top: 1px solid var(--border);
   }
 
   .sl-new {

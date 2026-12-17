@@ -259,13 +259,13 @@
 
 <style>
   .chat-input-wrapper {
-    position: sticky;
-    bottom: 0;
+    position: relative;
+    flex: 0 0 auto;
     z-index: 10;
     background: var(--bg);
     border-top: 1px solid var(--border);
-    padding-top: 8px;
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-top: var(--s-3);
+    padding-bottom: var(--s-2);
   }
 
   .stale-strip {

@@ -4,6 +4,7 @@
   import ChatFeed from "./ChatFeed.svelte";
   import ChatInput from "./ChatInput.svelte";
   import OutputView from "./OutputView.svelte";
+  import TodoPanel from "./TodoPanel.svelte";
 
   export let selectedRun: any = null;
   export let selectedRunId: string = "";
@@ -37,6 +38,14 @@
   export let renderMarkdownBasic: (src: string) => string = () => "";
   export let formatAbsTime: (ts: string) => string = () => "";
   export let copyText: (text: string) => void | Promise<void> = () => {};
+
+  // Session todo (M4-TODO) docked inside the detail pane
+  export let todos: any[] = [];
+  export let todoText: string = "";
+  export let todoSuggestions: string[] = [];
+  export let onAddTodo: (text: string) => void = () => {};
+  export let onToggleTodo: (id: string) => void = () => {};
+  export let onRemoveTodo: (id: string) => void = () => {};
 
   export let selectedOutput: string = "";
   export let tailLines: (text: string, n: number) => string = () => "";
@@ -214,6 +223,24 @@
     </div>
   {/if}
 
+  <details class="detail-todo" open={todos.length > 0 || todoSuggestions.length > 0}>
+    <summary class="detail-todo-summary">
+      待办
+      <span class="detail-todo-count">{todos.filter((t) => !t.done).length}/{todos.length}</span>
+    </summary>
+    <div class="detail-todo-body">
+      <TodoPanel
+        {todos}
+        {todoText}
+        {todoSuggestions}
+        {selectedRunId}
+        {onAddTodo}
+        {onToggleTodo}
+        {onRemoveTodo}
+      />
+    </div>
+  </details>
+
   <div class="detail-tabs" role="tablist" aria-label="session detail tabs">
     <button class="active" role="tab">事件</button>
     <button on:click={onRefreshMessages} disabled={!selectedRunId || !token} style="margin-left:auto">刷新</button>
@@ -279,10 +306,11 @@
   .chat-tab-layout {
     display: flex;
     flex-direction: column;
-    height: calc(100dvh - 60px - 72px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    height: 100%;
+    flex: 1 1 auto;
     min-height: 0;
     max-width: 100%;
-    overflow-x: clip;
+    overflow: hidden;
   }
 
   .chat-tab-layout > * {
@@ -632,6 +660,57 @@
     border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
   }
 
+  .detail-todo {
+    flex: 0 0 auto;
+    margin-top: var(--s-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+    font-size: 12px;
+  }
+
+  .detail-todo-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    min-height: 32px;
+    padding: 0 var(--s-3);
+    cursor: pointer;
+    color: var(--text-dim);
+    font-weight: 600;
+    list-style: none;
+  }
+
+  .detail-todo-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .detail-todo-summary::before {
+    content: "▸";
+    font-size: 11px;
+  }
+
+  .detail-todo[open] .detail-todo-summary::before {
+    content: "▾";
+  }
+
+  .detail-todo-count {
+    color: var(--text);
+    font-family: "Geist Mono", monospace;
+  }
+
+  .detail-todo-body {
+    max-height: 180px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--s-2) var(--s-3) var(--s-3);
+    border-top: 1px solid var(--border);
+  }
+
+  .detail-todo-body :global(h2) {
+    display: none;
+  }
+
   .pinned-actions {
     display: flex;
     flex-direction: column;
@@ -680,19 +759,6 @@
     max-width: 120px;
   }
 
-  /* Mobile detail view: SessionsPage chrome (stats + tools/search bar) and the
-     TodoPanel siblings stay in flow around the fixed-height chat box and force
-     page-level vertical scroll. SessionDetail styles are only injected while
-     the detail is mounted, so these globals apply solely to the chat view;
-     list and other views are untouched. !important is required: the page rules
-     are Svelte-scoped (.stats-strip.svelte-xxx = 0,2,0, ties a qualified
-     global selector) and TodoPanel's row carries an inline display style.
-     .page-content's own top/bottom padding (60px/72px for the fixed topbar +
-     bottomnav) is also dead space once the chat box is fixed-height, so it is
-     zeroed on mobile detail: the layout height calc already reserves
-     60px + 72px + safe-areas. The grid gap on .sessions-layout (12px, from
-     align:start grid) is zeroed for the same reason. Net: feed + composer
-     exactly fill the viewport with no page-level scroll. */
   @media (max-width: 767px) {
     /* Slim mobile chat: header + messages + composer only. */
     .detail-meta,
@@ -739,22 +805,6 @@
       font-size: 12px;
       padding: 4px 8px;
       border-radius: 10px;
-    }
-    :global(.page-content > .stats-strip),
-    :global(.page-content > .tools-bar),
-    :global(.sessions-main > h2),
-    :global(.sessions-main > div:not(.chat-tab-layout)) {
-      display: none !important;
-    }
-    :global(.page-content:has(.sessions-layout.mobile-detail-open)) {
-      padding: 0 !important;
-      min-height: auto;
-    }
-    :global(.page-content > .sessions-layout.mobile-detail-open) {
-      gap: 0;
-      margin-top: 60px;
-      margin-bottom: 72px;
-      margin-bottom: calc(72px + env(safe-area-inset-bottom));
     }
   }
 </style>

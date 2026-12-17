@@ -79,6 +79,24 @@
   --radius-sm: 10px;
 }
 
+/* Density / layout tokens (4px base). Theme-independent. */
+:root {
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-8: 48px;
+  --rail-list: 400px;
+  --rail-detail: minmax(0, 1fr);
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-pill: 999px;
+  --t-fast: 120ms;
+  --t-base: 180ms;
+}
+
 :root body {
   margin: 0;
   font-family: "Inter", "SF Pro Text", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", Segoe UI, sans-serif;
