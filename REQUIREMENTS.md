@@ -382,6 +382,24 @@
   - Files tab 复用既有只读能力（文件读/搜索、`git status/diff`，限 run.cwd 内）；不新增文件写/上传/预览格式。
   - 详情头部模型下拉：选项来自 host info 模型列表；切换写回本机 `opencode.json` 的 `model` 字段（写前备份、只改该字段、失败恢复文件）；并发写 last-write-wins；回执含旧值/新值 + hostd 日志审计，不入 events 表。
   - 新增 WS-RPC 均为 additive；旧版本 client/hostd 忽略未知字段。
+- [Req_ID: WEB-079] PWA 视觉/密度/审批决策面重做（frontend-refresh 卡 1–9）：
+  - 桌面 ≥1024 不渲染 bottom nav（导航移入 topbar 右侧），整页 `height: 100dvh` 单滚动；概览/详情两列各自内部滚动，composer 钉列尾并在 1440/768/390 首屏可见；1440 概览首屏可见 run ≥ 12。
+  - 审批决策入口 ≤ 2 处（粘滞条 + 模态）；模态只有一个 primary（同意，accent 实心）、拒绝 outline、中止运行 danger-outline、取消 ghost；参数区等宽可折叠；`EXEC` 改为「执行」；Esc 与遮罩可关闭且焦点收进卡内；删除 context bar 的审批按钮入口。
+  - 状态统一文字 + 形状 + 颜色三通道（运行中 / 等待输入 / 待审批 / 已结束 / 离线），不再只靠色点；事件流徽章统一词表（用户输入 / 助手 / 工具调用 / 工具结果 / 审批 / 系统），工具结果默认折叠成单行。
+  - 删除内层 `sl-appbar` 品牌与重复搜索框：页面品牌出现次数 == 1、搜索框 == 1（占位符统一中文，移动端不隐藏）；390 详情常态显示 `host · cwd` 与上下文计量条；不允许只有一个 tab 的 tab 条（补齐或删除并把刷新收进上下文条）。
+  - 小屏不硬塞桌面密度；正文/meta 对比度保持 ≥ 4.5；动效仅限 opacity/transform 并支持 `prefers-reduced-motion`；无 11px 以下长句 meta。
+- [Req_ID: WEB-080] 显式 Project/工作区模型（卡 10，彻底版，预上线一次到位）：
+  - 数据模型：新增 `projects` 表（id、host_id、root_path、name、kind=git|folder、git_remote、default_branch、created_at、last_active_at、archived_at；唯一键 `(host_id, root_path)`）；`runs.project_id` 为 NOT NULL 且创建后不可改，`runs.cwd` 保留为项目内实际工作目录（可为子目录）；同一仓库在两台主机 = 两个项目。
+  - 项目解析在 hostd：`rpc.projects.ensure {path}` 用 `git rev-parse --show-toplevel` 求根（非 git 回退文件夹并建议 name/kind/remote），客户端不解析路径；server 按 `(host_id, root_path)` 幂等落库。
+  - 接口：`GET /projects`（列表/筛选/计数）；WS-RPC `rpc.projects.ensure` / `rpc.projects.rename` / `rpc.projects.archive`；`rpc.run.start` 接受 `project_id`（仅给 host_id+cwd 时由 server 解析/补齐 project）。
+  - 存量迁移：一次性把既有 runs 按 `(host_id, cwd)` 生成 folder 型 project 并回填 `project_id`；hostd 上线后 `ensure` 可升级为 git 型（根路径变化时合并到同一 project 并保留 run 关联，运行期 project_id 不可改）。
+  - PWA 侧栏按项目（最近活跃降序）分组并显示 host 徽标，选中项目筛选会话；「在此项目新建会话」预填 host+cwd；项目可重命名/归档且归档不删 run 历史；运行时绝不从 cwd 字符串猜项目。
+  - 非目标：多 host 项目联动、worktree 管理、项目级配置（另立 change）。
+- [Req_ID: WEB-081] 聊天流渲染性能（卡 11）：
+  - `ChatFeed` 窗口化：默认只渲染最后约 150 个块；向上滚动通过既有 Messages API `before_id/after_seq` 分页加载更早并显示「加载更早」提示；流式追加不重建全表（`relay-store.svelte.ts` 的 `uiBlocks` 改为按 run 增量 reduce 缓存，`BlocksRenderer` 继续按 block id keyed）。
+  - 块容器加 `content-visibility: auto; contain-intrinsic-size: auto 80px`；删除未使用的 `xterm` 依赖与无引用的 `XtermTerminal.svelte`。
+  - 性能门禁进入 Playwright e2e（1500 事件会话，4× CPU 降速，390×844）：首开渲染（消息载荷到达到可交互）< 200 ms、DOM 节点 < 4,000、滚动 max frame < 34 ms；解析耗时单独记录（>50 ms 热点再考虑 Web Worker）。
+  - 非目标：WASM 前端。
 
 ## 配置与安全（Configuration & Security Requirements）
 

@@ -1,6 +1,6 @@
 # Relay 本轮优化路线（2026-12-16）
 
-> 状态：草案，待确认（未绑 Change）
+> 状态：已确认并执行（P0 完成 2026-12-16：`6a972d2`/`2315668`；P1 绑定 change `pwa-refresh`，11 卡冻结于 `.aiws/plan/2026-12-17_00-30-00-pwa-refresh.md`）
 > 依据：本轮三家对标（stablyai/orca、pingdotgg/t3code、getpaseo/paseo）+ 本机实测（布局/性能/iOS PWA 能力）
 > 关联：`docs/2026-12-16-frontend-refresh.md`（已冻结 9 卡）、`docs/protocol.md`、`REQUIREMENTS.md`
 > 纪律：上线前协议可断式修订（同一 change 内同步改 `docs/protocol.md`、代码、测试），上线后只做 additive（字段可加、未知忽略、不改名）；协议先改 `docs/protocol.md` 再改 `protocol/src`；
@@ -10,17 +10,10 @@
 
 ## 现状（核对过的事实）
 
-- 在飞 change `pwa-piweb-batch2`（分支 `change/pwa-piweb-batch2`）：后端已改**未提交**（`hostd/src/{local_api,main,opencode_serve,run_manager}.rs`、`server/src/main.rs`、`docs/protocol.md` +44 行）；前端 4.1–4.4 未开始（`web/src` 无 diff）。
-- 工作树不干净：247 个 tracked 文件被删（`.opencode/skills`、`.opencode/command(s)`、`.pi/skills`、`.pi/extensions`），54 个 untracked（`.agents/`、`.omo/`、`.aiws/journal` 等），`AGENTS.md` 已换新 aiws scaffold。
-- 另有同仓活跃会话：tmux `pi-relay-1972`（attached）；`docs/2026-12-16-frontend-refresh.md` 自述曾被外部进程删过一次。
-- 缺口（实测）：
-  - 布局/密度/审批：详情态整页溢出（`.sessions-layout` 1632 > 960）、审批 4 个入口、双品牌双搜索框、状态只有色点——见 frontend-refresh 9 卡。
-  - 项目管理：会话按 host 分组，没有 project/workspace 轴（`runs.cwd` 已在库）。
-  - 渲染性能：1500 块历史会话，4× CPU 降速下首开 **3,447 ms**、12,627 DOM 节点；滚动本身 p50 17 ms 满帧；流式 900 帧 0 long task（但 `uiBlocks` 是全量 `reduceToBlocks` 重算）。
-  - 传输：axum 裸 WS，无首帧超时/空闲超时/连接上限/慢客户端隔离/close code/单帧上限（tungstenite 默认 64 MiB）；`hosts` 单列 `token_hash` 无宽限槽。
-  - 移动：无 TLS 终止（HTTP only）、`/ws/app?token=` 明文 token、无 Web Push/Service Worker 推送代码、`manifest.icons` 为空、VitePWA 是 generateSW。
-  - 上下文：上下文条是"消息条数估算"；无 usage/compaction/clear 边界事件；无截断字节预算；`run.input` 无 source 标签。
-  - 死依赖：`xterm` 仅被 `web/src/XtermTerminal.svelte` 引用且该文件无人 import。
+- `pwa-piweb-batch2` 已完整交付并归档（`7473233`/`1705fbe`）：4.1 侧栏双 tab/分组计数/紧凑行/菜单、4.2 Files tab、4.3 模型下拉、4.4 e2e 41 passed；WEB-078/WEB-075 DONE。
+- 工作树已清理：housekeeping `6a972d2`（旧 `.opencode/.pi` skill 迁 `.agents/skills` + AGENTS 标记 + 记录）与 docs `2315668`（路线图/前端刷新草案入库）；本 change 分支只含 P1 diff。
+- P1 输入（实测仍待 11 卡解决）：详情整页溢出 1632>960、审批 4 入口、双品牌双搜索框、无 project 轴、1500 事件会话 4× CPU 首开 3447ms / 12627 DOM 节点。
+- 后续阶段缺口保留为 P2–P4 输入：axum 裸 WS 无首帧/空闲/连接上限/单帧上限/慢客户端隔离/close code/凭据宽限；无真 usage/compaction/clear 边界；无 Web Push/TLS 终止/配对；`xterm` 死依赖。
 
 ## 阶段总览
 
@@ -37,16 +30,11 @@
 
 ## P0 收口与基线
 
-1. 确认 driver：先处理 tmux `pi-relay-1972`（停掉或约定分工），避免双写。
-2. 工作树清理（单独一个 housekeeping 提交，不混功能 diff）：决定 247 个删除是"迁移到 `.agents/`"还是误删——恢复或确认删除；`.omo/`、`.aiws/journal` 等 untracked 按 ignore 规则处理。
-3. 收口 `pwa-piweb-batch2`：
-   - 保留并提交后端（hostd 模型读写 local API + server 1 行透传 + `docs/protocol.md` 的 `rpc.host.set_default_model` 节）。
-   - 完成 4.2 `ToolsPanel` Files tab、4.3 `SessionDetail` 模型下拉、4.4 e2e 适配；**4.1 侧栏布局并入 P1**（避免先按 pi-web 做一遍再按 refresh 重做）。
-   - 勾 0.2（WEB-078 已由 `0d0f9e2` 落盘，tasks.md 仍空）；跑 5.1–5.3 门禁；6.2 双审；归档。
-4. 绑定 refresh：新建 change `pwa-refresh`（建议；备选是并入 batch2），把 `docs/2026-12-16-frontend-refresh.md` 写进 `.aiws/plan/<date>-pwa-refresh.md` 的 `## Frontend plan` 并补本路线新增的两卡后**重新冻结**；新需求行（WEB-079+）走 `ws-req-change`。
-5. 基线：
-   - 门禁：`cargo fmt --check`、`cargo clippy --all-targets --all-features`、`cargo test`；`cd web && bun run test:unit`、`bun run build`、`bun run test:e2e`。
-   - 性能基线（已测得，落盘并做成 e2e mock）：1500 事件 / 4× CPU / 390×844 → 首开 3447 ms、12,627 节点、滚动 p50 17 ms。
+1. ~~确认 driver~~ ✅ 已确认 tmux `pi-relay-1972` 即本会话，无并发写者。
+2. ~~工作树清理~~ ✅ `6a972d2`（247 tracked 删除确认迁移到 `.agents/skills` + untracked 记录）与 `2315668`（路线图/前端刷新草案）；工作树已干净。
+3. ~~收口 `pwa-piweb-batch2`~~ ✅ 完整交付 4.1–4.4（WEB-078 合同范围含侧栏，未缩减）+ review + 归档（`0d0f9e2`→`7473233`→`1705fbe`），WEB-078/WEB-075 DONE。
+4. ✅ 绑定 refresh：已新建 change `pwa-refresh`（分支 `change/pwa-refresh`），需求行 WEB-079/080/081 + `REQUIREMENTS.md` + CHANGELOG + proposal/tasks + 计划落盘；`## Frontend plan` 冻结 11 卡（9 卡 + 项目轴 + 渲染性能）。
+5. ✅ 基线落盘：`.aiws/changes/pwa-refresh/evidence/baseline-2026-12-16.md`（布局/审批/性能 3447ms·12627 节点/既有门禁 105 unit·41 desktop·37+13 cargo）；全门禁与性能门禁实现见 P1 任务 4–6。
 
 完成标志：`git status` 只剩目标 change 的文件；全部门禁绿；基线数字进 `evidence/`。
 

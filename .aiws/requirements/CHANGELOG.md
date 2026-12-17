@@ -1,5 +1,10 @@
 # Requirements Changelog
 
+## 2026-12-16
+- WEB-079：PWA 视觉/密度/审批决策面重做（frontend-refresh 卡 1–9）：单滚动定高两列、composer 首屏可见、首屏 run ≥ 12、审批入口 ≤ 2 且 primary 唯一/Esc 可关、状态三通道、事件徽章词表、单品牌单搜索框、移动端 host·cwd·上下文常驻、去掉单 tab tab 条。
+- WEB-080：显式 Project/工作区模型（卡 10）：`projects` 表 + `(host_id, root_path)` 唯一、`runs.project_id NOT NULL` 不可改、hostd `git rev-parse --show-toplevel`（非 git 回退 folder）解析与 server 幂等落库、`GET /projects` + `rpc.projects.ensure/rename/archive`、`rpc.run.start` project_id、存量迁移回填；侧栏按项目分组且不由 cwd 猜项目。
+- WEB-081：聊天流渲染性能（卡 11）：ChatFeed 窗口化 ~150 块 + Messages API 分页、按 run 增量 uiBlocks、content-visibility、删除 xterm；e2e 性能门禁（1500 事件/4× CPU/390×844：首开渲染 < 200 ms、DOM < 4,000、滚动 max frame < 34 ms）。
+
 ## 2026-10-15
 - WEB-078：PWA 侧栏对齐 pi-web 布局（Sessions|Files 双 tab、host 分组折叠带运行/待审批计数、紧凑行、菜单/底部弹层；不做未读）+ 详情头部模型切换（写回本机 `opencode.json` 的 `model`，备份+最小写+失败恢复；并发 last-write-wins；回执审计不入 events；新增 WS-RPC 均为 additive）。
 

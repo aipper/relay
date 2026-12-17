@@ -1,8 +1,7 @@
 # Frontend plan — relay web (PWA) 视觉与信息密度重做
 
-> Date: 2026-12-16 · Session-only draft（未绑 Change）
-> Branch at draft time: `change/pwa-piweb-batch2`（既有 change，范围＝侧栏对齐 + 模型切换；本计划需另绑 change 或并入，见「绑定」）
-> Status: **FROZEN for implementation**（实测后已补 3 张卡，补写在文末「实测补充」）
+> Date: 2026-12-16 · 已绑定 change `pwa-refresh`（分支 `change/pwa-refresh`）
+> Status: **已吸收进 `.aiws/plan/2026-12-17_00-30-00-pwa-refresh.md` 的 `## Frontend plan`（9 卡 + 卡 10 项目轴 + 卡 11 渲染性能 = 11 卡，2026-12-17 冻结）；本文保留为实测原始草案**
 > 参照系（本 session 已精读）：stablyai/orca `docs/site`、pingdotgg/t3code `docs/internals`、getpaseo/paseo `docs/timeline-sync.md` + `docs/glossary.md`
 > 截图证据：`/home/ab/relay-shots/{desktop,tablet,mobile}-*.png`（1440/768/390，共 18 张，2026-12-16 实测）
 

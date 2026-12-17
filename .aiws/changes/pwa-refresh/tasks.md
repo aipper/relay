@@ -1,0 +1,54 @@
+# Tasks: pwa-refresh
+
+> Title: PWA 前端产品化（视觉/密度/审批 + 项目轴 + 渲染性能）
+>
+> Created: 2026-12-16T16:40:00Z
+
+## 0. Preflight
+
+- [x] 0.1 阅读 `AI_PROJECT.md` / `AI_WORKSPACE.md` / `REQUIREMENTS.md`；P0 工作树清理已完成（`6a972d2`/`2315668`），分支 `change/pwa-refresh` 自 main 切出
+- [x] 0.2 基线数字落盘 `.aiws/changes/pwa-refresh/evidence/baseline-2026-12-16.md`（布局溢出/composer 位置/审批入口/性能 3447ms·12627 节点/既有门禁基线）
+- [x] 0.3 本 change 内更新真值文件后，将 `.ws-change.json` 的 base_truth_files 对齐当前 REQUIREMENTS.md（同一提交）
+
+## 1. 需求合同与计划冻结
+
+- [x] 1.1 REQUIREMENTS.md 新增 WEB-079/080/081 条款 + requirements-issues.csv 三行 READY/TODO + CHANGELOG 2026-12-16 节
+- [x] 1.2 写 `.aiws/plan/2026-12-17_00-30-00-pwa-refresh.md`，冻结 `## Frontend plan`（9 卡 + 项目轴 + 渲染性能，11 卡）
+- [x] 1.3 `python3 .aiws/tools/requirements_contract.py validate` → OK；`ws_change_check.py --strict --check-evidence --check-scope` 通过
+
+## 2. 后端：项目轴（卡 10，WEB-080）
+
+- [ ] 2.1 先改文档：`docs/protocol.md`（projects 模型、GET /projects、rpc.projects.ensure/rename/archive、rpc.run.start project_id）与 `docs/hostd-local-api.md`（ensure 解析规则）
+- [ ] 2.2 server：`server/src/db.rs` 新增 `projects` 表（唯一 `(host_id, root_path)`）、`runs.project_id NOT NULL` 迁移与存量回填；`GET /projects` 列表/筛选/计数；WS-RPC 幂等 upsert/rename/archive；`rpc.run.start` 绑定 project
+- [ ] 2.3 hostd：`rpc.projects.ensure {path}` 用 `git rev-parse --show-toplevel` 求根（非 git 回退 folder，返回 canonical root/name/kind/remote）；rename/archive/start 适配
+- [ ] 2.4 单测（迁移幂等/唯一键/不可改 project_id/解析回退/未知 host 报错）→ `cargo test -p relay-server -p relay-hostd`、`cargo clippy --all-targets --all-features`、`cargo fmt --check` 通过
+
+## 3. 前端：审批决策面 + 品牌搜索去重 + 项目轴（卡 4/7/10）
+
+- [ ] 3.1 卡 4 审批决策面：入口 ≤2（粘滞条 + 模态）；唯一 primary 同意、拒绝 outline、中止运行 danger-outline、取消 ghost；参数等宽可折叠；`EXEC`→「执行」；Esc/遮罩关闭 + 焦点陷阱；删除 context bar 审批按钮
+- [ ] 3.2 卡 7 去重：删除 SessionList 内层 `sl-appbar` 品牌与独立刷新；单搜索框 `搜索会话（标题 / 项目 / host）`（移动端不隐藏）；品牌出现次数 == 1
+- [ ] 3.3 卡 10 前端项目轴：store 接 `GET /projects` 与项目 RPC；侧栏按项目分组（最近活跃降序、host 徽标、选中筛选）；项目重命名/归档（归档不删 run 历史）；「在此项目新建会话」预填 host+cwd；运行时不由 cwd 猜项目
+- [ ] 3.4 `cd web && bun run build` 通过；更新受影响的既有 e2e 选择器并保留断言语义
+
+## 4. 前端：布局/密度/状态/移动常驻（卡 1/2/3/5/6/8/9，WEB-079）
+
+- [ ] 4.1 布局骨架（卡 3/6）：整页 `100dvh` 定高双列、各自内部滚动、composer 钉列尾；桌面 ≥1024 不渲染 bottom nav（导航进 topbar 右侧）；padding 收 4px 体系
+- [ ] 4.2 概览密度与右栏（卡 1/2）：概览也两列 `400px / minmax(0,1fr)`；行三列（标题/状态胶囊/meta host·tool·相对时间，cwd 移详情）；统计四卡 + 「待你处理」清单（空不渲染）；1440 首屏 run ≥ 12
+- [ ] 4.3 详情 transcript 与事件徽章（卡 3/5）：上下文条常驻；transcript 单列 72ch 居中、气泡 meta 收时间戳；徽章词表（用户输入/助手/工具调用/工具结果/审批/系统）；工具结果默认折叠单行
+- [ ] 4.4 移动端与 tab 条（卡 8/9）：390 详情常驻 host·cwd 与上下文计量条；去掉单 tab tab 条并把刷新收进上下文条；底部弹层/抽屉安全区
+- [ ] 4.5 token 收敛与动效：删除散落 `@keyframes`/旧 transition，仅 opacity/transform + `prefers-reduced-motion` 总开关
+- [ ] 4.6 `cd web && bun run test:unit` + `cd web && bun run build` 通过
+
+## 5. 前端：渲染性能（卡 11，WEB-081）
+
+- [ ] 5.1 `web/src/lib/stores/relay-store.svelte.ts`：uiBlocks 按 run 增量 reduce 缓存（流式追加不重建全表）
+- [ ] 5.2 `web/src/lib/components/ChatFeed.svelte`：窗口化最后 ~150 块；向上滚动用 Messages API `before_id/after_seq` 分页加载更早 +「加载更早」提示
+- [ ] 5.3 块容器 `content-visibility: auto; contain-intrinsic-size: auto 80px`；删除 `web/package.json` 的 xterm 依赖、无引用的 `XtermTerminal.svelte` 与 lockfile 条目
+- [ ] 5.4 新增性能 e2e 门禁（1500 事件 / 4× CPU / 390×844）：首开渲染 <200ms、DOM <4000、滚动 max frame <34ms；解析耗时单独记录
+- [ ] 5.5 `cd web && bun run test:unit` + `cd web && bun run build` 通过
+
+## 6. 验证与交付
+
+- [ ] 6.1 全门禁：`cargo fmt --check`、`cargo clippy --all-targets --all-features`、`cargo test`；`cd web && bun run test:unit`、`bun run build`、`bunx playwright test`；`requirements_contract.py validate`
+- [ ] 6.2 视觉验收：1440/768/390 五态截图（overview/detail/approval/awaiting-input/settings）+ DOM 尺寸探针逐条对照 Acceptance 与 11 卡；ui-gate 可运行则跑，不适用记录原因
+- [ ] 6.3 写 `review/spec-review.md` 与 `review/quality-review.md`（逐项检查无临时妥协/TODO/客户端猜模型/MVP 捷径）、`evidence/verify-*.md`；`ws_change_check.py --strict --check-evidence --check-scope` 通过；提交并推进
