@@ -21,9 +21,9 @@ export const test = base.extend<TestFixtures>({
         { id: "host-prod", name: "Production", online: false },
       ];
       const DEFAULT_SESSIONS = [
-        { id: "run-001", host_id: "host-dev", tool: "opencode", cwd: "/home/ab/projects/relay", status: "running", started_at: new Date(Date.now() - 120_000).toISOString(), last_active_at: new Date(Date.now() - 30_000).toISOString() },
-        { id: "run-002", host_id: "host-dev", tool: "opencode", cwd: "/home/ab/projects/web", status: "exited", exit_code: 0, started_at: new Date(Date.now() - 600_000).toISOString(), last_active_at: new Date(Date.now() - 580_000).toISOString() },
-        { id: "run-003", host_id: "host-dev", tool: "opencode", cwd: "/tmp", status: "awaiting_approval", pending_request_id: "req-001", pending_reason: "tool", pending_op_tool: "fs.write", pending_op_args_summary: '{"path":"/etc/passwd"}', started_at: new Date(Date.now() - 90_000).toISOString(), last_active_at: new Date(Date.now() - 5_000).toISOString() },
+        { id: "run-001", host_id: "host-dev", project_id: "proj-relay", tool: "opencode", cwd: "/home/ab/projects/relay", status: "running", started_at: new Date(Date.now() - 120_000).toISOString(), last_active_at: new Date(Date.now() - 30_000).toISOString() },
+        { id: "run-002", host_id: "host-dev", project_id: "proj-web", tool: "opencode", cwd: "/home/ab/projects/web", status: "exited", exit_code: 0, started_at: new Date(Date.now() - 600_000).toISOString(), last_active_at: new Date(Date.now() - 580_000).toISOString() },
+        { id: "run-003", host_id: "host-dev", project_id: "proj-tmp", tool: "opencode", cwd: "/tmp", status: "awaiting_approval", pending_request_id: "req-001", pending_reason: "tool", pending_op_tool: "fs.write", pending_op_args_summary: '{"path":"/etc/passwd"}', started_at: new Date(Date.now() - 90_000).toISOString(), last_active_at: new Date(Date.now() - 5_000).toISOString() },
       ];
       const DEFAULT_MESSAGES = [
         { id: 1, seq: 1, ts: new Date(Date.now() - 100_000).toISOString(), role: "assistant", kind: "run.started", text: "run started" },
@@ -36,9 +36,56 @@ export const test = base.extend<TestFixtures>({
         "run-001": [{ type: "run.output", ts: new Date(Date.now() - 20_000).toISOString(), run_id: "run-001", seq: 10, data: { text: "[mock] real-time update from WebSocket\n" } }],
         "run-003": [{ type: "run.permission_requested", ts: new Date(Date.now() - 5_000).toISOString(), run_id: "run-003", data: { request_id: "req-001", reason: "tool", op_tool: "fs.write", op_args_summary: '{"path":"/etc/passwd"}', approve_text: "同意", deny_text: "拒绝", prompt: "Tool fs.write wants to write to /etc/passwd. Allow?" } }],
       };
+      const DEFAULT_PROJECTS: any[] = [
+        { id: "proj-relay", host_id: "host-dev", root_path: "/home/ab/projects/relay", name: "relay", kind: "git", git_remote: "https://github.com/example/relay.git", default_branch: "main", created_at: new Date(Date.now() - 1_000_000).toISOString(), last_active_at: new Date(Date.now() - 30_000).toISOString(), archived_at: null },
+        { id: "proj-web", host_id: "host-dev", root_path: "/home/ab/projects/web", name: "web", kind: "folder", git_remote: null, default_branch: null, created_at: new Date(Date.now() - 1_000_000).toISOString(), last_active_at: new Date(Date.now() - 580_000).toISOString(), archived_at: null },
+        { id: "proj-tmp", host_id: "host-dev", root_path: "/tmp", name: "tmp", kind: "folder", git_remote: null, default_branch: null, created_at: new Date(Date.now() - 1_000_000).toISOString(), last_active_at: new Date(Date.now() - 5_000).toISOString(), archived_at: null },
+      ];
+      const normalizeProject = (project: any) => {
+        const runs = DEFAULT_SESSIONS.filter((r) => r.project_id === project.id);
+        return {
+          ...project,
+          counts: {
+            total_runs: runs.length,
+            active_runs: runs.filter((r) => r.status === "running").length,
+            awaiting_runs: runs.filter((r) => r.status === "awaiting_approval" || r.status === "awaiting_input").length,
+          },
+        };
+      };
+      const projectDescriptor = (project: any) => ({
+        root_path: project.root_path,
+        name: project.name,
+        kind: project.kind,
+        git_remote: project.git_remote,
+        default_branch: project.default_branch,
+      });
+      const resolveProjectForStart = (hostId: string, projectId: string, cwd: string) => {
+        let project = projectId ? DEFAULT_PROJECTS.find((p) => p.id === projectId && p.host_id === hostId) : undefined;
+        if (!project && cwd) {
+          project = DEFAULT_PROJECTS.find((p) => p.host_id === hostId && (cwd === p.root_path || cwd.startsWith(p.root_path + "/")));
+        }
+        if (!project) {
+          const path = cwd || "/tmp";
+          project = {
+            id: "proj-" + Date.now(),
+            host_id: hostId,
+            root_path: path,
+            name: path.split("/").filter(Boolean).slice(-1)[0] || "project",
+            kind: "folder",
+            git_remote: null,
+            default_branch: null,
+            created_at: new Date().toISOString(),
+            last_active_at: new Date().toISOString(),
+            archived_at: null,
+          };
+          DEFAULT_PROJECTS.push(project);
+        }
+        return project;
+      };
 
       const originalFetch = window.fetch.bind(window);
       (window as unknown as Record<string, unknown>).__e2eInputGone = null;
+      (window as unknown as Record<string, unknown>).__e2eLastRunStart = null;
       (window as unknown as Record<string, unknown>).WebSocket = class extends EventTarget {
         static CONNECTING = 0;
         static OPEN = 1;
@@ -94,9 +141,57 @@ export const test = base.extend<TestFixtures>({
             }
             if (msg.type === "rpc.run.start") {
               const runId = "run-" + Date.now();
-              DEFAULT_SESSIONS.unshift({ id: runId, host_id: "host-dev", tool: msg.data?.tool ?? "opencode", cwd: "/tmp/web-076-recreated", status: "running", started_at: new Date().toISOString(), last_active_at: new Date().toISOString() });
+              const hostId = msg.data?.host_id ?? "host-dev";
+              const cwd = msg.data?.cwd || "/tmp/web-076-recreated";
+              const project = resolveProjectForStart(hostId, msg.data?.project_id ?? "", cwd);
+              project.last_active_at = new Date().toISOString();
+              (window as unknown as Record<string, unknown>).__e2eLastRunStart = msg.data;
+              DEFAULT_SESSIONS.unshift({ id: runId, host_id: hostId, project_id: project.id, tool: msg.data?.tool ?? "opencode", cwd, status: "running", started_at: new Date().toISOString(), last_active_at: new Date().toISOString() });
               this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id, ok: true, result: { run_id: runId } } }) }));
-              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "run.started", ts: new Date().toISOString(), run_id: runId, host_id: "host-dev", data: { tool: msg.data?.tool ?? "opencode" } }) }));
+              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "run.started", ts: new Date().toISOString(), run_id: runId, host_id: hostId, data: { tool: msg.data?.tool ?? "opencode", cwd, project_id: project.id, project: projectDescriptor(project) } }) }));
+            }
+            if (msg.type === "rpc.projects.ensure") {
+              const hostId = msg.data?.host_id ?? "host-dev";
+              const target = String(msg.data?.path ?? "").trim();
+              let project = DEFAULT_PROJECTS.find((p) => p.host_id === hostId && (target === p.root_path || target.startsWith(p.root_path + "/")));
+              if (!project) {
+                project = {
+                  id: "proj-" + Date.now(),
+                  host_id: hostId,
+                  root_path: target || "/tmp",
+                  name: (target || "/tmp").split("/").filter(Boolean).slice(-1)[0] || "project",
+                  kind: "folder",
+                  git_remote: null,
+                  default_branch: null,
+                  created_at: new Date().toISOString(),
+                  last_active_at: new Date().toISOString(),
+                  archived_at: null,
+                };
+                DEFAULT_PROJECTS.push(project);
+              }
+              const normalized = normalizeProject(project);
+              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id, ok: true, rpc_type: "rpc.projects.ensure", result: { ...projectDescriptor(normalized), project_id: normalized.id, project: normalized } } }) }));
+            }
+            if (msg.type === "rpc.projects.rename") {
+              const project = DEFAULT_PROJECTS.find((p) => p.id === msg.data?.project_id);
+              const name = String(msg.data?.name ?? "").trim();
+              if (!project || !name) {
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id, ok: false, rpc_type: "rpc.projects.rename", error: !project ? "unknown project_id" : "name is required" } }) }));
+              } else {
+                project.name = name;
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id, ok: true, rpc_type: "rpc.projects.rename", result: { project: normalizeProject(project) } } }) }));
+              }
+            }
+            if (msg.type === "rpc.projects.archive") {
+              const project = DEFAULT_PROJECTS.find((p) => p.id === msg.data?.project_id);
+              if (!project) {
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id, ok: false, rpc_type: "rpc.projects.archive", error: "unknown project_id" } }) }));
+              } else {
+                const archived = msg.data?.archived !== false;
+                if (archived) { if (!project.archived_at) project.archived_at = new Date().toISOString(); }
+                else project.archived_at = null;
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id, ok: true, rpc_type: "rpc.projects.archive", result: { project: normalizeProject(project) } } }) }));
+              }
             }
             if (msg.type === "rpc.host.info") {
               this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id ?? "req", ok: true, result: { tools: [{ tool: "opencode", bin: "opencode", ok: true, models: ["gpt-4o", "claude-3-5-sonnet"], default_model: "gpt-4o" }] } } }) }));
@@ -137,6 +232,11 @@ export const test = base.extend<TestFixtures>({
         }
         if (path === "/hosts" && method === "GET") {
           return new Response(JSON.stringify(DEFAULT_HOSTS), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (path === "/projects" && method === "GET") {
+          const includeArchived = new URL(url, "http://localhost").searchParams.get("include_archived") === "true";
+          const projects = DEFAULT_PROJECTS.filter((p) => includeArchived || !p.archived_at).map(normalizeProject);
+          return new Response(JSON.stringify(projects), { status: 200, headers: { "Content-Type": "application/json" } });
         }
         if (path.startsWith("/sessions/recent") && method === "GET") {
           return new Response(JSON.stringify(DEFAULT_SESSIONS), { status: 200, headers: { "Content-Type": "application/json" } });

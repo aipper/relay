@@ -26,7 +26,7 @@
       if (stopped || inFlight) return;
       if (!relay.token || relay.status === "connected" || relay.status === "checking" || relay.status === "connecting") return;
       inFlight = true;
-      try { await Promise.all([relay.refreshHosts(), relay.refreshRuns()]);
+      try { await Promise.all([relay.refreshHosts(), relay.refreshRuns(), relay.refreshProjects()]);
       } finally { inFlight = false; }
     }, 10000);
 

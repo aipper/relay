@@ -1,5 +1,5 @@
 import {
-  type Health, type LoginResponse, type RunRow,
+  type Health, type LoginResponse, type RunRow, type ProjectRow,
   type ChatMessage, type ChatMessageApi, type HostInfo,
   type HostToolStatus, type WsEnvelope, type TodoItem,
   type SearchMatch, type OutputMatch,
@@ -10,11 +10,13 @@ import {
   appendTerminalChunk,
   truncateTail, truncateHead, inferDefaultApiBaseUrl,
   uid, compareTsDesc,
+  buildProjectGroups,
 } from "./utils";
 import { reduceToBlocks } from "../blocks/reduce";
 import type { UiBlock } from "../blocks/types";
 
 const START_CWD_STORAGE_KEY = "relay.startCwdByHost.v1";
+const PROJECT_COLLAPSED_STORAGE_KEY = "relay.projectCollapsed.v1";
 const DEFAULT_SESSION_LIMIT = 200;
 
 class RelayStore {
@@ -53,6 +55,14 @@ class RelayStore {
   isMobile = $state(false);
   sessionSearch = $state("");
   hostGroupCollapsed = $state<Record<string, boolean>>({});
+  projects = $state<ProjectRow[]>([]);
+  projectsLoading = $state(false);
+  projectsError = $state("");
+  selectedProjectId = $state("");
+  projectCollapsed = $state<Record<string, boolean>>({});
+  projectBusyById = $state<Record<string, boolean | undefined>>({});
+  projectErrorById = $state<Record<string, string | undefined>>({});
+  startProjectId = $state("");
   sidebarSide = $state<"left" | "right">("left");
   approvalModalOpen = $state(false);
   approvalModalShowArgs = $state(false);
@@ -110,6 +120,7 @@ class RelayStore {
   inlineAwaitingText = $state("");
   outputSearchInputEl: HTMLInputElement | null = $state(null);
   #recentSessions: RunRow[] = [];
+  #projectsRefreshInFlight = false;
 
   uiBlocks: UiBlock[] = $derived.by(() => {
     const msgs = this.messagesByRun[this.selectedRunId ?? ""] ?? [];
@@ -123,6 +134,9 @@ class RelayStore {
   selectedAwaiting = $derived(this.selectedRunId ? this.awaitingByRun[this.selectedRunId] ?? null : null);
   selectedMessages = $derived(this.selectedRunId ? this.messagesByRun[this.selectedRunId] ?? [] : []);
   hostsById = $derived(Object.fromEntries(this.hosts.map((h) => [h.id, h] as const)) as Record<string, HostInfo>);
+  projectsById = $derived(Object.fromEntries(this.projects.map((p) => [p.id, p] as const)) as Record<string, ProjectRow>);
+  selectedProject = $derived(this.selectedProjectId ? this.projects.find((p) => p.id === this.selectedProjectId) ?? null : null);
+  startProject = $derived(this.startProjectId ? this.projects.find((p) => p.id === this.startProjectId) ?? null : null);
   currentStartToolOptions = $derived(this.dynamicStartToolOptions());
   currentStartToolStatuses = $derived(this.startHostToolsById[this.startHostId] ?? null);
   currentStartHostToolsLoading = $derived(Boolean(this.startHostToolsLoadingById[this.startHostId]));
@@ -151,15 +165,25 @@ class RelayStore {
 
   filteredRuns = $derived.by(() => {
     const q = this.sessionSearch.trim().toLowerCase();
-    if (!q) return this.runs;
-    return this.runs.filter((r) => {
+    const projectFilter = this.selectedProjectId.trim();
+    const rows = projectFilter ? this.runs.filter((r) => (r.project_id ?? "") === projectFilter) : this.runs;
+    if (!q) return rows;
+    return rows.filter((r) => {
       const title = this.sessionTitle(r);
       const summary = this.cwdShort(r);
       const host = this.hostsById[r.host_id] ?? null;
       const hostText = `${r.host_id} ${this.hostDisplayName(host, r.host_id)}`;
-      return `${title} ${summary} ${hostText}`.toLowerCase().includes(q);
+      const project = r.project_id ? this.projectsById[r.project_id] ?? null : null;
+      const projectText = project ? `${project.name} ${project.root_path} ${project.git_remote ?? ""}` : "";
+      return `${title} ${summary} ${hostText} ${projectText}`.toLowerCase().includes(q);
     });
   });
+  projectGroups = $derived.by(() => buildProjectGroups(
+    this.filteredRuns,
+    this.projectsById,
+    this.hostsById,
+    (host, hostId) => this.hostDisplayName(host, hostId),
+  ));
   runGroups = $derived.by(() => {
     const map = new Map<string, RunRow[]>();
     for (const r of this.filteredRuns) {
@@ -222,6 +246,8 @@ class RelayStore {
 
       const hgc = localStorage.getItem("relay.hostGroupCollapsed.v1");
       if (hgc) { try { this.hostGroupCollapsed = JSON.parse(hgc) as Record<string, boolean>; } catch {} }
+      const pc = localStorage.getItem(PROJECT_COLLAPSED_STORAGE_KEY);
+      if (pc) { try { this.projectCollapsed = JSON.parse(pc) as Record<string, boolean>; } catch {} }
 
       const ss = localStorage.getItem("relay.sidebarSide");
       if (ss === "right") this.sidebarSide = "right";
@@ -365,9 +391,20 @@ class RelayStore {
         const last_active_at = msg.ts;
         const opencodeSessionId = dataString(msg, "opencode_session_id");
         if (msg.type === "run.started") {
+          const startedProjectId = dataString(msg, "project_id")?.trim() ?? "";
+          const rawStartedProject = isRecord(msg.data) ? msg.data["project"] : undefined;
+          let startedProject: ProjectRow | null = null;
+          if (isRecord(rawStartedProject)) {
+            startedProject = this.#projectRowFromRaw(rawStartedProject, msg.host_id ?? "unknown", startedProjectId);
+            if (startedProject) this.#replaceProjectRow(startedProject);
+          } else if (startedProjectId) {
+            startedProject = this.projects.find((p) => p.id === startedProjectId) ?? null;
+          }
+          const runProjectId = startedProjectId || startedProject?.id || null;
+          if (runProjectId && !this.projects.some((p) => p.id === runProjectId)) void this.refreshProjects();
           if (!runsChanged) { nextRuns = [...nextRuns]; runsChanged = true; }
           nextRuns.unshift({
-            id: msg.run_id, host_id: msg.host_id ?? "unknown", tool: dataString(msg, "tool") ?? "unknown",
+            id: msg.run_id, host_id: msg.host_id ?? "unknown", project_id: runProjectId, tool: dataString(msg, "tool") ?? "unknown",
             opencode_session_id: opencodeSessionId, cwd: dataString(msg, "cwd") ?? ".", status: "running",
             started_at: msg.ts, last_active_at: msg.ts,
           });
@@ -463,11 +500,11 @@ class RelayStore {
 
   subscribeToRun(runId: string) { this.#subscribeToRun(runId); }
 
-  async #rpcCall(rpcType: string, data: any): Promise<any> {
+  async #rpcCall(rpcType: string, data: any, opts?: { hostLevel?: boolean }): Promise<any> {
     if (!this.#ws || this.#ws.readyState !== WebSocket.OPEN) throw new Error("ws not connected");
     const requestId = uid();
     const msg: any = { type: rpcType, ts: new Date().toISOString(), data: { ...data, request_id: requestId } };
-    if (this.selectedRunId) msg.run_id = this.selectedRunId;
+    if (!opts?.hostLevel && this.selectedRunId) msg.run_id = this.selectedRunId;
     const p = new Promise<any>((resolve) => { this.#pendingRpc.set(requestId, resolve); });
     this.#sendWs(msg);
     return await p;
@@ -494,7 +531,7 @@ class RelayStore {
       this.token = login.access_token; this.view = "sessions";
       this.persistServerPrefs(); this.persistAuthPrefs();
       this.#openAppWebSocket(this.token);
-      void Promise.all([this.refreshHosts(), this.refreshRuns()]);
+      void Promise.all([this.refreshHosts(), this.refreshRuns(), this.refreshProjects()]);
     } catch (e) {
       this.lastError = `${e instanceof Error ? e.message : String(e)}\nserver=${this.apiBaseUrl}`.trim();
       this.status = "error";
@@ -510,7 +547,7 @@ class RelayStore {
       if (!h.ok) { const b = await h.text().catch(() => ""); throw new Error(`health failed: ${h.status} ${b}`.trim()); }
       this.health = (await h.json()) as Health; this.view = "sessions";
       this.#openAppWebSocket(savedToken);
-      void Promise.all([this.refreshHosts(), this.refreshRuns()]);
+      void Promise.all([this.refreshHosts(), this.refreshRuns(), this.refreshProjects()]);
     } catch (e) {
       this.lastError = `${e instanceof Error ? e.message : String(e)}\nserver=${this.apiBaseUrl}`.trim();
       this.status = "error";
@@ -546,6 +583,180 @@ class RelayStore {
       }
     } catch (e) { console.warn("refreshRuns failed", e); }
   }
+
+  async refreshProjects() {
+    if (!this.token || this.#projectsRefreshInFlight) return;
+    this.#projectsRefreshInFlight = true;
+    this.projectsLoading = true;
+    this.projectsError = "";
+    try {
+      const base = this.apiBaseUrl.replace(/\/$/, "");
+      const r = await fetchWithTimeout(`${base}/projects?include_archived=true&limit=500`, { headers: { Authorization: `Bearer ${this.token}` } }, 20_000);
+      if (r.status === 401) { this.setToast("登录已过期"); this.disconnect(); return; }
+      if (!r.ok) throw new Error(`projects failed: ${r.status}`);
+      const raw = (await r.json()) as unknown;
+      if (!Array.isArray(raw)) throw new Error("bad projects response");
+      const rows: ProjectRow[] = [];
+      for (const item of raw) {
+        const row = this.#projectRowFromRaw(item, "");
+        if (row) rows.push(row);
+      }
+      this.projects = rows;
+      if (this.selectedProjectId && !this.projects.some((p) => p.id === this.selectedProjectId)) this.selectedProjectId = "";
+      if (this.startProjectId && !this.projects.some((p) => p.id === this.startProjectId)) this.startProjectId = "";
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.projectsError = message;
+      console.warn("refreshProjects failed", e);
+    } finally {
+      this.#projectsRefreshInFlight = false;
+      this.projectsLoading = false;
+    }
+  }
+
+  #projectRowFromRaw(raw: unknown, fallbackHostId: string, fallbackId = ""): ProjectRow | null {
+    if (!isRecord(raw)) return null;
+    const rawId = typeof raw["id"] === "string" ? raw["id"].trim() : "";
+    const id = rawId || fallbackId.trim();
+    if (!id) return null;
+    const existing = this.projects.find((p) => p.id === id) ?? null;
+    const rawHostId = typeof raw["host_id"] === "string" ? raw["host_id"].trim() : "";
+    const hostId = rawHostId || fallbackHostId.trim() || existing?.host_id || "";
+    if (!hostId) return null;
+    const text = (key: string, fallback = "") => (typeof raw[key] === "string" ? (raw[key] as string) : fallback);
+    const nullableText = (key: string, fallback: string | null) => (raw[key] === null ? null : typeof raw[key] === "string" ? (raw[key] as string) : fallback);
+    const countsRaw = isRecord(raw["counts"]) ? raw["counts"] : null;
+    const countNumber = (key: string, fallback: number) => (countsRaw && typeof countsRaw[key] === "number" ? (countsRaw[key] as number) : fallback);
+    const counts = countsRaw ? {
+      total_runs: countNumber("total_runs", 0),
+      active_runs: countNumber("active_runs", 0),
+      awaiting_runs: countNumber("awaiting_runs", 0),
+    } : existing?.counts;
+    return {
+      id,
+      host_id: hostId,
+      root_path: text("root_path", existing?.root_path ?? ""),
+      name: text("name", existing?.name ?? id),
+      kind: text("kind", existing?.kind ?? "folder"),
+      git_remote: nullableText("git_remote", existing?.git_remote ?? null),
+      default_branch: nullableText("default_branch", existing?.default_branch ?? null),
+      created_at: text("created_at", existing?.created_at ?? ""),
+      last_active_at: nullableText("last_active_at", existing?.last_active_at ?? null),
+      archived_at: nullableText("archived_at", existing?.archived_at ?? null),
+      ...(counts ? { counts } : {}),
+    };
+  }
+
+  #replaceProjectRow(row: ProjectRow) {
+    const exists = this.projects.some((p) => p.id === row.id);
+    this.projects = exists
+      ? this.projects.map((p) => (p.id === row.id ? { ...p, ...row, counts: row.counts ?? p.counts } : p))
+      : [row, ...this.projects];
+  }
+
+  async ensureProject(hostId: string, path: string): Promise<ProjectRow> {
+    const h = hostId.trim();
+    const target = path.trim();
+    if (!h) throw new Error("缺少 host_id");
+    if (!target) throw new Error("缺少项目路径");
+    const resp = await this.#rpcCall("rpc.projects.ensure", { host_id: h, path: target }, { hostLevel: true });
+    const ok = dataBool(resp, "ok");
+    if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
+    const result = dataAny(resp, "result");
+    if (!isRecord(result)) throw new Error("项目解析响应无效");
+    const rawProject = result["project"];
+    const projectId = typeof result["project_id"] === "string" ? result["project_id"].trim() : "";
+    const row = isRecord(rawProject) ? this.#projectRowFromRaw(rawProject, h, projectId) : null;
+    if (!row) throw new Error("项目解析响应缺少 project");
+    this.#replaceProjectRow(row);
+    return row;
+  }
+
+  async renameProject(projectId: string, name: string): Promise<{ ok: boolean; error?: string }> {
+    const id = projectId.trim();
+    const wanted = name.trim();
+    if (!id) return { ok: false, error: "缺少项目" };
+    if (!wanted) return { ok: false, error: "项目名称不能为空" };
+    if (this.status !== "connected") return { ok: false, error: "连接已断开" };
+    this.projectBusyById = { ...this.projectBusyById, [id]: true };
+    this.projectErrorById = { ...this.projectErrorById, [id]: undefined };
+    try {
+      const resp = await this.#rpcCall("rpc.projects.rename", { project_id: id, name: wanted }, { hostLevel: true });
+      const ok = dataBool(resp, "ok");
+      if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
+      const result = dataAny(resp, "result");
+      const rawProject = isRecord(result) ? result["project"] : undefined;
+      const row = isRecord(rawProject) ? this.#projectRowFromRaw(rawProject, "", id) : null;
+      if (!row) throw new Error("项目响应无效");
+      this.#replaceProjectRow(row);
+      this.setToast(`项目已重命名：${row.name}`);
+      return { ok: true };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.projectErrorById = { ...this.projectErrorById, [id]: message };
+      this.setToast(`项目重命名失败：${message}`);
+      return { ok: false, error: message };
+    } finally {
+      this.projectBusyById = { ...this.projectBusyById, [id]: false };
+    }
+  }
+
+  async archiveProject(projectId: string, archived = true): Promise<{ ok: boolean; error?: string }> {
+    const id = projectId.trim();
+    if (!id) return { ok: false, error: "缺少项目" };
+    if (this.status !== "connected") return { ok: false, error: "连接已断开" };
+    this.projectBusyById = { ...this.projectBusyById, [id]: true };
+    this.projectErrorById = { ...this.projectErrorById, [id]: undefined };
+    try {
+      const resp = await this.#rpcCall("rpc.projects.archive", { project_id: id, archived }, { hostLevel: true });
+      const ok = dataBool(resp, "ok");
+      if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
+      const result = dataAny(resp, "result");
+      const rawProject = isRecord(result) ? result["project"] : undefined;
+      const row = isRecord(rawProject) ? this.#projectRowFromRaw(rawProject, "", id) : null;
+      if (!row) throw new Error("项目响应无效");
+      this.#replaceProjectRow(row);
+      this.setToast(archived ? `项目已归档：${row.name}` : `已取消归档：${row.name}`);
+      return { ok: true };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.projectErrorById = { ...this.projectErrorById, [id]: message };
+      this.setToast(`${archived ? "项目归档失败" : "取消归档失败"}：${message}`);
+      return { ok: false, error: message };
+    } finally {
+      this.projectBusyById = { ...this.projectBusyById, [id]: false };
+    }
+  }
+
+  selectProjectFilter(projectId: string) {
+    const id = projectId.trim();
+    if (!id) return;
+    this.selectedProjectId = this.selectedProjectId === id ? "" : id;
+  }
+
+  clearProjectFilter() { this.selectedProjectId = ""; }
+
+  toggleProjectGroup(projectId: string) {
+    const id = projectId.trim();
+    if (!id) return;
+    this.projectCollapsed = { ...this.projectCollapsed, [id]: !this.projectCollapsed[id] };
+    try { localStorage.setItem(PROJECT_COLLAPSED_STORAGE_KEY, JSON.stringify(this.projectCollapsed)); } catch {}
+  }
+
+  prepareNewSessionInProject(projectId: string) {
+    const project = this.projects.find((p) => p.id === projectId);
+    if (!project) { this.setToast("项目不存在"); return; }
+    if (project.archived_at) { this.setToast("项目已归档，无法新建会话"); return; }
+    this.startHostId = project.host_id;
+    this.startCwd = project.root_path;
+    this.startProjectId = project.id;
+    this.startOpencodeSessionId = "";
+    this.startError = "";
+    this.view = "start";
+    void this.ensureStartHostTools(project.host_id);
+  }
+
+  clearStartProjectBinding() { this.startProjectId = ""; }
 
   async loadMessages(runId: string) {
     if (!this.token) return;
@@ -738,8 +949,11 @@ class RelayStore {
     this.deadRecreating = true;
     try {
       this.startHostId = dead?.hostId || run?.host_id || this.startHostId;
+      if (run?.cwd?.trim()) this.startCwd = run.cwd.trim();
+      this.startProjectId = run?.project_id?.trim() ?? "";
       if (run?.tool) this.startTool = run.tool;
       this.startOpencodeSessionId = "";
+      void this.ensureStartHostTools(this.startHostId);
       await this.startRun();
       if (runId) {
         const next = { ...this.deadSessionByRun };
@@ -793,7 +1007,10 @@ class RelayStore {
 
   applySuggestedStartCwd(force = false) {
     const suggested = this.suggestedStartCwdForHost(this.startHostId);
-    if (force || !this.startCwd.trim() || this.startCwd === this.#lastSuggestedStartCwd) this.startCwd = suggested;
+    if (force || !this.startCwd.trim() || this.startCwd === this.#lastSuggestedStartCwd) {
+      if (this.startCwd !== suggested) this.startProjectId = "";
+      this.startCwd = suggested;
+    }
     this.#lastSuggestedStartCwd = suggested;
   }
 
@@ -860,14 +1077,28 @@ class RelayStore {
   async startRun() {
     this.startError = "";
     try {
-      const data: Record<string, unknown> = { host_id: this.startHostId.trim(), tool: this.startTool.trim(), cmd: this.startCmd.trim(), cwd: this.startCwd.trim() || null };
+      const hostId = this.startHostId.trim();
+      const tool = this.startTool.trim();
+      const cwdInput = this.startCwd.trim();
+      if (!hostId) throw new Error("缺少主机");
+      let project: ProjectRow | null = null;
+      if (this.startProjectId) {
+        const candidate = this.projects.find((p) => p.id === this.startProjectId) ?? null;
+        if (candidate && candidate.host_id === hostId && candidate.root_path === cwdInput) project = candidate;
+      }
+      if (!project && cwdInput) project = await this.ensureProject(hostId, cwdInput);
+      if (project?.archived_at) throw new Error("项目已归档，无法新建会话");
+      const data: Record<string, unknown> = { host_id: hostId, tool, cmd: this.startCmd.trim(), cwd: cwdInput || null };
+      if (project?.id) data.project_id = project.id;
       if (this.startTool === "opencode" && this.startOpencodeModel.trim()) data.model = this.startOpencodeModel.trim();
       if (this.startTool === "opencode" && this.startOpencodeSessionId.trim()) data.opencode_session_id = this.startOpencodeSessionId.trim();
-      const resp = await this.#rpcCall("rpc.run.start", data);
+      const resp = await this.#rpcCall("rpc.run.start", data, { hostLevel: true });
       const ok = dataBool(resp, "ok");
       if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
       if (this.startCwd.trim()) this.#rememberStartCwd(this.startHostId, this.startCwd);
-      await this.refreshRuns(); this.view = "sessions";
+      this.selectedProjectId = "";
+      await Promise.all([this.refreshRuns(), this.refreshProjects()]);
+      this.view = "sessions";
       const result = dataAny(resp, "result");
       const newRunId = resp.run_id ?? (isRecord(result) && typeof result["run_id"] === "string" ? result["run_id"] : "");
       await this.selectSession(newRunId);
@@ -938,7 +1169,7 @@ class RelayStore {
 
   handleChatInputKeydown(ev: KeyboardEvent) { ev.preventDefault(); this.sendChatInput(); }
   handleOutputScroll() {}
-  async refreshSelectedSession() { await Promise.all([this.refreshHosts(), this.refreshRuns()]); if (this.selectedRunId) await this.loadMessages(this.selectedRunId); }
+  async refreshSelectedSession() { await Promise.all([this.refreshHosts(), this.refreshRuns(), this.refreshProjects()]); if (this.selectedRunId) await this.loadMessages(this.selectedRunId); }
   openInputModal(prefill = "") { this.inputModalText = prefill; this.inputModalOpen = true; }
   closeInputModal() { this.inputModalOpen = false; this.inputModalText = ""; }
   sendQuickInput(text: string) {

@@ -27,19 +27,21 @@ test.describe("侧栏", () => {
     await expect(page.locator("button.sl-row").first()).toBeVisible();
   });
 
-  test("host 分组折叠并显示计数", async ({ page }) => {
-    const header = page.locator(".sl-group-header").first();
-    await expect(header).toContainText("Development");
-    await expect(header.locator(".sl-badge-run")).toHaveText("1");
-    await expect(header.locator(".sl-badge-wait")).toHaveText("1");
+  test("项目分组折叠并显示计数与 host 徽标", async ({ page }) => {
+    const relay = page.locator('.sl-project-group[data-project-id="proj-relay"]');
+    await expect(relay.locator(".sl-project-select")).toContainText("relay");
+    await expect(relay.locator(".sl-host-badge")).toHaveText("Development");
+    await expect(relay.locator(".sl-badge-run")).toHaveText("1");
+    await expect(page.locator('.sl-project-group[data-project-id="proj-tmp"] .sl-badge-wait')).toHaveText("1");
 
-    await header.click();
-    await expect(header).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator("button.sl-row")).toHaveCount(0);
+    const collapse = relay.locator(".sl-collapse-btn");
+    await collapse.click();
+    await expect(collapse).toHaveAttribute("aria-expanded", "false");
+    await expect(relay.locator("button.sl-row")).toHaveCount(0);
 
-    await header.click();
-    await expect(header).toHaveAttribute("aria-expanded", "true");
-    await expect(page.locator("button.sl-row").first()).toBeVisible();
+    await collapse.click();
+    await expect(collapse).toHaveAttribute("aria-expanded", "true");
+    await expect(relay.locator("button.sl-row")).toHaveCount(1);
   });
 
   test("会话行右键菜单：跳转/刷新/停止，Esc 关闭", async ({ page }) => {

@@ -8,22 +8,36 @@
   export let sessionSearch: string = "";
   export let apiBaseUrl: string = "";
 
-  export let runGroups: any[] = [];
+  export let projectGroups: any[] = [];
+  export let projectsLoading: boolean = false;
+  export let projectsError: string = "";
+  export let selectedProjectId: string = "";
+  export let selectedProjectName: string = "";
+  export let projectCollapsed: Record<string, boolean> = {};
+  export let projectBusyById: Record<string, boolean | undefined> = {};
+  export let projectErrorById: Record<string, string | undefined> = {};
+
   export let statusLabel: (r: any) => any = () => ({ kind: "", label: "" });
   export let sessionTitle: (r: any) => string = () => "";
   export let sessionSummary: (r: any) => string = () => "";
   export let formatRelativeTime: (ts: string | null) => string = () => "";
   export let isMobile: boolean = false;
   export let status: string = "";
-  export let hostGroupCollapsed: Record<string, boolean> = {};
 
   export let onSelectSession: (id: string) => void = () => {};
   export let onRefresh: () => Promise<void> = async () => {};
   export let onSessionSelect: (e: CustomEvent<string>) => void = () => {};
   export let deadSessionByRun: Record<string, { reason: string }> = {};
   export let deadReasonText: (reason: string) => string = () => "";
-  export let onToggleHostGroup: (hostId: string) => void = () => {};
   export let onStopSession: (runId: string) => void = () => {};
+
+  export let onSelectProjectFilter: (projectId: string) => void = () => {};
+  export let onClearProjectFilter: () => void = () => {};
+  export let onToggleProjectGroup: (projectId: string) => void = () => {};
+  export let onRefreshProjects: () => void = () => {};
+  export let onNewSessionInProject: (projectId: string) => void = () => {};
+  export let onRenameProject: (projectId: string, name: string) => Promise<{ ok: boolean; error?: string }> = async () => ({ ok: true });
+  export let onArchiveProject: (projectId: string, archived: boolean) => Promise<{ ok: boolean; error?: string }> = async () => ({ ok: true });
 
   // Files tab (reuses the existing read-only ToolsPanel capabilities).
   export let filePath: string = "";
@@ -56,47 +70,37 @@
 
   let showSessionSelector = false;
 
-  function toggleHost(hostId: string, altKey: boolean) {
-    if (!altKey) {
-      onToggleHostGroup(hostId);
-      return;
-    }
-    const anyExpanded = runGroups.some((g: any) => !hostGroupCollapsed[g.host_id]);
-    for (const g of runGroups) {
-      const collapsed = Boolean(hostGroupCollapsed[g.host_id]);
-      if (anyExpanded ? !collapsed : collapsed) onToggleHostGroup(g.host_id);
-    }
-  }
-
-  function groupCounts(sessions: any[]) {
-    let running = 0;
-    let pending = 0;
-    for (const r of sessions) {
-      if (r.status === "running") running += 1;
-      if (r.status === "awaiting_approval" || r.status === "awaiting_input") pending += 1;
-    }
-    return { running, pending };
-  }
-
   function canStop(r: any): boolean {
     return r.status === "running" || r.status === "awaiting_approval" || r.status === "awaiting_input";
   }
 
-  let projectCollapsed: Record<string, boolean> = {};
-  let menuTrigger: HTMLElement | null = null;
   let rowMenu: { run: any; x: number; y: number; mobile: boolean } | null = null;
+  let rowMenuTrigger: HTMLElement | null = null;
+  let projectMenu: { group: any; x: number; y: number; mobile: boolean } | null = null;
+  let projectMenuTrigger: HTMLElement | null = null;
+
+  let renameProjectId = "";
+  let renameProjectName = "";
+  let renameProjectBusy = false;
+  let renameProjectError = "";
+  let renameInputEl: HTMLInputElement | null = null;
+
+  function menuIsMobile(): boolean {
+    return isMobile || (typeof window !== "undefined" && window.matchMedia("(max-width: 640px)").matches);
+  }
 
   function openRowMenu(r: any, ev: MouseEvent) {
     ev.preventDefault();
     ev.stopPropagation();
+    if (projectMenu) { projectMenu = null; projectMenuTrigger = null; }
     const el = ev.currentTarget as HTMLElement | null;
     const rect = el?.getBoundingClientRect();
-    const mobile = isMobile || (typeof window !== "undefined" && window.matchMedia("(max-width: 640px)").matches);
+    const mobile = menuIsMobile();
     const rawX = ev.clientX || (rect ? rect.right - 8 : 8);
     const rawY = ev.clientY || (rect ? rect.bottom + 6 : 8);
     const maxX = typeof window !== "undefined" ? window.innerWidth - 180 : rawX;
     const maxY = typeof window !== "undefined" ? window.innerHeight - 190 : rawY;
-    menuTrigger = el;
+    rowMenuTrigger = el;
     rowMenu = {
       run: r,
       mobile,
@@ -105,11 +109,39 @@
     };
   }
 
-  function closeMenu() {
+  function closeMenu(restoreFocus = true) {
     rowMenu = null;
-    const el = menuTrigger;
-    menuTrigger = null;
-    if (el && typeof document !== "undefined" && document.contains(el)) el.focus();
+    const el = rowMenuTrigger;
+    rowMenuTrigger = null;
+    if (restoreFocus && el && typeof document !== "undefined" && document.contains(el)) el.focus();
+  }
+
+  function openProjectMenu(group: any, ev: MouseEvent) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (!group?.project) return;
+    if (rowMenu) { rowMenu = null; rowMenuTrigger = null; }
+    const el = ev.currentTarget as HTMLElement | null;
+    const rect = el?.getBoundingClientRect();
+    const mobile = menuIsMobile();
+    const rawX = ev.clientX || (rect ? rect.right - 8 : 8);
+    const rawY = ev.clientY || (rect ? rect.bottom + 6 : 8);
+    const maxX = typeof window !== "undefined" ? window.innerWidth - 200 : rawX;
+    const maxY = typeof window !== "undefined" ? window.innerHeight - 230 : rawY;
+    projectMenuTrigger = el;
+    projectMenu = {
+      group,
+      mobile,
+      x: Math.max(8, Math.min(rawX, maxX)),
+      y: Math.max(8, Math.min(rawY, maxY)),
+    };
+  }
+
+  function closeProjectMenu(restoreFocus = true) {
+    projectMenu = null;
+    const el = projectMenuTrigger;
+    projectMenuTrigger = null;
+    if (restoreFocus && el && typeof document !== "undefined" && document.contains(el)) el.focus();
   }
 
   function handleMenuKeydown(ev: KeyboardEvent) {
@@ -119,10 +151,22 @@
     }
   }
 
+  function handleProjectMenuKeydown(ev: KeyboardEvent) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeProjectMenu();
+    }
+  }
+
   function focusFirst(node: HTMLElement) {
     void tick().then(() => {
-      const first = node.querySelector<HTMLElement>(".sl-menu-item:not([disabled])");
-      (first ?? node).focus();
+      const mobileCancel = node.classList.contains("sheet")
+        ? node.querySelector<HTMLElement>(".sl-menu-cancel")
+        : null;
+      const firstItem = node.querySelector<HTMLElement>(".sl-menu-item:not([disabled])");
+      const target = mobileCancel ?? firstItem ?? node;
+      target.focus();
     });
   }
 
@@ -142,43 +186,84 @@
     onStopSession(r.id);
   }
 
-  function toggleProject(id: string) {
-    projectCollapsed = { ...projectCollapsed, [id]: !projectCollapsed[id] };
+  function projectMenuBusy(): boolean {
+    const project = projectMenu?.group?.project;
+    return Boolean(project && projectBusyById[project.id]);
   }
 
-  function projectLabel(cwd: string): string {
-    if (!cwd) return "未指定项目";
-    const parts = cwd.replace(/\/+$/, "").split("/").filter(Boolean);
-    return parts[parts.length - 1] || cwd;
+  function projectMenuNewSession() {
+    const project = projectMenu?.group?.project;
+    if (!project || projectMenuBusy()) return;
+    closeProjectMenu();
+    onNewSessionInProject(project.id);
   }
 
-  function tsDesc(a: any, b: any): number {
-    const ta = (a.last_active_at ?? a.started_at ?? "") + "";
-    const tb = (b.last_active_at ?? b.started_at ?? "") + "";
-    return tb.localeCompare(ta);
+  function projectMenuRename() {
+    const project = projectMenu?.group?.project;
+    if (!project || projectMenuBusy()) return;
+    closeProjectMenu();
+    void beginRenameProject(project);
   }
 
-  function groupByProject(sessions: any[]) {
-    const map = new Map<
-      string,
-      { key: string; label: string; cwd: string; sessions: any[]; latest: string }
-    >();
-    for (const r of sessions) {
-      const cwd = (r.cwd ?? "") + "";
-      const key = cwd || "__none__";
-      let grp = map.get(key);
-      if (!grp) {
-        grp = { key, label: projectLabel(cwd), cwd, sessions: [], latest: "" };
-        map.set(key, grp);
-      }
-      grp.sessions.push(r);
-      const ts = (r.last_active_at ?? r.started_at ?? "") + "";
-      if (ts > grp.latest) grp.latest = ts;
+  async function projectMenuArchive() {
+    const project = projectMenu?.group?.project;
+    if (!project || projectMenuBusy()) return;
+    const nextArchived = !project.archived_at;
+    closeProjectMenu();
+    await onArchiveProject(project.id, nextArchived);
+  }
+
+  async function beginRenameProject(project: any) {
+    renameProjectId = project.id;
+    renameProjectName = project.name || "";
+    renameProjectError = "";
+    await tick();
+    if (renameInputEl) {
+      renameInputEl.focus();
+      renameInputEl.select();
     }
-    const arr = Array.from(map.values());
-    arr.sort((a, b) => (b.latest > a.latest ? 1 : b.latest < a.latest ? -1 : 0));
-    for (const g of arr) g.sessions.sort(tsDesc);
-    return arr;
+  }
+
+  async function submitRenameProject() {
+    const id = renameProjectId;
+    if (!id || renameProjectBusy) return;
+    const wanted = renameProjectName.trim();
+    if (!wanted) {
+      renameProjectError = "项目名称不能为空";
+      return;
+    }
+    renameProjectBusy = true;
+    renameProjectError = "";
+    try {
+      const result = await onRenameProject(id, wanted);
+      if (result.ok) {
+        renameProjectId = "";
+        renameProjectName = "";
+        renameProjectError = "";
+        await tick();
+      } else {
+        renameProjectError = result.error || "重命名失败";
+      }
+    } catch (e) {
+      renameProjectError = e instanceof Error ? e.message : String(e);
+    } finally {
+      renameProjectBusy = false;
+    }
+  }
+
+  function cancelRenameProject() {
+    if (renameProjectBusy) return;
+    renameProjectId = "";
+    renameProjectName = "";
+    renameProjectError = "";
+  }
+
+  function handleRenameKeydown(ev: KeyboardEvent) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      cancelRenameProject();
+    }
   }
 </script>
 
@@ -282,58 +367,120 @@
     {/snippet}
 
     <div class="sl-groups">
-      {#each runGroups as g (g.host_id)}
-        {@const projects = groupByProject(g.sessions)}
-        {@const counts = groupCounts(g.sessions)}
-        {@const useProjectLayer = projects.length >= 2}
-        <section class="sl-group">
-          <button
-            class="sl-group-header"
-            type="button"
-            on:click={(e) => toggleHost(g.host_id, e.altKey)}
-            aria-expanded={!hostGroupCollapsed[g.host_id]}
-          >
-            <span class="sl-group-name">{g.display_name}</span>
+      {#if projectsError}
+        <div class="sl-projects-error" role="alert">
+          <span>项目列表加载失败：{projectsError}</span>
+          <button type="button" class="sl-retry" on:click={onRefreshProjects}>重试</button>
+        </div>
+      {/if}
+
+      {#if selectedProjectId && selectedProjectName}
+        <div class="sl-filter-note">
+          <span>仅显示项目：<strong>{selectedProjectName}</strong></span>
+          <button type="button" class="sl-clear-filter" on:click={onClearProjectFilter}>显示全部</button>
+        </div>
+      {/if}
+
+      {#if projectGroups.length === 0}
+        {#if projectsLoading}
+          <div class="sl-projects-loading" aria-busy="true">正在加载项目…</div>
+        {:else if !projectsError}
+          <div class="sl-empty">
+            <p>{sessionSearch.trim() || selectedProjectId ? "没有匹配的会话" : "暂无会话"}</p>
+            {#if selectedProjectId}
+              <button type="button" class="sl-clear-filter" on:click={onClearProjectFilter}>显示全部项目</button>
+            {/if}
+          </div>
+        {/if}
+      {/if}
+
+      {#each projectGroups as g (g.project_id)}
+        {@const collapsed = Boolean(projectCollapsed[g.project_id])}
+        {@const project = g.project}
+        {@const isRenaming = Boolean(project && renameProjectId === project.id)}
+        <section
+          class="sl-group sl-project-group"
+          class:selected-project={project && selectedProjectId === project.id}
+          class:archived-project={g.archived}
+          data-project-id={g.project_id}
+        >
+          <div class="sl-project-head">
+            <button
+              class="sl-collapse-btn"
+              type="button"
+              aria-label={collapsed ? `展开项目 ${g.name}` : `折叠项目 ${g.name}`}
+              aria-expanded={!collapsed}
+              on:click={() => onToggleProjectGroup(g.project_id)}
+            >
+              <span class="sl-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+            </button>
+
+            {#if isRenaming && project}
+              <form class="sl-rename-form" on:submit|preventDefault={submitRenameProject}>
+                <input
+                  class="sl-rename-input"
+                  bind:this={renameInputEl}
+                  bind:value={renameProjectName}
+                  aria-label="项目名称"
+                  maxlength="200"
+                  disabled={renameProjectBusy}
+                  on:keydown={handleRenameKeydown}
+                />
+                <button class="sl-rename-save" type="submit" disabled={renameProjectBusy}>{renameProjectBusy ? "保存中" : "保存"}</button>
+                <button class="sl-rename-cancel" type="button" on:click={cancelRenameProject} disabled={renameProjectBusy}>取消</button>
+              </form>
+            {:else if project}
+              <button
+                class="sl-project-select"
+                class:active={selectedProjectId === project.id}
+                type="button"
+                aria-pressed={selectedProjectId === project.id}
+                title={project.root_path}
+                on:click={() => onSelectProjectFilter(project.id)}
+              >
+                <span class="sl-project-name">{project.name || project.root_path}</span>
+                <span class="sl-host-badge">{g.host_label}</span>
+                {#if g.archived}
+                  <span class="sl-archived-badge">已归档</span>
+                {/if}
+              </button>
+            {:else}
+              <span class="sl-project-static">
+                <span class="sl-project-name">{g.name}</span>
+                <span class="sl-host-badge">{g.host_label}</span>
+              </span>
+            {/if}
+
             <span class="sl-count">{g.sessions.length}</span>
-            {#if counts.running > 0}
-              <span class="sl-badge-run" title="运行中">{counts.running}</span>
+            {#if g.counts.running > 0}
+              <span class="sl-badge-run" title="运行中">{g.counts.running}</span>
             {/if}
-            {#if counts.pending > 0}
-              <span class="sl-badge-wait" title="待审批/待输入">{counts.pending}</span>
+            {#if g.counts.pending > 0}
+              <span class="sl-badge-wait" title="待审批/待输入">{g.counts.pending}</span>
             {/if}
-            <span class="sl-collapse">{hostGroupCollapsed[g.host_id] ? "▸" : "▾"}</span>
-          </button>
-          {#if !hostGroupCollapsed[g.host_id]}
+            {#if project && !isRenaming}
+              <button
+                class="sl-project-more"
+                type="button"
+                aria-label={`项目操作 ${project.name}`}
+                aria-haspopup="menu"
+                aria-expanded={projectMenu?.group?.project_id === g.project_id}
+                on:click={(e) => openProjectMenu(g, e)}
+              >⋯</button>
+            {/if}
+          </div>
+
+          {#if isRenaming && renameProjectError}
+            <div class="sl-project-error" role="alert">{renameProjectError}</div>
+          {:else if project && projectErrorById[project.id]}
+            <div class="sl-project-error" role="alert">{projectErrorById[project.id]}</div>
+          {/if}
+
+          {#if !collapsed}
             <div class="sl-rows">
-              {#if useProjectLayer}
-                {#each projects as p (p.key)}
-                  {@const pid = `${g.host_id}|${p.key}`}
-                  <div class="sl-project">
-                    <button
-                      class="sl-project-header"
-                      type="button"
-                      on:click={() => toggleProject(pid)}
-                      aria-expanded={!projectCollapsed[pid]}
-                      title={p.cwd || "未指定项目"}
-                    >
-                      <span class="sl-project-name">{p.label}</span>
-                      <span class="sl-count">{p.sessions.length}</span>
-                      <span class="sl-collapse">{projectCollapsed[pid] ? "▸" : "▾"}</span>
-                    </button>
-                    {#if !projectCollapsed[pid]}
-                      <div class="sl-rows">
-                        {#each p.sessions as r (r.id)}
-                          {@render sessionCard(r)}
-                        {/each}
-                      </div>
-                    {/if}
-                  </div>
-                {/each}
-              {:else}
-                {#each projects[0]?.sessions ?? [] as r (r.id)}
-                  {@render sessionCard(r)}
-                {/each}
-              {/if}
+              {#each g.sessions as r (r.id)}
+                {@render sessionCard(r)}
+              {/each}
             </div>
           {/if}
         </section>
@@ -354,7 +501,7 @@
 </div>
 
 {#if rowMenu}
-  <div class="sl-menu-overlay" role="presentation" on:click={closeMenu} on:contextmenu={(e) => { e.preventDefault(); closeMenu(); }}></div>
+  <div class="sl-menu-overlay" role="presentation" on:click={() => closeMenu()} on:contextmenu={(e) => { e.preventDefault(); closeMenu(); }}></div>
   <div
     class="sl-menu"
     class:sheet={rowMenu.mobile}
@@ -377,11 +524,51 @@
       on:click={() => menuStop(rowMenu!.run)}
     >停止</button>
     {#if rowMenu.mobile}
-      <button class="sl-menu-item sl-menu-cancel" type="button" on:click={closeMenu}>Cancel</button>
+      <button class="sl-menu-item sl-menu-cancel" type="button" on:click={() => closeMenu()}>Cancel</button>
     {/if}
   </div>
 {/if}
 
+{#if projectMenu}
+  <div class="sl-menu-overlay" role="presentation" on:click={() => closeProjectMenu()} on:contextmenu={(e) => { e.preventDefault(); closeProjectMenu(); }}></div>
+  <div
+    class="sl-menu sl-project-menu"
+    class:sheet={projectMenu.mobile}
+    role={projectMenu.mobile ? "dialog" : "menu"}
+    aria-modal={projectMenu.mobile ? "true" : undefined}
+    aria-label="项目操作"
+    tabindex="-1"
+    style={projectMenu.mobile ? "" : `left:${projectMenu.x}px; top:${projectMenu.y}px`}
+    use:focusFirst
+    on:keydown={handleProjectMenuKeydown}
+  >
+    <div class="sl-menu-title">{projectMenu.group.project ? projectMenu.group.project.name : projectMenu.group.name}</div>
+    <button
+      class="sl-menu-item"
+      type="button"
+      role="menuitem"
+      disabled={projectMenu.group.archived || projectMenuBusy()}
+      on:click={projectMenuNewSession}
+    >在此项目新建会话</button>
+    <button
+      class="sl-menu-item"
+      type="button"
+      role="menuitem"
+      disabled={projectMenuBusy()}
+      on:click={projectMenuRename}
+    >重命名</button>
+    <button
+      class="sl-menu-item"
+      type="button"
+      role="menuitem"
+      disabled={projectMenuBusy()}
+      on:click={() => void projectMenuArchive()}
+    >{projectMenu.group.archived ? "取消归档" : "归档"}</button>
+    {#if projectMenu.mobile}
+      <button class="sl-menu-item sl-menu-cancel" type="button" on:click={() => closeProjectMenu()}>Cancel</button>
+    {/if}
+  </div>
+{/if}
 <style>
   .sl-root {
     display: flex;
@@ -461,26 +648,98 @@
     padding-bottom: 76px;
   }
 
-  .sl-group-header,
-  .sl-project-header {
-    width: 100%;
+  .sl-project-head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 4px;
+    min-width: 0;
+    padding: 2px 0;
+  }
+
+  .sl-project-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 32px;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: 8px;
     background: transparent;
-    border: none;
-    padding: 2px 4px;
+    color: var(--text);
     cursor: pointer;
     text-align: left;
   }
 
-  .sl-group-name,
+  .sl-project-select:hover {
+    background: var(--surface-2);
+  }
+
+  .sl-project-select.active {
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+    background: var(--surface-2);
+  }
+
+  .sl-project-select.active .sl-project-name {
+    color: var(--accent);
+  }
+
+  .sl-project-static {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 32px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+  }
+
   .sl-project-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
     font-size: 11px;
-    font-weight: 800;
-    letter-spacing: 0.08em;
+    font-weight: 600;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
+  }
+
+  .sl-host-badge {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 110px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
     color: var(--text-dim);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sl-archived-badge {
+    flex: 0 0 auto;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+    background: color-mix(in srgb, var(--warning) 16%, transparent);
+    color: var(--warning);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+
+  .sl-project-group.archived-project .sl-project-select {
+    opacity: 0.8;
   }
 
   .sl-count {
@@ -518,10 +777,208 @@
     border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
   }
 
-  .sl-collapse {
-    margin-left: auto;
-    font-size: 11px;
+  .sl-collapse-btn {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
     color: var(--text-dim);
+    cursor: pointer;
+  }
+
+  .sl-collapse-btn:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .sl-chevron {
+    font-size: 11px;
+    line-height: 1;
+  }
+
+  .sl-project-more {
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.7;
+    transition: opacity 120ms ease, background-color 120ms ease;
+  }
+
+  .sl-project-head:hover .sl-project-more,
+  .sl-project-more:focus-visible {
+    opacity: 1;
+  }
+
+  .sl-project-more:hover:not(:disabled) {
+    color: var(--text);
+    border-color: var(--border);
+    background: var(--surface-2);
+  }
+
+  .sl-project-more:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .sl-rename-form {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .sl-rename-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 32px;
+    box-sizing: border-box;
+    padding: 0 8px;
+    border-radius: 8px;
+    border: 1px solid var(--accent);
+    background: var(--bg-input);
+    color: var(--text);
+    font-size: 13px;
+    outline: none;
+  }
+
+  .sl-rename-save,
+  .sl-rename-cancel {
+    flex: 0 0 auto;
+    height: 32px;
+    padding: 0 10px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .sl-rename-save {
+    border: none;
+    background: var(--accent);
+    color: #fff;
+  }
+
+  .sl-rename-save:hover:not(:disabled) {
+    background: var(--accent-bright);
+  }
+
+  .sl-rename-cancel {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-dim);
+  }
+
+  .sl-rename-cancel:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+
+  .sl-rename-save:disabled,
+  .sl-rename-cancel:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .sl-projects-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    color: var(--danger);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .sl-project-error {
+    margin: 2px 0 4px 28px;
+    color: var(--danger);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .sl-filter-note {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 4px;
+    color: var(--text-dim);
+    font-size: 12px;
+  }
+
+  .sl-filter-note strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .sl-retry,
+  .sl-clear-filter {
+    flex: 0 0 auto;
+    min-height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .sl-retry:hover,
+  .sl-clear-filter:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .sl-projects-loading {
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    color: var(--text-dim);
+    font-size: 12px;
+  }
+
+  .sl-empty {
+    min-height: 120px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 16px;
+    border: 1px dashed var(--border);
+    border-radius: 12px;
+    color: var(--text-dim);
+    text-align: center;
+  }
+
+  .sl-empty p {
+    margin: 0;
+    font-size: 13px;
   }
 
   .sl-rows {
@@ -531,10 +988,6 @@
     margin-top: 6px;
   }
 
-  .sl-project {
-    display: flex;
-    flex-direction: column;
-  }
 
   .sl-row-wrap {
     position: relative;
@@ -797,8 +1250,14 @@
   .sl-tab:focus-visible,
   .sl-row:focus-visible,
   .sl-more:focus-visible,
-  .sl-group-header:focus-visible,
-  .sl-project-header:focus-visible,
+  .sl-collapse-btn:focus-visible,
+  .sl-project-select:focus-visible,
+  .sl-project-more:focus-visible,
+  .sl-rename-input:focus-visible,
+  .sl-rename-save:focus-visible,
+  .sl-rename-cancel:focus-visible,
+  .sl-retry:focus-visible,
+  .sl-clear-filter:focus-visible,
   .sl-new:focus-visible,
   .sl-search input:focus-visible {
     outline: 2px solid var(--accent);
@@ -812,6 +1271,33 @@
 
     .sl-more {
       opacity: 1;
+    }
+
+    .sl-collapse-btn {
+      width: 36px;
+      height: 44px;
+    }
+
+    .sl-project-select,
+    .sl-project-static {
+      min-height: 44px;
+    }
+
+    .sl-project-more {
+      width: 44px;
+      height: 44px;
+      opacity: 1;
+    }
+
+    .sl-rename-input,
+    .sl-rename-save,
+    .sl-rename-cancel {
+      height: 44px;
+    }
+
+    .sl-retry,
+    .sl-clear-filter {
+      min-height: 44px;
     }
   }
 </style>

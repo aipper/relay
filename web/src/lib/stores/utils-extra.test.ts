@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildProjectGroups,
   codexStructuredEventText,
   connLabel,
   dataAny,
@@ -14,7 +15,7 @@ import {
   sessionTitle,
   uid,
 } from "./utils";
-import type { RunRow, WsEnvelope } from "./types";
+import type { HostInfo, ProjectRow, RunRow, WsEnvelope } from "./types";
 
 function runRow(over: Partial<RunRow> = {}): RunRow {
   return {
@@ -206,5 +207,57 @@ describe("normalizePermissionActions", () => {
   it("非数组或空项返回空列表", () => {
     expect(normalizePermissionActions(undefined)).toEqual([]);
     expect(normalizePermissionActions([null, { label: "x" }])).toEqual([]);
+  });
+});
+
+
+describe("buildProjectGroups", () => {
+  const hosts: Record<string, HostInfo> = {
+    h1: { id: "h1", name: "Development", online: true },
+    h2: { id: "h2", name: "", online: false },
+  };
+  const label = (host: HostInfo | null, hostId: string) => (host?.name ?? "").trim() || hostId;
+  const project = (over: Partial<ProjectRow> = {}): ProjectRow => ({
+    id: "p1",
+    host_id: "h1",
+    root_path: "/work/repo",
+    name: "repo",
+    kind: "git",
+    created_at: "2026-01-01T00:00:00Z",
+    last_active_at: "2026-01-01T00:00:00Z",
+    archived_at: null,
+    ...over,
+  });
+
+  it("按显式 project_id 分组并按最近活动降序排序，带 host 标签与 count", () => {
+    const projectsById = {
+      p1: project({ last_active_at: "2026-01-02T00:00:00Z" }),
+      p2: project({ id: "p2", host_id: "h2", name: "other", root_path: "/work/other", archived_at: "2026-01-03T00:00:00Z" }),
+    };
+    const runs: RunRow[] = [
+      runRow({ id: "r1", project_id: "p1", status: "running", last_active_at: "2026-01-02T00:00:00Z" }),
+      runRow({ id: "r2", project_id: "p2", host_id: "h2", status: "awaiting_approval", last_active_at: "2026-01-04T00:00:00Z" }),
+      runRow({ id: "r3", project_id: "p2", host_id: "h2", status: "exited", last_active_at: "2026-01-01T00:00:00Z" }),
+    ];
+    const groups = buildProjectGroups(runs, projectsById, hosts, label);
+    expect(groups.map((g) => g.project_id)).toEqual(["p2", "p1"]);
+    expect(groups[0]?.name).toBe("other");
+    expect(groups[0]?.host_label).toBe("h2");
+    expect(groups[0]?.archived).toBe(true);
+    expect(groups[0]?.counts).toEqual({ running: 0, pending: 1 });
+    expect(groups[0]?.sessions.map((r) => r.id)).toEqual(["r2", "r3"]);
+    expect(groups[1]?.host_label).toBe("Development");
+    expect(groups[1]?.counts).toEqual({ running: 1, pending: 0 });
+  });
+
+  it("绝不根据 cwd 字符串猜测项目归属", () => {
+    const projectsById = { p1: project({ root_path: "/tmp/proj" }) };
+    const runs: RunRow[] = [runRow({ id: "r1", cwd: "/tmp/proj", project_id: undefined })];
+    const groups = buildProjectGroups(runs, projectsById, hosts, label);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.project_id).toBe("unassigned:h1");
+    expect(groups[0]?.project).toBeNull();
+    expect(groups[0]?.name).toBe("未归属项目");
+    expect(groups[0]?.host_label).toBe("Development");
   });
 });

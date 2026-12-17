@@ -1462,24 +1462,37 @@ ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at
                         .data
                         .get("tool")
                         .and_then(|v| v.as_str())
-                        .unwrap_or("unknown");
+                        .unwrap_or("unknown")
+                        .to_string();
                     let opencode_session_id = env
                         .data
                         .get("opencode_session_id")
                         .and_then(|v| v.as_str())
                         .map(str::trim)
-                        .filter(|s| !s.is_empty());
-                    let cwd = env.data.get("cwd").and_then(|v| v.as_str()).unwrap_or(".");
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let cwd = env
+                        .data
+                        .get("cwd")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(".")
+                        .to_string();
                     match resolve_run_project_id(&state, &host_id, &env.data, env.ts).await {
                         Ok(project_id) => {
+                            if let Some(map) = env.data.as_object_mut() {
+                                map.insert(
+                                    "project_id".to_string(),
+                                    JsonValue::String(project_id.clone()),
+                                );
+                            }
                             let _ = db::upsert_run_started(
                                 &state.db,
                                 &run_id,
                                 &project_id,
                                 &host_id,
-                                tool,
-                                opencode_session_id,
-                                cwd,
+                                &tool,
+                                opencode_session_id.as_deref(),
+                                &cwd,
                                 env.ts,
                             )
                             .await;

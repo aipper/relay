@@ -25,8 +25,8 @@
     relay.selectedRunId = "";
   }
 
-  function refreshAll() {
-    Promise.all([relay.refreshHosts(), relay.refreshRuns()]);
+  async function refreshAll() {
+    await Promise.all([relay.refreshHosts(), relay.refreshRuns(), relay.refreshProjects()]);
   }
 
   function handleStopSession(runId: string) {
@@ -117,7 +117,14 @@
       selectedRunId={relay.selectedRunId}
       bind:sessionSearch={relay.sessionSearch}
       apiBaseUrl={relay.apiBaseUrl}
-      runGroups={relay.runGroups}
+      projectGroups={relay.projectGroups}
+      projectsLoading={relay.projectsLoading}
+      projectsError={relay.projectsError}
+      selectedProjectId={relay.selectedProjectId}
+      selectedProjectName={relay.selectedProject?.name ?? ""}
+      projectCollapsed={relay.projectCollapsed}
+      projectBusyById={relay.projectBusyById}
+      projectErrorById={relay.projectErrorById}
       statusLabel={relay.statusLabel}
       deadSessionByRun={relay.deadSessionByRun}
       deadReasonText={(reason: string) => relay.deadReasonText(reason as "unknown_run" | "stale_run")}
@@ -126,12 +133,17 @@
       formatRelativeTime={relay.formatRelativeTime}
       isMobile={relay.isMobile}
       status={relay.status}
-      hostGroupCollapsed={relay.hostGroupCollapsed}
-      onToggleHostGroup={(hostId: string) => relay.toggleHostGroup(hostId)}
       onSelectSession={(id) => relay.selectSession(id)}
       onRefresh={refreshAll}
       onSessionSelect={handleSessionSelect}
       onStopSession={handleStopSession}
+      onSelectProjectFilter={(projectId: string) => relay.selectProjectFilter(projectId)}
+      onClearProjectFilter={() => relay.clearProjectFilter()}
+      onToggleProjectGroup={(projectId: string) => relay.toggleProjectGroup(projectId)}
+      onRefreshProjects={() => relay.refreshProjects()}
+      onNewSessionInProject={(projectId: string) => relay.prepareNewSessionInProject(projectId)}
+      onRenameProject={(projectId: string, name: string) => relay.renameProject(projectId, name)}
+      onArchiveProject={(projectId: string, archived: boolean) => relay.archiveProject(projectId, archived)}
       bind:filePath={relay.filePath}
       fileContent={relay.fileContent}
       fileError={relay.fileError}

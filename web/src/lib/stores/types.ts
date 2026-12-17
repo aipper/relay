@@ -4,6 +4,7 @@ export type LoginResponse = { access_token: string };
 export type RunRow = {
   id: string;
   host_id: string;
+  project_id?: string | null;
   tool: string;
   opencode_session_id?: string | null;
   cwd: string;
@@ -128,4 +129,38 @@ export type HostGroup = {
   online: boolean;
   last_seen_at: string | null;
   sessions: RunRow[];
+};
+
+export type ProjectCounts = {
+  total_runs: number;
+  active_runs: number;
+  awaiting_runs: number;
+};
+
+export type ProjectRow = {
+  id: string;
+  host_id: string;
+  root_path: string;
+  name: string;
+  kind: "git" | "folder" | string;
+  git_remote?: string | null;
+  default_branch?: string | null;
+  created_at: string;
+  last_active_at?: string | null;
+  archived_at?: string | null;
+  counts?: ProjectCounts;
+};
+
+export type ProjectGroup = {
+  project_id: string;
+  project: ProjectRow | null;
+  name: string;
+  host_id: string;
+  host: HostInfo | null;
+  host_label: string;
+  online: boolean;
+  archived: boolean;
+  sessions: RunRow[];
+  counts: { running: number; pending: number };
+  latest_at: string;
 };

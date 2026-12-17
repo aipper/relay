@@ -1,4 +1,4 @@
-import type { WsEnvelope, HostToolStatus, RunRow, ChatMessage, OutputMatch } from "./types";
+import type { WsEnvelope, HostToolStatus, RunRow, ChatMessage, OutputMatch, HostInfo, ProjectRow, ProjectGroup } from "./types";
 
 let _counter = 0;
 export function uid(): string {
@@ -424,3 +424,61 @@ export function renderOutputHtml(lines: string[], matches: OutputMatch[], cursor
 }
 
 function esc(s: string): string { return s.replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+/**
+ * Groups sessions strictly by explicit runs.project_id / projects.id.
+ * Never derives a project from cwd string matching: runs without a project_id
+ * stay in a host-scoped unassigned group even when their cwd equals a project root.
+ */
+export function buildProjectGroups(
+  runs: RunRow[],
+  projectsById: Record<string, ProjectRow>,
+  hostsById: Record<string, HostInfo>,
+  hostLabel: (host: HostInfo | null, hostId: string) => string,
+): ProjectGroup[] {
+  const groups = new Map<string, ProjectGroup>();
+  for (const run of runs) {
+    const projectId = (run.project_id ?? "").trim();
+    const project = projectId ? projectsById[projectId] ?? null : null;
+    const key = projectId || `unassigned:${run.host_id}`;
+    const hostId = project?.host_id || run.host_id;
+    const host = hostsById[hostId] ?? null;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        project_id: key,
+        project,
+        name: project ? (project.name || project.root_path || project.id) : "未归属项目",
+        host_id: hostId,
+        host,
+        host_label: hostLabel(host, hostId),
+        online: Boolean(host?.online),
+        archived: Boolean(project?.archived_at),
+        sessions: [],
+        counts: { running: 0, pending: 0 },
+        latest_at: project?.last_active_at ?? project?.created_at ?? "",
+      };
+      groups.set(key, group);
+    }
+    group.sessions.push(run);
+    const ts = run.last_active_at ?? run.started_at ?? "";
+    if (ts > group.latest_at) group.latest_at = ts;
+    if (run.status === "running") group.counts.running += 1;
+    if (run.status === "awaiting_approval" || run.status === "awaiting_input") group.counts.pending += 1;
+  }
+  const result = Array.from(groups.values());
+  for (const group of result) {
+    group.sessions.sort((a, b) => {
+      const ta = `${a.last_active_at ?? a.started_at ?? ""}`;
+      const tb = `${b.last_active_at ?? b.started_at ?? ""}`;
+      return tb.localeCompare(ta);
+    });
+  }
+  result.sort((a, b) => {
+    if (a.latest_at !== b.latest_at) return a.latest_at < b.latest_at ? 1 : -1;
+    const byName = a.name.localeCompare(b.name);
+    if (byName !== 0) return byName;
+    return a.project_id.localeCompare(b.project_id);
+  });
+  return result;
+}

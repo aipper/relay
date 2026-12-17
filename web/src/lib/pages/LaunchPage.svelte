@@ -5,18 +5,21 @@
 <div class="page-section">
   <h2 class="page-title">启动运行</h2>
   <p class="page-desc">在远程主机上启动一个 AI 编码会话</p>
+  {#if relay.startProject}
+    <p class="project-hint" data-testid="start-project-hint">目标项目：{relay.startProject.name}（{relay.startProject.host_id} · {relay.startProject.root_path}）</p>
+  {/if}
 
   <div class="launch-form">
     <div class="field">
       <label class="field-label">主机</label>
       {#if relay.hosts.length > 0}
-        <select class="select" bind:value={relay.startHostId}>
+        <select class="select" bind:value={relay.startHostId} onchange={() => relay.clearStartProjectBinding()}>
           {#each relay.hosts as h (h.id)}
             <option value={h.id}>{h.id}{h.online ? "（在线）" : "（离线）"}</option>
           {/each}
         </select>
       {:else}
-        <input class="input" bind:value={relay.startHostId} placeholder="host-dev" />
+        <input class="input" bind:value={relay.startHostId} oninput={() => relay.clearStartProjectBinding()} placeholder="host-dev" />
       {/if}
     </div>
 
@@ -79,7 +82,7 @@
 
     <div class="field">
       <label class="field-label">CWD（可选）</label>
-      <input class="input" bind:value={relay.startCwd} placeholder={relay.lastSuggestedStartCwd || "/path/to/project"} />
+      <input class="input" bind:value={relay.startCwd} oninput={() => relay.clearStartProjectBinding()} placeholder={relay.lastSuggestedStartCwd || "/path/to/project"} />
       <div class="field-hint">
         会记住每台主机最近使用的目录。
         {#if relay.lastSuggestedStartCwd}
@@ -128,6 +131,17 @@
     font-size: 14px;
     color: var(--muted);
     margin: 0 0 24px 0;
+  }
+
+  .project-hint {
+    margin: 0 0 16px 0;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-dim);
+    font-size: 12px;
+    line-height: 1.4;
   }
 
   .launch-form {

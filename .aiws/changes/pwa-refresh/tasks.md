@@ -27,8 +27,8 @@
 
 - [x] 3.1 卡 4 审批决策面：入口 ≤2（粘滞条 + 模态）；唯一 primary 同意、拒绝 outline、中止运行 danger-outline、取消 ghost；参数区等宽可折叠；`EXEC`→「执行」；Esc/遮罩关闭 + 焦点陷阱/焦点归还；删除 context bar 与 mobile-action-bar 审批按钮；transcript 审批块降级为 `.perm-event` 无决策入口（模态头部去重复关闭；按钮层 `btn-primary/btn-outline/btn-ghost/btn-danger-outline`；`onAbortRun` 走 `run.stop`）→ `refresh-approval.spec.ts` 2 passed
 - [x] 3.2 卡 7 去重：删除 SessionList 内层 `sl-appbar`（CodeRemote/Agent Live/独立刷新）与其 CSS；单搜索框 `搜索会话（标题 / 项目 / host）`（移动端不隐藏）；store 搜索补 host_id/display_name 匹配；品牌出现次数 == 1 → `refresh-approval.spec.ts` 断言 + app.spec 搜索用例通过
-- [ ] 3.3 卡 10 前端项目轴：store 接 `GET /projects` 与项目 RPC；侧栏按项目分组（最近活跃降序、host 徽标、选中筛选）；项目重命名/归档（归档不删 run 历史）；「在此项目新建会话」预填 host+cwd；运行时不由 cwd 猜项目
-- [ ] 3.4 `cd web && bun run build` 通过；更新受影响的既有 e2e 选择器并保留断言语义
+- [x] 3.3 卡 10 前端项目轴：store 接 `GET /projects` 与 `rpc.projects.ensure/rename/archive`（新增 `refreshProjects`、`ensureProject`、`renameProject`、`archiveProject`、项目筛选/折叠、`prepareNewSessionInProject`、`startRun` 先 ensure 并携带 `project_id`）；侧栏按显式 `project_id` 分组（最近活跃降序、host 徽标、项目筛选 chip、项目菜单：新建会话/重命名/归档/取消归档，归档保留 run 历史且列表仍展示）；`buildProjectGroups` 单测明确「绝不按 cwd 猜项目」；`run.started` 广播带 server 注入的 `project_id`；「在此项目新建会话」预填 host+cwd+项目提示；`dead-session` 重建保留原 run 的 host/cwd/project
+- [x] 3.4 `cd web && bun run test:unit`（5 files / 111 passed，新增 buildProjectGroups 2 例）与直接 vite build 通过（CSS 91.49 kB / gzip 13.22 kB，JS 447.86 kB / gzip 88.39 kB）；更新 `app.spec.ts` 主机徽标断言与 `sidebar.spec.ts` 项目分组折叠断言并新增 `projects.spec.ts`（6 例：排序/host 徽标/筛选/菜单 Esc 焦点归还+重命名/归档取消归档保留历史/预填启动 project_id/手动 cwd ensure）；desktop 与 tablet 全通过；全量 147 例 143 passed，4 项均为 mobile 侧既有布局/验收约束（详见 `evidence/frontend-projects-2026-12-17.md`）
 
 ## 4. 前端：布局/密度/状态/移动常驻（卡 1/2/3/5/6/8/9，WEB-079）
 

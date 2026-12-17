@@ -19,8 +19,10 @@ test.describe("会话列表", () => {
     await expect(page.getByText("web", { exact: true }).first()).toBeVisible({ timeout: 5000 });
   });
 
-  test("显示主机分组", async ({ page }) => {
-    await expect(page.getByText("Development")).toBeVisible({ timeout: 5000 });
+  test("项目分组显示 host 徽标", async ({ page }) => {
+    await expect(page.locator(".sl-project-group")).toHaveCount(3);
+    await expect(page.locator(".sl-host-badge")).toHaveCount(3);
+    await expect(page.locator(".sl-host-badge").first()).toHaveText("Development");
   });
 
   test("点击会话进入详情", async ({ page }) => {
