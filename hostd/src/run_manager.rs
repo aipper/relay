@@ -1623,6 +1623,25 @@ async fn codex_mcp_submit_prompt(
     Ok(())
 }
 
+#[derive(Clone)]
+struct RunProject {
+    descriptor: crate::fs_git::ResolvedProject,
+    project_id: Option<String>,
+}
+
+impl RunProject {
+    fn apply_to(&self, data: &mut JsonValue) {
+        if let Some(obj) = data.as_object_mut() {
+            if let Ok(v) = serde_json::to_value(&self.descriptor) {
+                obj.insert("project".to_string(), v);
+            }
+            if let Some(id) = self.project_id.as_deref() {
+                obj.insert("project_id".to_string(), JsonValue::String(id.to_string()));
+            }
+        }
+    }
+}
+
 impl RunManager {
     pub fn new(
         host_id: String,
@@ -1716,6 +1735,7 @@ impl RunManager {
         cmd: String,
         cwd: Option<String>,
         model: Option<String>,
+        project_id: Option<String>,
     ) -> anyhow::Result<String> {
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
         let resolved_cwd = match cwd.as_deref() {
@@ -1727,6 +1747,16 @@ impl RunManager {
         };
 
         validate_run_cwd(&resolved_cwd)?;
+        let cwd_for_resolve = resolved_cwd.clone();
+        let resolved_project =
+            tokio::task::spawn_blocking(move || crate::fs_git::resolve_project(&cwd_for_resolve))
+                .await
+                .map_err(|e| anyhow::anyhow!("project resolve task failed: {e}"))?
+                .map_err(|(_, msg)| anyhow::anyhow!(msg))?;
+        let project = RunProject {
+            descriptor: resolved_project,
+            project_id,
+        };
 
         anyhow::ensure!(
             tool == "opencode",
@@ -1738,17 +1768,19 @@ impl RunManager {
             match codex_mode_setting() {
                 CodexModeSetting::Tui => {
                     return self
-                        .start_run_pty_with_id(run_id, tool, cmd, resolved_cwd)
+                        .start_run_pty_with_id(run_id, tool, cmd, resolved_cwd, project)
                         .await;
                 }
                 CodexModeSetting::Structured => {
                     let args = self.probe_codex_mcp_args(&resolved_cwd).await?;
                     return self
-                        .start_run_codex_mcp_with_id(run_id, cmd, resolved_cwd, args)
+                        .start_run_codex_mcp_with_id(run_id, cmd, resolved_cwd, args, project)
                         .await;
                 }
                 CodexModeSetting::Auto => {
-                    return self.start_run_codex_auto(run_id, cmd, resolved_cwd).await;
+                    return self
+                        .start_run_codex_auto(run_id, cmd, resolved_cwd, project)
+                        .await;
                 }
             }
         }
@@ -1757,18 +1789,18 @@ impl RunManager {
             match opencode_mode_setting() {
                 OpencodeModeSetting::Serve => {
                     return self
-                        .start_run_opencode_serve_with_id(run_id, cmd, resolved_cwd, model)
+                        .start_run_opencode_serve_with_id(run_id, cmd, resolved_cwd, model, project)
                         .await;
                 }
                 OpencodeModeSetting::Tui => {
                     return self
-                        .start_run_pty_with_id(run_id, tool, cmd, resolved_cwd)
+                        .start_run_pty_with_id(run_id, tool, cmd, resolved_cwd, project)
                         .await;
                 }
             }
         }
 
-        self.start_run_pty_with_id(run_id, tool, cmd, resolved_cwd)
+        self.start_run_pty_with_id(run_id, tool, cmd, resolved_cwd, project)
             .await
     }
 
@@ -1778,6 +1810,7 @@ impl RunManager {
         tool: String,
         cmd: String,
         cwd: String,
+        project: RunProject,
     ) -> anyhow::Result<String> {
         let pty_system = portable_pty::native_pty_system();
         let pair = pty_system
@@ -1906,6 +1939,7 @@ impl RunManager {
             "cwd": run.cwd,
             "command": cmd,
         });
+        project.apply_to(&mut started_data);
         if let (Some(session), Some(obj)) = (tmux_session.as_deref(), started_data.as_object_mut())
         {
             obj.insert(
@@ -2104,6 +2138,7 @@ impl RunManager {
         run_id: String,
         cmd: String,
         cwd: String,
+        project: RunProject,
     ) -> anyhow::Result<String> {
         let now = Utc::now();
 
@@ -2143,7 +2178,13 @@ impl RunManager {
         let run_id = if selected_mode == ToolRunMode::Structured {
             if let Some(args) = entry.mcp_args.clone() {
                 match self
-                    .start_run_codex_mcp_with_id(run_id.clone(), cmd.clone(), cwd.clone(), args)
+                    .start_run_codex_mcp_with_id(
+                        run_id.clone(),
+                        cmd.clone(),
+                        cwd.clone(),
+                        args,
+                        project.clone(),
+                    )
                     .await
                 {
                     Ok(id) => id,
@@ -2159,16 +2200,22 @@ impl RunManager {
                             );
                             let _ = c.save();
                         }
-                        self.start_run_pty_with_id(run_id, "codex".to_string(), cmd, cwd)
-                            .await?
+                        self.start_run_pty_with_id(
+                            run_id,
+                            "codex".to_string(),
+                            cmd,
+                            cwd,
+                            project.clone(),
+                        )
+                        .await?
                     }
                 }
             } else {
-                self.start_run_pty_with_id(run_id, "codex".to_string(), cmd, cwd)
+                self.start_run_pty_with_id(run_id, "codex".to_string(), cmd, cwd, project.clone())
                     .await?
             }
         } else {
-            self.start_run_pty_with_id(run_id, "codex".to_string(), cmd, cwd)
+            self.start_run_pty_with_id(run_id, "codex".to_string(), cmd, cwd, project)
                 .await?
         };
 
@@ -2186,6 +2233,7 @@ impl RunManager {
         cmd: String,
         cwd: String,
         model: Option<String>,
+        project: RunProject,
     ) -> anyhow::Result<String> {
         validate_opencode_structured_model(model.as_deref())?;
         let bin = crate::runners::resolve_tool_bin("opencode", "RELAY_OPENCODE_BIN", "opencode");
@@ -2248,17 +2296,16 @@ impl RunManager {
             runs.insert(run_id.clone(), run.clone());
         }
 
-        let mut started = WsEnvelope::new(
-            "run.started",
-            json!({
-                "tool": "opencode",
-                "cwd": cwd,
-                "command": cmd,
-                "mode": "serve",
-                "model": model_value,
-                "opencode_session_id": session_id,
-            }),
-        );
+        let mut started_data = json!({
+            "tool": "opencode",
+            "cwd": cwd,
+            "command": cmd,
+            "mode": "serve",
+            "model": model_value,
+            "opencode_session_id": session_id,
+        });
+        project.apply_to(&mut started_data);
+        let mut started = WsEnvelope::new("run.started", started_data);
         started.host_id = Some(self.host_id.clone());
         started.run_id = Some(run_id.clone());
         started.seq = Some(run.next_seq());
@@ -2288,6 +2335,7 @@ impl RunManager {
         cmd: String,
         cwd: String,
         mcp_args: Vec<String>,
+        project: RunProject,
     ) -> anyhow::Result<String> {
         fn escape_toml_basic_string(s: &str) -> String {
             s.replace('\\', "\\\\").replace('\"', "\\\"")
@@ -2455,16 +2503,15 @@ impl RunManager {
             runs.insert(run_id.clone(), run.clone());
         }
 
-        let mut started = WsEnvelope::new(
-            "run.started",
-            json!({
-                "tool": "codex",
-                "cwd": run.cwd,
-                "command": cmd,
-                "runner_mode": "structured",
-                "mcp_args": mcp_args,
-            }),
-        );
+        let mut started_data = json!({
+            "tool": "codex",
+            "cwd": run.cwd,
+            "command": cmd,
+            "runner_mode": "structured",
+            "mcp_args": mcp_args,
+        });
+        project.apply_to(&mut started_data);
+        let mut started = WsEnvelope::new("run.started", started_data);
         started.host_id = Some(self.host_id.clone());
         started.run_id = Some(run_id.clone());
         started.seq = Some(run.next_seq());

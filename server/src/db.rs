@@ -67,9 +67,30 @@ CREATE TABLE IF NOT EXISTS hosts (
 
     sqlx::query(
         r#"
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY NOT NULL,
+  host_id TEXT NOT NULL,
+  root_path TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  git_remote TEXT,
+  default_branch TEXT,
+  created_at TEXT NOT NULL,
+  last_active_at TEXT,
+  archived_at TEXT,
+  UNIQUE(host_id, root_path)
+);
+"#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY NOT NULL,
   host_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
   tool TEXT NOT NULL,
   opencode_session_id TEXT,
   cwd TEXT NOT NULL,
@@ -156,7 +177,423 @@ CREATE TABLE IF NOT EXISTS events (
             .execute(pool)
             .await;
 
+    ensure_project_schema(pool).await?;
+
     Ok(())
+}
+
+const IMMUTABLE_TRIGGER_SQL: &str = "CREATE TRIGGER IF NOT EXISTS runs_project_id_immutable BEFORE UPDATE OF project_id ON runs WHEN OLD.project_id != NEW.project_id BEGIN SELECT RAISE(ABORT, 'runs.project_id is immutable'); END;";
+
+#[derive(sqlx::FromRow)]
+struct HostCwdRow {
+    host_id: String,
+    cwd: String,
+}
+
+fn new_project_id() -> String {
+    format!("proj_{}", uuid::Uuid::new_v4().simple())
+}
+
+fn default_project_name(root_path: &str) -> String {
+    let path = Path::new(root_path);
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| root_path.to_string())
+}
+
+async fn find_or_create_folder_project_tx(
+    conn: &mut sqlx::SqliteConnection,
+    host_id: &str,
+    cwd: &str,
+    now: &str,
+) -> anyhow::Result<String> {
+    if let Some(id) =
+        sqlx::query_scalar::<_, String>("SELECT id FROM projects WHERE host_id=?1 AND root_path=?2")
+            .bind(host_id)
+            .bind(cwd)
+            .fetch_optional(&mut *conn)
+            .await?
+    {
+        return Ok(id);
+    }
+    let id = new_project_id();
+    let name = default_project_name(cwd);
+    sqlx::query(
+        "INSERT INTO projects (id, host_id, root_path, name, kind, git_remote, default_branch, created_at, last_active_at, archived_at) VALUES (?1,?2,?3,?4,'folder',NULL,NULL,?5,NULL,NULL)",
+    )
+    .bind(&id)
+    .bind(host_id)
+    .bind(cwd)
+    .bind(&name)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    Ok(id)
+}
+
+async fn ensure_project_schema(pool: &Db) -> anyhow::Result<()> {
+    let has_project_id: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = 'project_id'",
+    )
+    .fetch_one(pool)
+    .await?;
+    if has_project_id == 0 {
+        sqlx::query("DROP TRIGGER IF EXISTS runs_project_id_immutable")
+            .execute(pool)
+            .await?;
+        sqlx::query("ALTER TABLE runs ADD COLUMN project_id TEXT NOT NULL DEFAULT ''")
+            .execute(pool)
+            .await?;
+    }
+
+    let now = Utc::now().to_rfc3339();
+    let mut tx = pool.begin().await?;
+    sqlx::query("DROP TRIGGER IF EXISTS runs_project_id_immutable")
+        .execute(&mut *tx)
+        .await?;
+    let missing = sqlx::query_as::<_, HostCwdRow>(
+        "SELECT DISTINCT host_id, cwd FROM runs WHERE project_id IS NULL OR project_id = ''",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for row in missing {
+        let project_id =
+            find_or_create_folder_project_tx(&mut tx, &row.host_id, &row.cwd, &now).await?;
+        sqlx::query(
+            "UPDATE runs SET project_id=?1 WHERE host_id=?2 AND cwd=?3 AND (project_id IS NULL OR project_id = '')",
+        )
+        .bind(&project_id)
+        .bind(&row.host_id)
+        .bind(&row.cwd)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "UPDATE projects SET last_active_at = (SELECT MAX(COALESCE(r.last_active_at, r.started_at)) FROM runs r WHERE r.project_id = projects.id) WHERE last_active_at IS NULL AND EXISTS (SELECT 1 FROM runs r WHERE r.project_id = projects.id)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    sqlx::query(IMMUTABLE_TRIGGER_SQL).execute(pool).await?;
+    Ok(())
+}
+
+#[derive(sqlx::FromRow, serde::Serialize, Clone, Debug)]
+pub struct ProjectRow {
+    pub id: String,
+    pub host_id: String,
+    pub root_path: String,
+    pub name: String,
+    pub kind: String,
+    pub git_remote: Option<String>,
+    pub default_branch: Option<String>,
+    pub created_at: String,
+    pub last_active_at: Option<String>,
+    pub archived_at: Option<String>,
+}
+
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct ProjectCounts {
+    pub total_runs: i64,
+    pub active_runs: i64,
+    pub awaiting_runs: i64,
+}
+
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct ProjectListItem {
+    #[serde(flatten)]
+    pub project: ProjectRow,
+    pub counts: ProjectCounts,
+}
+
+pub async fn get_project(pool: &Db, project_id: &str) -> anyhow::Result<Option<ProjectRow>> {
+    let row = sqlx::query_as::<_, ProjectRow>(
+        "SELECT id, host_id, root_path, name, kind, git_remote, default_branch, created_at, last_active_at, archived_at FROM projects WHERE id=?1",
+    )
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+pub async fn list_projects(
+    pool: &Db,
+    host_id: Option<&str>,
+    include_archived: bool,
+    q: Option<&str>,
+    limit: i64,
+) -> anyhow::Result<Vec<ProjectListItem>> {
+    let limit = limit.clamp(1, 500);
+    let host_filter = host_id.map(str::trim).filter(|s| !s.is_empty());
+    let q_like = q
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("%{}%", s.to_lowercase()));
+    let include_archived_i = if include_archived { 1i64 } else { 0i64 };
+    let rows = sqlx::query_as::<_, ProjectRow>(
+        r#"
+SELECT
+  id,
+  host_id,
+  root_path,
+  name,
+  kind,
+  git_remote,
+  default_branch,
+  created_at,
+  COALESCE(last_active_at, (SELECT MAX(COALESCE(r.last_active_at, r.started_at)) FROM runs r WHERE r.project_id = projects.id)) AS last_active_at,
+  archived_at
+FROM projects
+WHERE (?1 IS NULL OR host_id = ?1)
+  AND (?2 = 1 OR archived_at IS NULL)
+  AND (?3 IS NULL OR lower(name) LIKE ?3 OR lower(root_path) LIKE ?3 OR lower(COALESCE(git_remote, '')) LIKE ?3)
+ORDER BY COALESCE(last_active_at, created_at) DESC, name ASC
+LIMIT ?4
+"#,
+    )
+    .bind(host_filter)
+    .bind(include_archived_i)
+    .bind(q_like.as_deref())
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for project in rows {
+        let counts = sqlx::query_as::<_, (i64, i64, i64)>(
+            r#"
+SELECT
+  COUNT(*),
+  COALESCE(SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN status IN ('awaiting_input', 'awaiting_approval') THEN 1 ELSE 0 END), 0)
+FROM runs
+WHERE project_id = ?1
+"#,
+        )
+        .bind(&project.id)
+        .fetch_one(pool)
+        .await?;
+        out.push(ProjectListItem {
+            project,
+            counts: ProjectCounts {
+                total_runs: counts.0,
+                active_runs: counts.1,
+                awaiting_runs: counts.2,
+            },
+        });
+    }
+    Ok(out)
+}
+
+pub async fn upsert_project_from_resolved(
+    pool: &Db,
+    host_id: &str,
+    root_path: &str,
+    name: &str,
+    kind: &str,
+    git_remote: Option<&str>,
+    default_branch: Option<&str>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<ProjectRow> {
+    if kind != "git" && kind != "folder" {
+        anyhow::bail!("invalid project kind: {kind}");
+    }
+    let host_id = host_id.trim();
+    let root_path = root_path.trim();
+    let name = name.trim();
+    if host_id.is_empty() {
+        anyhow::bail!("missing host_id");
+    }
+    if root_path.is_empty() {
+        anyhow::bail!("missing root_path");
+    }
+    if name.is_empty() {
+        anyhow::bail!("missing project name");
+    }
+    let now_str = now.to_rfc3339();
+    let mut tx = pool.begin().await?;
+
+    let exact = sqlx::query_as::<_, ProjectRow>(
+        "SELECT id, host_id, root_path, name, kind, git_remote, default_branch, created_at, last_active_at, archived_at FROM projects WHERE host_id=?1 AND root_path=?2",
+    )
+    .bind(host_id)
+    .bind(root_path)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let target_id: String;
+    let mut merged_ids: Vec<String> = Vec::new();
+
+    if kind == "git" {
+        let folders = sqlx::query_as::<_, ProjectRow>(
+            "SELECT id, host_id, root_path, name, kind, git_remote, default_branch, created_at, last_active_at, archived_at FROM projects WHERE host_id=?1 AND kind='folder'",
+        )
+        .bind(host_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let root = Path::new(root_path);
+        let candidates: Vec<ProjectRow> = folders
+            .into_iter()
+            .filter(|p| Path::new(&p.root_path).starts_with(root))
+            .collect();
+
+        if let Some(existing) = exact {
+            merged_ids = candidates
+                .into_iter()
+                .filter(|p| p.id != existing.id)
+                .map(|p| p.id)
+                .collect();
+            let new_name = if existing.kind == "folder"
+                && existing.name == default_project_name(&existing.root_path)
+            {
+                name.to_string()
+            } else {
+                existing.name.clone()
+            };
+            sqlx::query(
+                "UPDATE projects SET root_path=?2, name=?3, kind='git', git_remote=?4, default_branch=?5 WHERE id=?1",
+            )
+            .bind(&existing.id)
+            .bind(root_path)
+            .bind(&new_name)
+            .bind(git_remote)
+            .bind(default_branch)
+            .execute(&mut *tx)
+            .await?;
+            target_id = existing.id;
+        } else if !candidates.is_empty() {
+            let mut sorted = candidates;
+            sorted.sort_by(|a, b| {
+                a.created_at
+                    .cmp(&b.created_at)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            let target = sorted.pop().expect("non-empty candidates");
+            merged_ids = sorted.into_iter().map(|p| p.id).collect();
+            let new_name = if target.name == default_project_name(&target.root_path) {
+                name.to_string()
+            } else {
+                target.name.clone()
+            };
+            sqlx::query(
+                "UPDATE projects SET root_path=?2, name=?3, kind='git', git_remote=?4, default_branch=?5 WHERE id=?1",
+            )
+            .bind(&target.id)
+            .bind(root_path)
+            .bind(&new_name)
+            .bind(git_remote)
+            .bind(default_branch)
+            .execute(&mut *tx)
+            .await?;
+            target_id = target.id;
+        } else {
+            target_id = new_project_id();
+            sqlx::query(
+                "INSERT INTO projects (id, host_id, root_path, name, kind, git_remote, default_branch, created_at, last_active_at, archived_at) VALUES (?1,?2,?3,?4,'git',?5,?6,?7,NULL,NULL)",
+            )
+            .bind(&target_id)
+            .bind(host_id)
+            .bind(root_path)
+            .bind(name)
+            .bind(git_remote)
+            .bind(default_branch)
+            .bind(&now_str)
+            .execute(&mut *tx)
+            .await?;
+        }
+    } else if let Some(existing) = exact {
+        // Folder ensure never downgrades a git project and never overwrites a user rename.
+        target_id = existing.id;
+    } else {
+        target_id = new_project_id();
+        sqlx::query(
+            "INSERT INTO projects (id, host_id, root_path, name, kind, git_remote, default_branch, created_at, last_active_at, archived_at) VALUES (?1,?2,?3,?4,'folder',NULL,NULL,?5,NULL,NULL)",
+        )
+        .bind(&target_id)
+        .bind(host_id)
+        .bind(root_path)
+        .bind(name)
+        .bind(&now_str)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    if !merged_ids.is_empty() {
+        sqlx::query("DROP TRIGGER IF EXISTS runs_project_id_immutable")
+            .execute(&mut *tx)
+            .await?;
+        for old_id in &merged_ids {
+            sqlx::query("UPDATE runs SET project_id=?1 WHERE project_id=?2")
+                .bind(&target_id)
+                .bind(old_id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM projects WHERE id=?1")
+                .bind(old_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query(IMMUTABLE_TRIGGER_SQL).execute(&mut *tx).await?;
+    }
+
+    let project = sqlx::query_as::<_, ProjectRow>(
+        "SELECT id, host_id, root_path, name, kind, git_remote, default_branch, created_at, last_active_at, archived_at FROM projects WHERE id=?1",
+    )
+    .bind(&target_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(project)
+}
+
+pub async fn rename_project(
+    pool: &Db,
+    project_id: &str,
+    name: &str,
+) -> anyhow::Result<Option<ProjectRow>> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("name is required");
+    }
+    if trimmed.chars().count() > 200 {
+        anyhow::bail!("name is too long");
+    }
+    if get_project(pool, project_id).await?.is_none() {
+        return Ok(None);
+    }
+    sqlx::query("UPDATE projects SET name=?2 WHERE id=?1")
+        .bind(project_id)
+        .bind(trimmed)
+        .execute(pool)
+        .await?;
+    get_project(pool, project_id).await
+}
+
+pub async fn archive_project(
+    pool: &Db,
+    project_id: &str,
+    archived: bool,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Option<ProjectRow>> {
+    if get_project(pool, project_id).await?.is_none() {
+        return Ok(None);
+    }
+    if archived {
+        let ts = now.to_rfc3339();
+        sqlx::query("UPDATE projects SET archived_at = COALESCE(archived_at, ?2) WHERE id=?1")
+            .bind(project_id)
+            .bind(&ts)
+            .execute(pool)
+            .await?;
+    } else {
+        sqlx::query("UPDATE projects SET archived_at = NULL WHERE id=?1")
+            .bind(project_id)
+            .execute(pool)
+            .await?;
+    }
+    get_project(pool, project_id).await
 }
 
 pub async fn insert_event(
@@ -198,16 +635,19 @@ VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
 pub async fn upsert_run_started(
     pool: &Db,
     run_id: &str,
+    project_id: &str,
     host_id: &str,
     tool: &str,
     opencode_session_id: Option<&str>,
     cwd: &str,
     started_at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
+    let started_str = started_at.to_rfc3339();
     sqlx::query(
         r#"
 INSERT INTO runs (
   id,
+  project_id,
   host_id,
   tool,
   opencode_session_id,
@@ -223,7 +663,7 @@ INSERT INTO runs (
   ended_at,
   exit_code
 )
-VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?6, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'running', ?7, ?7, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
 ON CONFLICT(id) DO UPDATE SET
   host_id=excluded.host_id,
   tool=excluded.tool,
@@ -242,13 +682,22 @@ ON CONFLICT(id) DO UPDATE SET
 "#,
     )
     .bind(run_id)
+    .bind(project_id)
     .bind(host_id)
     .bind(tool)
     .bind(opencode_session_id)
     .bind(cwd)
-    .bind(started_at.to_rfc3339())
+    .bind(&started_str)
     .execute(pool)
     .await?;
+    // Track activity on the run's authoritative project_id (never rebound on conflict).
+    let _ = sqlx::query(
+        "UPDATE projects SET last_active_at = CASE WHEN last_active_at IS NULL OR last_active_at < ?2 THEN ?2 ELSE last_active_at END WHERE id = (SELECT project_id FROM runs WHERE id=?1)",
+    )
+    .bind(run_id)
+    .bind(&started_str)
+    .execute(pool)
+    .await;
     Ok(())
 }
 
@@ -526,6 +975,7 @@ pub async fn host_last_seen_at(pool: &Db, host_id: &str) -> anyhow::Result<Optio
 pub struct RunRow {
     pub id: String,
     pub host_id: String,
+    pub project_id: String,
     pub tool: String,
     pub opencode_session_id: Option<String>,
     pub cwd: String,
@@ -547,6 +997,7 @@ pub async fn list_runs(pool: &Db) -> anyhow::Result<Vec<RunRow>> {
 SELECT
   id,
   host_id,
+  project_id,
   tool,
   opencode_session_id,
   cwd,
@@ -576,6 +1027,7 @@ pub async fn get_run(pool: &Db, run_id: &str) -> anyhow::Result<Option<RunRow>> 
 SELECT
   id,
   host_id,
+  project_id,
   tool,
   opencode_session_id,
   cwd,
@@ -607,6 +1059,7 @@ pub async fn list_recent_runs(pool: &Db, limit: i64) -> anyhow::Result<Vec<RunRo
 SELECT
   id,
   host_id,
+  project_id,
   tool,
   opencode_session_id,
   cwd,
@@ -704,4 +1157,441 @@ LIMIT ?4
     .fetch_all(pool)
     .await?;
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+
+    async fn legacy_db() -> Db {
+        let db = connect("sqlite::memory:").await.unwrap();
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS hosts (id TEXT PRIMARY KEY NOT NULL, name TEXT, token_hash TEXT NOT NULL, last_seen_at TEXT);",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            r#"
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY NOT NULL,
+  host_id TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  opencode_session_id TEXT,
+  cwd TEXT NOT NULL,
+  status TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  last_active_at TEXT,
+  pending_request_id TEXT,
+  pending_reason TEXT,
+  pending_prompt TEXT,
+  pending_op_tool TEXT,
+  pending_op_args_summary TEXT,
+  ended_at TEXT,
+  exit_code INTEGER
+);
+"#,
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, seq INTEGER, ts TEXT NOT NULL, type TEXT NOT NULL, stream TEXT, actor TEXT, input_id TEXT, text TEXT, text_redacted TEXT, text_sha256 TEXT, data_json TEXT);",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        for (id, host, cwd, started) in [
+            ("run-a", "host-1", "/work/repo", "2026-01-01T00:00:00Z"),
+            ("run-b", "host-1", "/work/repo", "2026-01-02T00:00:00Z"),
+            ("run-c", "host-2", "/work/repo", "2026-01-01T00:00:00Z"),
+            ("run-d", "host-1", "/work/repo/sub", "2026-01-03T00:00:00Z"),
+        ] {
+            sqlx::query(
+                "INSERT INTO runs (id, host_id, tool, opencode_session_id, cwd, status, started_at) VALUES (?1, ?2, 'opencode', NULL, ?3, 'exited', ?4)",
+            )
+            .bind(id)
+            .bind(host)
+            .bind(cwd)
+            .bind(started)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        db
+    }
+
+    #[tokio::test]
+    async fn project_migration_backfills_folder_projects_and_is_idempotent() {
+        let db = legacy_db().await;
+        init(&db).await.unwrap();
+
+        let first = list_projects(&db, None, true, None, 100).await.unwrap();
+        assert_eq!(first.len(), 3);
+        for item in &first {
+            assert_eq!(item.project.kind, "folder");
+            assert!(item.project.git_remote.is_none());
+        }
+
+        let a = get_run(&db, "run-a").await.unwrap().unwrap();
+        let b = get_run(&db, "run-b").await.unwrap().unwrap();
+        let c = get_run(&db, "run-c").await.unwrap().unwrap();
+        let d = get_run(&db, "run-d").await.unwrap().unwrap();
+        assert!(!a.project_id.is_empty());
+        assert_eq!(a.project_id, b.project_id);
+        assert_ne!(a.project_id, c.project_id);
+        assert_ne!(a.project_id, d.project_id);
+
+        let mut ids_first: Vec<String> = first.iter().map(|p| p.project.id.clone()).collect();
+        ids_first.sort();
+
+        init(&db).await.unwrap();
+        let second = list_projects(&db, None, true, None, 100).await.unwrap();
+        assert_eq!(second.len(), 3);
+        let mut ids_second: Vec<String> = second.iter().map(|p| p.project.id.clone()).collect();
+        ids_second.sort();
+        assert_eq!(ids_first, ids_second);
+
+        let duplicate = sqlx::query(
+            "INSERT INTO projects (id, host_id, root_path, name, kind, created_at) VALUES ('proj_dup', 'host-1', '/work/repo', 'dup', 'folder', '2026-01-01T00:00:00Z')",
+        )
+        .execute(&db)
+        .await;
+        assert!(
+            duplicate.is_err(),
+            "unique(host_id, root_path) must reject duplicates"
+        );
+
+        let notnull: i64 = sqlx::query_scalar(
+            "SELECT \"notnull\" FROM pragma_table_info('runs') WHERE name = 'project_id'",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(notnull, 1);
+
+        let err = sqlx::query("UPDATE runs SET project_id = 'proj_other' WHERE id = 'run-a'")
+            .execute(&db)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("immutable"));
+    }
+
+    #[tokio::test]
+    async fn project_upsert_is_idempotent_and_merges_folder_projects() {
+        let db = connect("sqlite::memory:").await.unwrap();
+        init(&db).await.unwrap();
+        let now = Utc::now();
+
+        let root_folder = upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/repo",
+            "repo",
+            "folder",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+        let sub_folder = upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/repo/sub",
+            "sub",
+            "folder",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+        let sibling = upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/repo2",
+            "repo2",
+            "folder",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+        upsert_run_started(
+            &db,
+            "run-sub",
+            &sub_folder.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/repo/sub",
+            now,
+        )
+        .await
+        .unwrap();
+
+        let merged = upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/repo",
+            "repo",
+            "git",
+            Some("https://example.com/repo.git"),
+            Some("main"),
+            now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(merged.id, root_folder.id);
+        assert_eq!(merged.kind, "git");
+        assert_eq!(
+            merged.git_remote.as_deref(),
+            Some("https://example.com/repo.git")
+        );
+        assert_eq!(merged.default_branch.as_deref(), Some("main"));
+        assert!(get_project(&db, &sub_folder.id).await.unwrap().is_none());
+        assert!(get_project(&db, &sibling.id).await.unwrap().is_some());
+        let run = get_run(&db, "run-sub").await.unwrap().unwrap();
+        assert_eq!(run.project_id, merged.id);
+
+        let again = upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/repo",
+            "host-suggested",
+            "git",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(again.id, merged.id);
+        assert_eq!(again.name, "repo");
+
+        // When no project exists at the git root yet, an existing nested folder
+        // project is promoted in place (same id) and keeps its run links.
+        let nested = upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/other/sub",
+            "sub",
+            "folder",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+        upsert_run_started(
+            &db,
+            "run-nested",
+            &nested.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/other/sub",
+            now,
+        )
+        .await
+        .unwrap();
+        let promoted = upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/other",
+            "other",
+            "git",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(promoted.id, nested.id);
+        assert_eq!(promoted.root_path, "/work/other");
+        assert_eq!(promoted.kind, "git");
+        let run_nested = get_run(&db, "run-nested").await.unwrap().unwrap();
+        assert_eq!(run_nested.project_id, promoted.id);
+
+        let err = sqlx::query("UPDATE runs SET project_id = 'x' WHERE id = 'run-sub'")
+            .execute(&db)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("immutable"));
+    }
+
+    #[tokio::test]
+    async fn run_started_conflict_keeps_project_id() {
+        let db = connect("sqlite::memory:").await.unwrap();
+        init(&db).await.unwrap();
+        let now = Utc::now();
+        let p1 =
+            upsert_project_from_resolved(&db, "host-1", "/work/a", "a", "folder", None, None, now)
+                .await
+                .unwrap();
+        let p2 =
+            upsert_project_from_resolved(&db, "host-1", "/work/b", "b", "folder", None, None, now)
+                .await
+                .unwrap();
+        upsert_run_started(
+            &db, "run-1", &p1.id, "host-1", "opencode", None, "/work/a", now,
+        )
+        .await
+        .unwrap();
+        upsert_run_started(
+            &db, "run-1", &p2.id, "host-1", "opencode", None, "/work/b", now,
+        )
+        .await
+        .unwrap();
+        let row = get_run(&db, "run-1").await.unwrap().unwrap();
+        assert_eq!(row.project_id, p1.id);
+    }
+
+    #[tokio::test]
+    async fn project_rename_archive_and_list_counts() {
+        let db = connect("sqlite::memory:").await.unwrap();
+        init(&db).await.unwrap();
+        let now = Utc::now();
+        let p1 = upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/repo",
+            "repo",
+            "git",
+            None,
+            Some("main"),
+            now,
+        )
+        .await
+        .unwrap();
+        let p2 = upsert_project_from_resolved(
+            &db,
+            "host-2",
+            "/work/repo",
+            "repo",
+            "git",
+            None,
+            Some("main"),
+            now,
+        )
+        .await
+        .unwrap();
+
+        let renamed = rename_project(&db, &p1.id, "  新名字  ")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(renamed.name, "新名字");
+        assert!(rename_project(&db, &p1.id, "  ").await.is_err());
+        assert!(
+            rename_project(&db, "proj_missing", "x")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        upsert_run_started(
+            &db,
+            "run-1",
+            &p1.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/repo",
+            now,
+        )
+        .await
+        .unwrap();
+        upsert_run_started(
+            &db,
+            "run-2",
+            &p1.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/repo",
+            now,
+        )
+        .await
+        .unwrap();
+        upsert_run_started(
+            &db,
+            "run-3",
+            &p1.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/repo",
+            now,
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE runs SET status = 'awaiting_approval' WHERE id = 'run-2'")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE runs SET status = 'exited' WHERE id = 'run-3'")
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let all = list_projects(&db, None, false, None, 200).await.unwrap();
+        assert_eq!(all.len(), 2);
+        let item = all.iter().find(|p| p.project.id == p1.id).unwrap();
+        assert_eq!(item.counts.total_runs, 3);
+        assert_eq!(item.counts.active_runs, 1);
+        assert_eq!(item.counts.awaiting_runs, 1);
+        assert_eq!(
+            list_projects(&db, Some("host-2"), false, None, 200)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            list_projects(&db, None, false, Some("新名字"), 200)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let archived = archive_project(&db, &p1.id, true, now)
+            .await
+            .unwrap()
+            .unwrap();
+        let first_ts = archived.archived_at.clone().unwrap();
+        let archived_again =
+            archive_project(&db, &p1.id, true, now + chrono::Duration::seconds(60))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            archived_again.archived_at.as_deref(),
+            Some(first_ts.as_str())
+        );
+        assert_eq!(
+            list_projects(&db, None, false, None, 200)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            list_projects(&db, None, true, None, 200)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        let unarchived = archive_project(&db, &p1.id, false, now)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(unarchived.archived_at.is_none());
+        assert_eq!(p2.host_id, "host-2");
+    }
 }

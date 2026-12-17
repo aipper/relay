@@ -315,3 +315,247 @@ pub fn bash_exec(
 
     Ok((stdout, stderr, exit_code, truncated))
 }
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct ResolvedProject {
+    pub root_path: String,
+    pub name: String,
+    pub kind: String,
+    pub git_remote: Option<String>,
+    pub default_branch: Option<String>,
+}
+
+fn project_name_for_root(path: &std::path::Path) -> String {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string())
+}
+
+fn git_stdout(dir: &std::path::Path, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if s.is_empty() { None } else { Some(s) }
+}
+
+/// Strip URL userinfo credentials and query/fragment from bespoke `git remote`
+/// URLs before they leave the host. SCP-like `git@host:path` remotes contain no
+/// secret userinfo and are returned trimmed as-is.
+pub fn sanitize_remote_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(idx) = trimmed.find("://") {
+        let scheme = &trimmed[..idx];
+        let rest = &trimmed[idx + 3..];
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, tail) = rest.split_at(end);
+        let host = authority
+            .rsplit_once('@')
+            .map(|(_, h)| h)
+            .unwrap_or(authority);
+        if host.is_empty() && scheme != "file" {
+            return None;
+        }
+        let mut tail = tail;
+        if let Some(cut) = tail.find(['?', '#']) {
+            tail = &tail[..cut];
+        }
+        return Some(format!("{scheme}://{host}{tail}"));
+    }
+    Some(trimmed.to_string())
+}
+
+/// Resolve a host-local path to its canonical project root. Inside a git
+/// repository the top-level worktree root is used (`git rev-parse
+/// --show-toplevel`); otherwise the canonical directory itself is returned as a
+/// folder project.
+pub fn resolve_project(path: &str) -> Result<ResolvedProject, (StatusCode, String)> {
+    let raw = path.trim();
+    if raw.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "missing path".into()));
+    }
+    let canonical = std::fs::canonicalize(raw)
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("bad project path: {e}")))?;
+    let md = std::fs::metadata(&canonical)
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("bad project path: {e}")))?;
+    if !md.is_dir() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "project path is not a directory".into(),
+        ));
+    }
+
+    let canonical_str = canonical.to_str().map(|s| s.to_string()).ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            "project path is not valid UTF-8".into(),
+        )
+    })?;
+
+    if let Some(top) = git_stdout(&canonical, &["rev-parse", "--show-toplevel"]) {
+        let top_path = std::path::PathBuf::from(top.trim());
+        let top_can = std::fs::canonicalize(&top_path).unwrap_or(top_path);
+        if let Some(root_path) = top_can.to_str().map(|s| s.to_string()) {
+            let name = project_name_for_root(&top_can);
+            let git_remote = git_stdout(&top_can, &["config", "--get", "remote.origin.url"])
+                .and_then(|s| sanitize_remote_url(&s));
+            let default_branch = git_stdout(
+                &top_can,
+                &[
+                    "symbolic-ref",
+                    "--quiet",
+                    "--short",
+                    "refs/remotes/origin/HEAD",
+                ],
+            )
+            .map(|s| s.strip_prefix("origin/").unwrap_or(&s).to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                git_stdout(&top_can, &["rev-parse", "--abbrev-ref", "HEAD"])
+                    .filter(|s| s != "HEAD" && !s.is_empty())
+            });
+            return Ok(ResolvedProject {
+                root_path,
+                name,
+                kind: "git".to_string(),
+                git_remote,
+                default_branch,
+            });
+        }
+    }
+
+    Ok(ResolvedProject {
+        root_path: canonical_str,
+        name: project_name_for_root(&canonical),
+        kind: "folder".to_string(),
+        git_remote: None,
+        default_branch: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn unique_temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "relay-project-{label}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn sanitize_remote_url_strips_userinfo_and_query() {
+        assert_eq!(
+            sanitize_remote_url("https://user:secret@example.com/org/repo.git"),
+            Some("https://example.com/org/repo.git".to_string())
+        );
+        assert_eq!(
+            sanitize_remote_url("https://example.com/repo.git?token=secret"),
+            Some("https://example.com/repo.git".to_string())
+        );
+        assert_eq!(
+            sanitize_remote_url("ssh://git@example.com/org/repo.git"),
+            Some("ssh://example.com/org/repo.git".to_string())
+        );
+        assert_eq!(
+            sanitize_remote_url("git@github.com:org/repo.git"),
+            Some("git@github.com:org/repo.git".to_string())
+        );
+        assert_eq!(sanitize_remote_url("  "), None);
+    }
+
+    #[test]
+    fn resolve_project_falls_back_to_folder_outside_git() {
+        let dir = unique_temp_dir("folder");
+        let sub = dir.join("nested");
+        std::fs::create_dir_all(&sub).expect("create nested");
+        let resolved = resolve_project(sub.to_str().expect("utf8")).expect("resolve folder");
+        assert_eq!(resolved.kind, "folder");
+        assert_eq!(
+            resolved.root_path,
+            std::fs::canonicalize(&sub).unwrap().to_string_lossy()
+        );
+        assert_eq!(resolved.name, "nested");
+        assert!(resolved.git_remote.is_none());
+        assert!(resolved.default_branch.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_project_uses_git_toplevel_from_subdir() {
+        if !has_cmd("git") {
+            return;
+        }
+        let dir = unique_temp_dir("git");
+        let sub = dir.join("nested");
+        std::fs::create_dir_all(&sub).expect("create nested");
+        let status = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args(["init", "-q"])
+            .status();
+        if !matches!(status, Ok(s) if s.success()) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        std::fs::write(dir.join("README.md"), "hello\n").expect("write readme");
+        let _ = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args(["config", "user.email", "test@example.com"])
+            .status();
+        let _ = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args(["config", "user.name", "Test"])
+            .status();
+        let _ = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args(["add", "."])
+            .status();
+        let _ = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args(["commit", "-m", "init"])
+            .status();
+
+        let resolved = resolve_project(sub.to_str().expect("utf8")).expect("resolve git");
+        let root_can = std::fs::canonicalize(&dir).expect("canonical root");
+        assert_eq!(resolved.kind, "git");
+        assert_eq!(resolved.root_path, root_can.to_string_lossy());
+        assert_eq!(resolved.name, project_name_for_root(&root_can));
+        assert!(resolved.git_remote.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_project_rejects_empty_missing_and_file_paths() {
+        assert!(resolve_project("  ").is_err());
+        let missing = std::env::temp_dir().join(format!(
+            "relay-project-missing-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        match resolve_project(missing.to_str().expect("utf8")) {
+            Err((StatusCode::BAD_REQUEST, _)) => {}
+            other => panic!("expected bad request, got {other:?}"),
+        }
+        let dir = unique_temp_dir("file");
+        let file = dir.join("file.txt");
+        std::fs::write(&file, "x").expect("write file");
+        match resolve_project(file.to_str().expect("utf8")) {
+            Err((StatusCode::BAD_REQUEST, msg)) => assert!(msg.contains("not a directory")),
+            other => panic!("expected not-a-directory error, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

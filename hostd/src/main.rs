@@ -265,7 +265,48 @@ async fn connect_and_run(
                 match msg {
                     tokio_tungstenite::tungstenite::Message::Text(text) => {
                         let Ok(env) = serde_json::from_str::<WsEnvelope>(&text) else { continue; };
-                        if env.r#type == "rpc.host.info" || env.r#type == "rpc.host.doctor" {
+                        if env.r#type == "rpc.projects.ensure" {
+                            let request_id = env.data.get("request_id").and_then(|v| v.as_str()).unwrap_or("");
+                            if request_id.is_empty() {
+                                continue;
+                            }
+                            let path = env.data.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let rpc_type = env.r#type.clone();
+                            let request_id_task = request_id.to_string();
+                            let out_tx_task = out_tx.clone();
+                            task_set.spawn(async move {
+                                let outcome = tokio::task::spawn_blocking(move || {
+                                    crate::fs_git::resolve_project(&path)
+                                })
+                                .await;
+                                let data = match outcome {
+                                    Ok(Ok(project)) => json!({
+                                        "request_id": request_id_task,
+                                        "ok": true,
+                                        "rpc_type": rpc_type,
+                                        "result": project,
+                                    }),
+                                    Ok(Err((_, msg))) => json!({
+                                        "request_id": request_id_task,
+                                        "ok": false,
+                                        "rpc_type": rpc_type,
+                                        "error": msg,
+                                    }),
+                                    Err(e) => json!({
+                                        "request_id": request_id_task,
+                                        "ok": false,
+                                        "rpc_type": rpc_type,
+                                        "error": format!("project resolve task failed: {e}"),
+                                    }),
+                                };
+                                let resp = WsEnvelope::new("rpc.response", data);
+                                if let Ok(text) = serde_json::to_string(&resp) {
+                                    let _ = out_tx_task
+                                        .send(tokio_tungstenite::tungstenite::Message::Text(text.into()))
+                                        .await;
+                                }
+                            });
+                        } else if env.r#type == "rpc.host.info" || env.r#type == "rpc.host.doctor" {
                             let request_id = env
                                 .data
                                 .get("request_id")
@@ -408,6 +449,7 @@ async fn connect_and_run(
                                 "log_path": cfg.log_path,
                                 "supported_rpc": [
                                     "rpc.run.start",
+                                    "rpc.projects.ensure",
                                     "rpc.fs.read",
                                     "rpc.fs.search",
                                     "rpc.fs.list",
@@ -762,7 +804,13 @@ async fn connect_and_run(
                                 .and_then(|v| v.as_str())
                                 .map(|s| s.to_string())
                                 .filter(|s| !s.trim().is_empty());
-                            let run_id = match rm.start_run(tool, cmd, cwd, model).await {
+                            let project_id = env
+                                .data
+                                .get("project_id")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty());
+                            let run_id = match rm.start_run(tool, cmd, cwd, model, project_id).await {
                                 Ok(id) => id,
                                 Err(err) => {
                                     let resp = WsEnvelope::new(

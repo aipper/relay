@@ -18,10 +18,10 @@
 
 ## 2. 后端：项目轴（卡 10，WEB-080）
 
-- [ ] 2.1 先改文档：`docs/protocol.md`（projects 模型、GET /projects、rpc.projects.ensure/rename/archive、rpc.run.start project_id）与 `docs/hostd-local-api.md`（ensure 解析规则）
-- [ ] 2.2 server：`server/src/db.rs` 新增 `projects` 表（唯一 `(host_id, root_path)`）、`runs.project_id NOT NULL` 迁移与存量回填；`GET /projects` 列表/筛选/计数；WS-RPC 幂等 upsert/rename/archive；`rpc.run.start` 绑定 project
-- [ ] 2.3 hostd：`rpc.projects.ensure {path}` 用 `git rev-parse --show-toplevel` 求根（非 git 回退 folder，返回 canonical root/name/kind/remote）；rename/archive/start 适配
-- [ ] 2.4 单测（迁移幂等/唯一键/不可改 project_id/解析回退/未知 host 报错）→ `cargo test -p relay-server -p relay-hostd`、`cargo clippy --all-targets --all-features`、`cargo fmt --check` 通过
+- [x] 2.1 先改文档：`docs/protocol.md`（projects 模型、GET /projects、rpc.projects.ensure/rename/archive、rpc.run.start project_id、run.started.project/project_id）与 `docs/hostd-local-api.md`（ensure 解析规则 + 本地 POST /projects/ensure）
+- [x] 2.2 server：`server/src/db.rs` 新增 `projects` 表（唯一 `(host_id, root_path)`）、`runs.project_id NOT NULL` 迁移与存量回填 + 不可改触发器；`GET /projects` 列表/筛选/计数；WS-RPC 幂等 upsert/rename/archive；`rpc.run.start` 绑定 project（显式 project_id 校验 host/归档/cwd；缺省由 hostd run.started.project upsert 补齐；未知/离线 host 回错）
+- [x] 2.3 hostd：`fs_git::resolve_project` 用 `git rev-parse --show-toplevel` 求根（非 git 回退 folder，canonical root/name/kind/remote/default_branch、remote URL 脱敏）；WS `rpc.projects.ensure` + 本地 `POST /projects/ensure`；capabilities 增补；`run.started` 全部路径携带 `project` 并在收到 server project_id 时回显；`rpc.run.start`/本地 `/runs` 适配
+- [x] 2.4 单测（迁移幂等/唯一键/不可改 project_id/合并重绑/解析回退/未知 host 报错/run.start 校验）→ `cargo test -p relay-server -p relay-hostd`（hostd 41 passed、server 20 passed）、`cargo clippy --all-targets --all-features`（exit 0）、`cargo fmt --check` 通过；记录见 `evidence/backend-projects-2026-12-17.md`
 
 ## 3. 前端：审批决策面 + 品牌搜索去重 + 项目轴（卡 4/7/10）
 

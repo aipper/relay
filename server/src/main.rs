@@ -326,6 +326,44 @@ async fn http_list_recent_sessions(
     }
 }
 
+#[derive(Deserialize)]
+struct ProjectsQuery {
+    #[serde(default)]
+    host_id: Option<String>,
+    #[serde(default)]
+    include_archived: Option<bool>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+async fn http_list_projects(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ProjectsQuery>,
+) -> impl IntoResponse {
+    let Some(token) = bearer_token(&headers) else {
+        return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
+    };
+    if validate_jwt(&state, &token).is_err() {
+        return (StatusCode::UNAUTHORIZED, "invalid token").into_response();
+    }
+    let limit = q.limit.unwrap_or(200);
+    match db::list_projects(
+        &state.db,
+        q.host_id.as_deref(),
+        q.include_archived.unwrap_or(false),
+        q.q.as_deref(),
+        limit,
+    )
+    .await
+    {
+        Ok(rows) => Json(rows).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+    }
+}
+
 async fn http_get_session(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -781,6 +819,289 @@ fn output_visible(subscribed_runs: &HashMap<String, bool>, env: &WsEnvelope) -> 
     *include_output
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct HostProjectDescriptor {
+    root_path: String,
+    name: String,
+    kind: String,
+    #[serde(default)]
+    git_remote: Option<String>,
+    #[serde(default)]
+    default_branch: Option<String>,
+}
+
+impl HostProjectDescriptor {
+    fn normalized(mut self) -> anyhow::Result<Self> {
+        self.root_path = self.root_path.trim().to_string();
+        self.name = self.name.trim().to_string();
+        self.kind = self.kind.trim().to_string();
+        self.git_remote = self
+            .git_remote
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self.default_branch = self
+            .default_branch
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if self.root_path.is_empty() {
+            anyhow::bail!("missing root_path");
+        }
+        if self.name.is_empty() {
+            anyhow::bail!("missing project name");
+        }
+        if self.kind != "git" && self.kind != "folder" {
+            anyhow::bail!("invalid project kind: {}", self.kind);
+        }
+        Ok(self)
+    }
+}
+
+fn check_host_rpc_target(host_id: Option<&str>, connected: bool) -> Result<String, String> {
+    let Some(host_id) = host_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Err("missing host_id".to_string());
+    };
+    if !connected {
+        return Err(format!("host not connected: {host_id}"));
+    }
+    Ok(host_id.to_string())
+}
+
+async fn prepare_run_start_data(
+    db: &db::Db,
+    host_id: &str,
+    data: &mut JsonValue,
+) -> anyhow::Result<()> {
+    let request_id = data
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if request_id.is_empty() {
+        anyhow::bail!("missing request_id");
+    }
+    let project_id = data
+        .get("project_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let Some(project_id) = project_id else {
+        return Ok(());
+    };
+    let project = db::get_project(db, &project_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("unknown project_id: {project_id}"))?;
+    if project.host_id != host_id {
+        anyhow::bail!("project {project_id} belongs to host {}", project.host_id);
+    }
+    if project.archived_at.is_some() {
+        anyhow::bail!("project {project_id} is archived");
+    }
+    let cwd_in = data
+        .get("cwd")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let cwd = match cwd_in {
+        None => project.root_path.clone(),
+        Some(raw) => {
+            let cwd_path = std::path::Path::new(raw);
+            if !cwd_path.is_absolute() {
+                anyhow::bail!("cwd must be an absolute path when project_id is set");
+            }
+            if !cwd_path.starts_with(std::path::Path::new(&project.root_path)) {
+                anyhow::bail!("cwd is outside project root_path");
+            }
+            raw.to_string()
+        }
+    };
+    let Some(obj) = data.as_object_mut() else {
+        anyhow::bail!("invalid rpc data");
+    };
+    obj.insert("cwd".to_string(), JsonValue::String(cwd));
+    obj.insert("project_id".to_string(), JsonValue::String(project.id));
+    Ok(())
+}
+
+async fn resolve_run_project_id(
+    state: &AppState,
+    host_id: &str,
+    data: &JsonValue,
+    ts: chrono::DateTime<Utc>,
+) -> anyhow::Result<String> {
+    if let Some(project_id) = data
+        .get("project_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let project = db::get_project(&state.db, project_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("unknown project_id: {project_id}"))?;
+        if project.host_id != host_id {
+            anyhow::bail!("project {project_id} belongs to host {}", project.host_id);
+        }
+        return Ok(project.id);
+    }
+    if let Some(raw_project) = data.get("project") {
+        let descriptor = serde_json::from_value::<HostProjectDescriptor>(raw_project.clone())
+            .map_err(|e| anyhow::anyhow!("invalid project descriptor: {e}"))?
+            .normalized()?;
+        let project = db::upsert_project_from_resolved(
+            &state.db,
+            host_id,
+            &descriptor.root_path,
+            &descriptor.name,
+            &descriptor.kind,
+            descriptor.git_remote.as_deref(),
+            descriptor.default_branch.as_deref(),
+            ts,
+        )
+        .await?;
+        return Ok(project.id);
+    }
+    anyhow::bail!("run.started missing project binding (project_id or project descriptor)")
+}
+
+async fn attach_project_to_ensure_response(
+    state: &AppState,
+    host_id: &str,
+    env: &mut WsEnvelope,
+) -> anyhow::Result<()> {
+    if env.r#type != "rpc.response" {
+        return Ok(());
+    }
+    let Some(obj) = env.data.as_object() else {
+        return Ok(());
+    };
+    if obj.get("rpc_type").and_then(|v| v.as_str()) != Some("rpc.projects.ensure") {
+        return Ok(());
+    }
+    if obj.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        return Ok(());
+    }
+    let request_id = obj.get("request_id").cloned().unwrap_or(JsonValue::Null);
+    let result = obj.get("result").cloned().unwrap_or(JsonValue::Null);
+    let descriptor = serde_json::from_value::<HostProjectDescriptor>(result)
+        .map_err(|e| anyhow::anyhow!("invalid project ensure result: {e}"))?
+        .normalized()?;
+    let project = db::upsert_project_from_resolved(
+        &state.db,
+        host_id,
+        &descriptor.root_path,
+        &descriptor.name,
+        &descriptor.kind,
+        descriptor.git_remote.as_deref(),
+        descriptor.default_branch.as_deref(),
+        env.ts,
+    )
+    .await?;
+    let project_json = serde_json::to_value(&project)?;
+    let project_id = project.id.clone();
+    env.data = serde_json::json!({
+        "request_id": request_id,
+        "ok": true,
+        "rpc_type": "rpc.projects.ensure",
+        "result": {
+            "root_path": project.root_path,
+            "name": project.name,
+            "kind": project.kind,
+            "git_remote": project.git_remote,
+            "default_branch": project.default_branch,
+            "project_id": project_id,
+            "project": project_json,
+        }
+    });
+    Ok(())
+}
+
+async fn handle_server_project_rpc(state: &AppState, env: &WsEnvelope) -> WsEnvelope {
+    let rpc_type = env.r#type.clone();
+    let request_id = env
+        .data
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let outcome: anyhow::Result<JsonValue> = async {
+        if request_id.is_empty() {
+            anyhow::bail!("missing request_id");
+        }
+        let project_id = env
+            .data
+            .get("project_id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("missing project_id"))?;
+        if rpc_type == "rpc.projects.rename" {
+            let name = env.data.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let Some(project) = db::rename_project(&state.db, project_id, name).await? else {
+                anyhow::bail!("unknown project_id: {project_id}");
+            };
+            Ok(serde_json::json!({ "project": project }))
+        } else {
+            let archived = env
+                .data
+                .get("archived")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let Some(project) =
+                db::archive_project(&state.db, project_id, archived, Utc::now()).await?
+            else {
+                anyhow::bail!("unknown project_id: {project_id}");
+            };
+            Ok(serde_json::json!({ "project": project }))
+        }
+    }
+    .await;
+    match outcome {
+        Ok(result) => WsEnvelope::new(
+            "rpc.response",
+            serde_json::json!({
+                "request_id": request_id,
+                "ok": true,
+                "rpc_type": rpc_type,
+                "result": result,
+            }),
+        ),
+        Err(err) => WsEnvelope::new(
+            "rpc.response",
+            serde_json::json!({
+                "request_id": request_id,
+                "ok": false,
+                "rpc_type": rpc_type,
+                "error": format!("{err:#}"),
+            }),
+        ),
+    }
+}
+
+async fn send_envelope(socket: &mut WebSocket, env: &WsEnvelope) {
+    if let Ok(payload) = serde_json::to_string(env) {
+        let _ = socket.send(Message::Text(payload)).await;
+    }
+}
+
+async fn send_direct_rpc_error(
+    socket: &mut WebSocket,
+    request_id: &str,
+    rpc_type: &str,
+    error: &str,
+) {
+    let env = WsEnvelope::new(
+        "rpc.response",
+        serde_json::json!({
+            "request_id": request_id,
+            "ok": false,
+            "rpc_type": rpc_type,
+            "error": error,
+        }),
+    );
+    send_envelope(socket, &env).await;
+}
+
 async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
     let mut rx = state.app_tx.subscribe();
     let mut subscribed_runs: HashMap<String, bool> = HashMap::new();
@@ -898,26 +1219,74 @@ async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
                             }
                             continue;
                         }
-
-                        let (host_id, run_id) = if env.r#type == "rpc.run.start"
-                            || env.r#type == "rpc.host.info"
-                            || env.r#type == "rpc.host.doctor"
-                            || env.r#type == "rpc.host.capabilities"
-                            || env.r#type == "rpc.host.logs.tail"
-                            || env.r#type == "rpc.host.set_default_model"
+                        if env.r#type == "rpc.projects.rename"
+                            || env.r#type == "rpc.projects.archive"
                         {
-                            let host_id =
-                                env.data.get("host_id").and_then(|v| v.as_str()).map(|s| s.to_string());
-                            let Some(host_id) = host_id else { continue; };
-                            (host_id, None)
+                            let resp = handle_server_project_rpc(&state, &env).await;
+                            send_envelope(&mut socket, &resp).await;
+                            continue;
+                        }
+
+                        let is_host_level = matches!(
+                            env.r#type.as_str(),
+                            "rpc.run.start"
+                                | "rpc.projects.ensure"
+                                | "rpc.host.info"
+                                | "rpc.host.doctor"
+                                | "rpc.host.capabilities"
+                                | "rpc.host.logs.tail"
+                                | "rpc.host.set_default_model"
+                        );
+                        let (host_id, run_id, routed_data) = if is_host_level {
+                            let request_id = env
+                                .data
+                                .get("request_id")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .unwrap_or("")
+                                .to_string();
+                            let raw_host_id = env.data.get("host_id").and_then(|v| v.as_str());
+                            let connected = match raw_host_id.map(str::trim).filter(|s| !s.is_empty()) {
+                                Some(h) => state.hosts_tx.read().await.contains_key(h),
+                                None => false,
+                            };
+                            let host_id = match check_host_rpc_target(raw_host_id, connected) {
+                                Ok(h) => h,
+                                Err(err) => {
+                                    send_direct_rpc_error(
+                                        &mut socket,
+                                        &request_id,
+                                        &env.r#type,
+                                        &err,
+                                    )
+                                    .await;
+                                    continue;
+                                }
+                            };
+                            let mut data = env.data.clone();
+                            if env.r#type == "rpc.run.start" {
+                                if let Err(err) =
+                                    prepare_run_start_data(&state.db, &host_id, &mut data).await
+                                {
+                                    send_direct_rpc_error(
+                                        &mut socket,
+                                        &request_id,
+                                        &env.r#type,
+                                        &format!("{err:#}"),
+                                    )
+                                    .await;
+                                    continue;
+                                }
+                            }
+                            (host_id, None, data)
                         } else {
                             let Some(run_id) = env.run_id.clone() else { continue; };
                             let host_id = resolve_host_id_for_run(&state, &run_id).await;
                             let Some(host_id) = host_id else { continue; };
-                            (host_id, Some(run_id))
+                            (host_id, Some(run_id), env.data.clone())
                         };
 
-                            let mut cmd = WsEnvelope::new(env.r#type.clone(), env.data.clone());
+                            let mut cmd = WsEnvelope::new(env.r#type.clone(), routed_data);
                             cmd.host_id = Some(host_id.clone());
                             cmd.run_id = run_id;
 
@@ -1036,7 +1405,7 @@ ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at
     while let Some(Ok(msg)) = ws_receiver.next().await {
         match msg {
             Message::Text(text) => {
-                let Ok(env) = serde_json::from_str::<WsEnvelope>(&text) else {
+                let Ok(mut env) = serde_json::from_str::<WsEnvelope>(&text) else {
                     continue;
                 };
                 if env.r#type == "run.send_input" {
@@ -1053,6 +1422,33 @@ ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at
                 }
                 let run_id = env.run_id.clone().unwrap_or_else(|| "unknown".into());
                 let seq = env.seq;
+
+                if env.r#type == "rpc.response" {
+                    if let Err(err) =
+                        attach_project_to_ensure_response(&state, &host_id, &mut env).await
+                    {
+                        if env.data.get("rpc_type").and_then(|v| v.as_str())
+                            == Some("rpc.projects.ensure")
+                        {
+                            let request_id = env
+                                .data
+                                .get("request_id")
+                                .cloned()
+                                .unwrap_or(JsonValue::Null);
+                            env.data = serde_json::json!({
+                                "request_id": request_id,
+                                "ok": false,
+                                "rpc_type": "rpc.projects.ensure",
+                                "error": format!("{err:#}"),
+                            });
+                        } else {
+                            tracing::warn!(
+                                error = %format!("{err:#}"),
+                                "project ensure response handling failed"
+                            );
+                        }
+                    }
+                }
 
                 // Keep an always-fresh run_id -> host_id mapping so app-side inputs can be routed
                 // even after a relay-server restart (mapping is in-memory only).
@@ -1074,16 +1470,29 @@ ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at
                         .map(str::trim)
                         .filter(|s| !s.is_empty());
                     let cwd = env.data.get("cwd").and_then(|v| v.as_str()).unwrap_or(".");
-                    let _ = db::upsert_run_started(
-                        &state.db,
-                        &run_id,
-                        &host_id,
-                        tool,
-                        opencode_session_id,
-                        cwd,
-                        env.ts,
-                    )
-                    .await;
+                    match resolve_run_project_id(&state, &host_id, &env.data, env.ts).await {
+                        Ok(project_id) => {
+                            let _ = db::upsert_run_started(
+                                &state.db,
+                                &run_id,
+                                &project_id,
+                                &host_id,
+                                tool,
+                                opencode_session_id,
+                                cwd,
+                                env.ts,
+                            )
+                            .await;
+                        }
+                        Err(err) => {
+                            tracing::error!(
+                                run_id = %run_id,
+                                host_id = %host_id,
+                                error = %format!("{err:#}"),
+                                "run.started missing valid project binding; run not persisted"
+                            );
+                        }
+                    }
                 } else if env.r#type == "run.awaiting_input" {
                     let has_request_id = env
                         .data
@@ -1543,6 +1952,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/runs", get(http_list_runs))
         .route("/sessions", get(http_list_sessions))
         .route("/sessions/recent", get(http_list_recent_sessions))
+        .route("/projects", get(http_list_projects))
         .route("/hosts", get(http_list_hosts))
         .route("/server/logs/tail", get(http_server_logs_tail))
         .route("/runs/:run_id/messages", get(http_list_messages))
@@ -1732,9 +2142,30 @@ mod tests {
         let db = db::connect("sqlite::memory:").await.unwrap();
         db::init(&db).await.unwrap();
         let ts = Utc::now();
-        db::upsert_run_started(&db, "run-1", "host-1", "opencode", None, ".", ts)
-            .await
-            .unwrap();
+        let project = db::upsert_project_from_resolved(
+            &db,
+            "host-1",
+            ".",
+            "workspace",
+            "folder",
+            None,
+            None,
+            ts,
+        )
+        .await
+        .unwrap();
+        db::upsert_run_started(
+            &db,
+            "run-1",
+            &project.id,
+            "host-1",
+            "opencode",
+            None,
+            ".",
+            ts,
+        )
+        .await
+        .unwrap();
         let n = db::mark_stale_runs_for_host(&db, "host-1").await.unwrap();
         assert_eq!(n, 1);
         let row = db::get_run(&db, "run-1").await.unwrap().unwrap();
@@ -1757,6 +2188,7 @@ mod tests {
         db::RunRow {
             id: id.to_string(),
             host_id: host.to_string(),
+            project_id: "proj-test".to_string(),
             tool: "opencode".to_string(),
             opencode_session_id: None,
             cwd: ".".to_string(),
@@ -1777,5 +2209,153 @@ mod tests {
         let mut row = running_test_row(id, host);
         row.status = "stale".to_string();
         row
+    }
+    #[test]
+    fn unknown_host_reports_error() {
+        assert_eq!(
+            check_host_rpc_target(None, true).unwrap_err(),
+            "missing host_id"
+        );
+        let err = check_host_rpc_target(Some("ghost-host"), false).unwrap_err();
+        assert!(err.contains("host not connected"));
+        assert!(err.contains("ghost-host"));
+        assert!(check_host_rpc_target(Some("host-1"), true).is_ok());
+    }
+
+    #[tokio::test]
+    async fn run_start_validates_project_binding_and_cwd() {
+        let db = db::connect("sqlite::memory:").await.unwrap();
+        db::init(&db).await.unwrap();
+        let ts = Utc::now();
+        let project = db::upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/repo",
+            "repo",
+            "git",
+            None,
+            Some("main"),
+            ts,
+        )
+        .await
+        .unwrap();
+
+        let mut data = serde_json::json!({
+            "request_id": "req-1",
+            "host_id": "host-1",
+            "project_id": project.id,
+            "tool": "opencode",
+            "cmd": "opencode",
+            "cwd": null
+        });
+        prepare_run_start_data(&db, "host-1", &mut data)
+            .await
+            .unwrap();
+        assert_eq!(data.get("cwd").and_then(|v| v.as_str()), Some("/work/repo"));
+
+        let mut sub = serde_json::json!({
+            "request_id": "req-2",
+            "host_id": "host-1",
+            "project_id": project.id,
+            "cwd": "/work/repo/sub/dir"
+        });
+        prepare_run_start_data(&db, "host-1", &mut sub)
+            .await
+            .unwrap();
+        assert_eq!(
+            sub.get("cwd").and_then(|v| v.as_str()),
+            Some("/work/repo/sub/dir")
+        );
+
+        let mut outside = serde_json::json!({
+            "request_id": "req-3",
+            "project_id": project.id,
+            "cwd": "/work/other"
+        });
+        let err = prepare_run_start_data(&db, "host-1", &mut outside)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("outside project root_path"));
+
+        let mut rel = serde_json::json!({
+            "request_id": "req-4",
+            "project_id": project.id,
+            "cwd": "sub"
+        });
+        let err = prepare_run_start_data(&db, "host-1", &mut rel)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("absolute"));
+
+        let mut wrong_host = serde_json::json!({
+            "request_id": "req-5",
+            "project_id": project.id
+        });
+        let err = prepare_run_start_data(&db, "host-2", &mut wrong_host)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("belongs to host"));
+
+        let mut unknown = serde_json::json!({
+            "request_id": "req-6",
+            "project_id": "proj_missing"
+        });
+        let err = prepare_run_start_data(&db, "host-1", &mut unknown)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("unknown project_id"));
+
+        let _ = db::archive_project(&db, &project.id, true, ts)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut archived_req = serde_json::json!({
+            "request_id": "req-7",
+            "project_id": project.id
+        });
+        let err = prepare_run_start_data(&db, "host-1", &mut archived_req)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("archived"));
+    }
+
+    #[test]
+    fn project_descriptor_rejects_invalid_fields() {
+        assert!(
+            HostProjectDescriptor {
+                root_path: " ".into(),
+                name: "repo".into(),
+                kind: "git".into(),
+                git_remote: None,
+                default_branch: None,
+            }
+            .normalized()
+            .is_err()
+        );
+        assert!(
+            HostProjectDescriptor {
+                root_path: "/work/repo".into(),
+                name: "repo".into(),
+                kind: "svn".into(),
+                git_remote: None,
+                default_branch: None,
+            }
+            .normalized()
+            .is_err()
+        );
+        let ok = HostProjectDescriptor {
+            root_path: " /work/repo ".into(),
+            name: " repo ".into(),
+            kind: " git ".into(),
+            git_remote: Some("  ".into()),
+            default_branch: Some(" main ".into()),
+        }
+        .normalized()
+        .unwrap();
+        assert_eq!(ok.root_path, "/work/repo");
+        assert_eq!(ok.name, "repo");
+        assert_eq!(ok.kind, "git");
+        assert!(ok.git_remote.is_none());
+        assert_eq!(ok.default_branch.as_deref(), Some("main"));
     }
 }

@@ -12,6 +12,8 @@ This document defines the minimal wire protocol between:
 - `opencode_session_id`: optional OpenCode-native session identifier (stable across continued/forked OpenCode runs)
 - `seq`: monotonically increasing per `run_id` event sequence
 - `input_id`: client-generated UUID to make inputs idempotent
+- `project_id`: unique project identifier (server-issued `proj_...`, scoped globally)
+- `request_id`: client-generated UUID identifying an RPC request/response pair
 
 ## Event Envelope
 
@@ -65,6 +67,8 @@ Notes:
   - `runner_mode`: `tui | structured` (best-effort; used by some tools like Codex)
   - `mcp_args`: array of strings (when `runner_mode=structured`, the tool-specific server args)
   - `opencode_session_id`: OpenCode-native session identifier when already known at run start; may be `null` initially and arrive later via `run.metadata`
+  - `project_id`: server-bound project id, echoed by hostd when the server injected a validated `project_id` into `rpc.run.start`
+  - `project`: host-resolved project descriptor `{ root_path, name, kind, git_remote, default_branch }` (same shape as `rpc.projects.ensure` result); present on every run start emitted by hostd. The server persists/upserts the project by `(host_id, root_path)` and binds the run to it when `project_id` was not supplied.
 
 ### `run.metadata`
 
@@ -305,6 +309,7 @@ Start a new run on a specific host. This RPC does **not** require `run_id` in th
 - `cmd`: command to run (string, executed via `bash -lc`)
 - `cwd`: optional working directory on the host (string or null)
 - `model`: optional per-run model override (currently used by `opencode` structured runs)
+- `project_id`: optional server-validated project binding (WEB-080). When present, the server requires the project to exist, belong to `host_id`, and not be archived; `cwd` defaults to the project's `root_path` and, if provided, must be an absolute directory inside `root_path` (may be a subdirectory). When omitted, hostd resolves the project from `cwd` with the same rules as `rpc.projects.ensure` and reports the descriptor in `run.started.project`; the server persists/binds it when the run is recorded. The server never infers a project from cwd string matching on its own.
 
 Response:
 
@@ -416,6 +421,101 @@ Stop a run with an explicit ack response (request/response style).
 - `request_id`: UUID
 - `signal`: `int | term | kill` (default `term`; `int` ≈ Ctrl+C)
 - `actor`: `web | cli | system` (optional)
+
+## Projects (M7 / WEB-080)
+
+Projects are explicit workspace entities owned by one host. The same repository path on two different hosts is two independent projects. Runtime code binds runs through `project_id`; it never derives a project by comparing cwd strings.
+
+### Data model (`projects` table, server-side)
+
+- `id`: server-issued primary key (`proj_...`)
+- `host_id`: owning host machine id
+- `root_path`: canonical host-local root path; unique together with `host_id` (`UNIQUE(host_id, root_path)`)
+- `name`: display name (defaults to the basename of `root_path`; user-renamable via `rpc.projects.rename`)
+- `kind`: `git | folder`
+- `git_remote`: sanitized `origin` remote URL when `kind=git` (URL userinfo/credentials stripped; null for folders / no remote)
+- `default_branch`: best-effort default branch name when `kind=git` (null otherwise)
+- `created_at`, `last_active_at`, `archived_at`: RFC 3339 timestamps; `archived_at=null` means active
+
+`runs.project_id` is `NOT NULL` and immutable after creation. `runs.cwd` records the actual working directory of the run and may be a subdirectory of the project's `root_path`. One-time migration of pre-project databases creates a `folder` project per existing `(host_id, cwd)` pair and backfills `project_id`. A hostd `ensure` for a git root may upgrade/merge those folder projects into the git project in one transaction (rebinding run associations inside the migration/merge transaction); runtime updates may never change `runs.project_id`.
+
+### `GET /projects` (Bearer auth)
+
+Query parameters (all optional):
+
+- `host_id`: filter to one host
+- `include_archived`: `true` includes archived projects (default `false`; archived projects are hidden)
+- `q`: case-insensitive substring filter over `name`, `root_path`, and `git_remote`
+- `limit`: max rows (default 200, clamped 1..500)
+
+Returns a bare JSON array sorted by most recent activity (`COALESCE(last_active_at, created_at)` descending, then `name` ascending). Each item is a project row with a nested `counts` object:
+
+```json
+{
+  "id": "proj_...",
+  "host_id": "host_...",
+  "root_path": "/home/me/repo",
+  "name": "repo",
+  "kind": "git",
+  "git_remote": "https://github.com/example/repo.git",
+  "default_branch": "main",
+  "created_at": "2026-01-01T00:00:00Z",
+  "last_active_at": "2026-01-02T00:00:00Z",
+  "archived_at": null,
+  "counts": { "total_runs": 3, "active_runs": 1, "awaiting_runs": 1 }
+}
+```
+
+`total_runs` counts all runs bound to the project; `active_runs` counts `status='running'`; `awaiting_runs` counts `awaiting_input` + `awaiting_approval`.
+
+### `rpc.projects.ensure` (web/cli → server → hostd)
+
+Host-level RPC (no `run_id` in the envelope). `data`:
+
+- `request_id`: UUID
+- `host_id`: target host machine id (must be connected; the server returns an error response for unknown/offline hosts instead of dropping the request)
+- `path`: host-local path inside the wanted project (a subdirectory resolves to its project root)
+
+hostd canonicalizes `path` and resolves the project root per the rules in `docs/hostd-local-api.md` (`git rev-parse --show-toplevel` when inside a git repository, otherwise folder fallback), returning:
+
+```json
+{
+  "request_id": "...",
+  "ok": true,
+  "rpc_type": "rpc.projects.ensure",
+  "result": {
+    "root_path": "/home/me/repo",
+    "name": "repo",
+    "kind": "git",
+    "git_remote": "https://github.com/example/repo.git",
+    "default_branch": "main",
+    "project_id": "proj_...",
+    "project": { "...full project row including counts omitted..." }
+  }
+}
+```
+
+The server intercepts hostd's successful result and upserts the project idempotently by `(host_id, root_path)`, then injects `project_id` and `project` into `result` before forwarding the `rpc.response` to the requesting app. When a `git` resolution's `root_path` differs from existing `folder` projects on the same host that lie at that root or inside it, the server upgrades/merges those rows into one git project in a single transaction, preserving a custom project name unless it matched the basename of the old root, and rebinding the runs of merged folder projects. Re-running `ensure` for the same `(host_id, root_path)` is idempotent and returns the same `project_id`.
+
+### `rpc.projects.rename` (web/cli → server)
+
+Server-handled WS-RPC (does not require the host to be online). `data`:
+
+- `request_id`: UUID
+- `project_id`: project to rename
+- `name`: non-empty trimmed display name (≤ 200 characters)
+
+Response `result` contains `{ "project": { ...full project row... } }`. Unknown `project_id` or blank/too-long names return `ok=false` with an error. Rename never touches runs and is idempotent.
+
+### `rpc.projects.archive` (web/cli → server)
+
+Server-handled WS-RPC (does not require the host to be online). `data`:
+
+- `request_id`: UUID
+- `project_id`: project to archive/unarchive
+- `archived`: optional boolean (default `true`)
+
+Archiving sets `archived_at` to the current time only if it was previously null (idempotent: re-archiving keeps the original timestamp); `archived: false` clears `archived_at`. Response `result` contains `{ "project": { ...full project row... } }`. Archived projects keep all runs/events; starting a new run with an archived `project_id` is rejected.
 
 ## Messages API (M5)
 

@@ -51,6 +51,19 @@ pub struct StartRunResponse {
 }
 
 #[derive(Deserialize)]
+pub struct EnsureProjectRequest {
+    pub path: String,
+}
+
+async fn projects_ensure(
+    Json(req): Json<EnsureProjectRequest>,
+) -> Result<Json<fs_git::ResolvedProject>, (StatusCode, String)> {
+    tokio::task::spawn_blocking(move || fs_git::resolve_project(&req.path))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map(Json)
+}
+#[derive(Deserialize)]
 pub struct InputRequest {
     pub input_id: String,
     pub text: String,
@@ -116,7 +129,7 @@ async fn start_run(
     };
     let run_id = state
         .rm
-        .start_run(req.tool, cmd, req.cwd, req.model)
+        .start_run(req.tool, cmd, req.cwd, req.model, None)
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     Ok(Json(StartRunResponse { run_id }))
@@ -1127,5 +1140,6 @@ pub fn router(state: Arc<LocalState>) -> Router {
         .route("/runs/:run_id/git/diff", get(git_diff))
         .route("/runs/:run_id/bash", post(bash_run))
         .route("/opencode/default_model", post(set_default_model))
+        .route("/projects/ensure", post(projects_ensure))
         .with_state(state)
 }
