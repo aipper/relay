@@ -35,6 +35,9 @@
 
   // Chat state
   export let uiBlocks: any[] = [];
+  export let hasOlderMessages: boolean = false;
+  export let loadingEarlierMessages: boolean = false;
+  export let onLoadEarlierMessages: () => void | Promise<void> = () => {};
   export let renderMarkdownBasic: (src: string) => string = () => "";
   export let formatAbsTime: (ts: string) => string = () => "";
   export let copyText: (text: string) => void | Promise<void> = () => {};
@@ -282,6 +285,9 @@
        {selectedRunId}
        {selectedOutput}
        {tailLines}
+       hasOlderMessages={hasOlderMessages}
+       loadingEarlierMessages={loadingEarlierMessages}
+       onLoadEarlierMessages={onLoadEarlierMessages}
        onSendMessage={onSendChatInput}
        onSwitchToOutputTab={onSwitchToOutputTabAction}
      />
@@ -732,9 +738,6 @@
 
   @media (max-width: 767px) {
     /* Slim mobile chat: header + messages + composer only. */
-    .detail-actions .m-hide {
-      display: none !important;
-    }
     /* Single compact mobile action row: hide continue + bottom duplicate bar,
        keep only back/interrupt/stop in .detail-actions (sticky top). */
     .detail-actions .btn-continue,

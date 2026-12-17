@@ -12,12 +12,14 @@ import {
   uid, compareTsDesc,
   buildProjectGroups,
 } from "./utils";
-import { reduceToBlocks } from "../blocks/reduce";
+import { reduceToBlocksIncremental, type ReduceCache } from "../blocks/reduce";
 import type { UiBlock } from "../blocks/types";
 
 const START_CWD_STORAGE_KEY = "relay.startCwdByHost.v1";
 const PROJECT_COLLAPSED_STORAGE_KEY = "relay.projectCollapsed.v1";
 const DEFAULT_SESSION_LIMIT = 200;
+const MESSAGE_PAGE_SIZE = 200;
+const MAX_LOADED_MESSAGES_PER_RUN = 5000;
 
 class RelayStore {
   defaultApiBaseUrl = $state(inferDefaultApiBaseUrl());
@@ -37,7 +39,9 @@ class RelayStore {
   runs = $state<RunRow[]>([]);
   hosts = $state<HostInfo[]>([]);
   selectedRunId = $state("");
-  messagesByRun = $state<Record<string, ChatMessage[]>>({});
+  messagesByRun = $state.raw<Record<string, ChatMessage[]>>({});
+  hasOlderMessagesByRun = $state<Record<string, boolean>>({});
+  loadingEarlierByRun = $state<Record<string, boolean>>({});
   awaitingByRun = $state<Record<string, any | undefined>>({});
   outputByRun = $state<Record<string, string>>({});
   runReadyByRun = $state<Record<string, boolean>>({});
@@ -121,18 +125,27 @@ class RelayStore {
   outputSearchInputEl: HTMLInputElement | null = $state(null);
   #recentSessions: RunRow[] = [];
   #projectsRefreshInFlight = false;
+  #blockCaches = new Map<string, ReduceCache>();
 
   uiBlocks: UiBlock[] = $derived.by(() => {
-    const msgs = this.messagesByRun[this.selectedRunId ?? ""] ?? [];
+    const runId = this.selectedRunId ?? "";
+    const msgs = this.messagesByRun[runId] ?? [];
+    const runTool = this.runToolFor(runId);
     // opencode 系 TUI 会话的对话正文只存在于 run.output，且详情页没有终端 tab：
     // 隐藏 run.output = 事件视图直接变空（PROB-001）。codex 等走缺省过滤（见 reduce）。
-    return reduceToBlocks(msgs, { runTool: this.runToolFor(this.selectedRunId ?? ""), pinnedRequestId: null, includeOutputInEvents: this.runToolFor(this.selectedRunId ?? "") === "opencode" });
+    const opts = { runTool, pinnedRequestId: null, includeOutputInEvents: runTool === "opencode" };
+    const prev = this.#blockCaches.get(runId) ?? null;
+    const next = reduceToBlocksIncremental(prev, msgs, opts);
+    if (next !== prev) this.#blockCaches.set(runId, next);
+    return next.blocks;
   });
   selectedRun = $derived(this.runs.find((r) => r.id === this.selectedRunId) ?? null);
   selectedRunReady = $derived(this.selectedRunId ? (this.runReadyByRun[this.selectedRunId] ?? true) : true);
   selectedOutput = $derived(this.selectedRunId ? this.outputByRun[this.selectedRunId] ?? "" : "");
   selectedAwaiting = $derived(this.selectedRunId ? this.awaitingByRun[this.selectedRunId] ?? null : null);
   selectedMessages = $derived(this.selectedRunId ? this.messagesByRun[this.selectedRunId] ?? [] : []);
+  selectedHasOlderMessages = $derived(this.selectedRunId ? Boolean(this.hasOlderMessagesByRun[this.selectedRunId]) : false);
+  selectedLoadingEarlierMessages = $derived(this.selectedRunId ? Boolean(this.loadingEarlierByRun[this.selectedRunId]) : false);
   hostsById = $derived(Object.fromEntries(this.hosts.map((h) => [h.id, h] as const)) as Record<string, HostInfo>);
   projectsById = $derived(Object.fromEntries(this.projects.map((p) => [p.id, p] as const)) as Record<string, ProjectRow>);
   selectedProject = $derived(this.selectedProjectId ? this.projects.find((p) => p.id === this.selectedProjectId) ?? null : null);
@@ -454,7 +467,7 @@ class RelayStore {
       const fresh = newMessages.filter((m) => typeof m.seq !== "number" || !seenSeq.has(m.seq));
       if (fresh.length > 0) {
         for (const m of fresh) { if (typeof m.seq === "number") seenSeq.add(m.seq); }
-        this.messagesByRun = { ...this.messagesByRun, [selectedId]: truncateHead([...existing, ...fresh], 1000) };
+        this.messagesByRun = { ...this.messagesByRun, [selectedId]: truncateHead([...existing, ...fresh], MAX_LOADED_MESSAGES_PER_RUN) };
       }
     }
     if (this.#wsQueuePos >= this.#wsQueue.length) { this.#wsQueue = []; this.#wsQueuePos = 0; return; }
@@ -758,19 +771,29 @@ class RelayStore {
 
   clearStartProjectBinding() { this.startProjectId = ""; }
 
+  #chatMessageFromApi(m: ChatMessageApi): ChatMessage {
+    return {
+      key: String(m.id),
+      api_id: typeof m.id === "number" ? m.id : undefined,
+      ts: m.ts,
+      role: m.role === "assistant" || m.role === "user" ? m.role : "system",
+      kind: m.kind,
+      actor: m.actor,
+      request_id: m.request_id,
+      seq: typeof m.seq === "number" ? m.seq : null,
+      text: m.kind === "run.output" ? appendTerminalChunk("", m.text) : m.text,
+      data: m.data,
+    };
+  }
+
   async loadMessages(runId: string) {
     if (!this.token) return;
     try {
-      const r = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/sessions/${encodeURIComponent(runId)}/messages?limit=200`, { headers: { Authorization: `Bearer ${this.token}` } }, 20_000);
+      const r = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/sessions/${encodeURIComponent(runId)}/messages?limit=${MESSAGE_PAGE_SIZE}`, { headers: { Authorization: `Bearer ${this.token}` } }, 20_000);
       if (r.status === 401) { this.disconnect(); return; }
       if (!r.ok) return;
       const msgs = (await r.json()) as ChatMessageApi[];
-      const mapped = msgs.map((m) => ({
-        key: String(m.id), ts: m.ts, role: m.role === "assistant" || m.role === "user" ? m.role : "system",
-        kind: m.kind, actor: m.actor, request_id: m.request_id,
-        seq: typeof m.seq === "number" ? m.seq : null,
-        text: m.kind === "run.output" ? appendTerminalChunk("", m.text) : m.text, data: m.data,
-      })) as ChatMessage[];
+      const mapped = msgs.map((m) => this.#chatMessageFromApi(m));
       for (const m of mapped) {
         if (typeof m.seq === "number") {
           const cur = this.#maxSeqByRun[runId] ?? -1;
@@ -778,7 +801,49 @@ class RelayStore {
         }
       }
       this.messagesByRun = { ...this.messagesByRun, [runId]: mapped };
+      this.hasOlderMessagesByRun = { ...this.hasOlderMessagesByRun, [runId]: msgs.length >= MESSAGE_PAGE_SIZE };
     } catch (e) { console.warn("loadMessages failed", e); }
+  }
+
+  async loadEarlierMessages(runId: string): Promise<boolean> {
+    if (!runId || !this.token || this.loadingEarlierByRun[runId]) return false;
+    const existing = this.messagesByRun[runId] ?? [];
+    const apiIds = existing
+      .map((m) => m.api_id)
+      .filter((id): id is number => typeof id === "number" && Number.isFinite(id));
+    if (apiIds.length === 0 || this.hasOlderMessagesByRun[runId] === false) return false;
+    const beforeId = Math.min(...apiIds);
+    this.loadingEarlierByRun = { ...this.loadingEarlierByRun, [runId]: true };
+    try {
+      const r = await fetchWithTimeout(
+        `${this.apiBaseUrl.replace(/\/$/, "")}/sessions/${encodeURIComponent(runId)}/messages?limit=${MESSAGE_PAGE_SIZE}&before_id=${beforeId}`,
+        { headers: { Authorization: `Bearer ${this.token}` } },
+        20_000,
+      );
+      if (r.status === 401) { this.disconnect(); return false; }
+      if (!r.ok) return false;
+      const rows = (await r.json()) as ChatMessageApi[];
+      if (!Array.isArray(rows) || rows.length === 0) {
+        this.hasOlderMessagesByRun = { ...this.hasOlderMessagesByRun, [runId]: false };
+        return false;
+      }
+      const mapped = rows.map((m) => this.#chatMessageFromApi(m));
+      const current = this.messagesByRun[runId] ?? existing;
+      const seen = new Set(current.map((m) => m.key));
+      const fresh = mapped.filter((m) => !seen.has(m.key));
+      if (fresh.length === 0) {
+        this.hasOlderMessagesByRun = { ...this.hasOlderMessagesByRun, [runId]: false };
+        return false;
+      }
+      this.messagesByRun = { ...this.messagesByRun, [runId]: [...fresh, ...current] };
+      this.hasOlderMessagesByRun = { ...this.hasOlderMessagesByRun, [runId]: rows.length >= MESSAGE_PAGE_SIZE };
+      return true;
+    } catch (e) {
+      console.warn("loadEarlierMessages failed", e);
+      return false;
+    } finally {
+      this.loadingEarlierByRun = { ...this.loadingEarlierByRun, [runId]: false };
+    }
   }
 
   async backfillAfterReconnect(runId: string) {
@@ -807,14 +872,10 @@ class RelayStore {
           const cur = this.#maxSeqByRun[runId] ?? -1;
           if (seq > cur) this.#maxSeqByRun[runId] = seq;
         }
-        fresh.push({
-          key: String(m.id), ts: m.ts, role: m.role === "assistant" || m.role === "user" ? m.role : "system",
-          kind: m.kind, actor: m.actor, request_id: m.request_id, seq,
-          text: m.kind === "run.output" ? appendTerminalChunk("", m.text) : m.text, data: m.data,
-        });
+        fresh.push(this.#chatMessageFromApi(m));
       }
       if (fresh.length > 0) {
-        this.messagesByRun = { ...this.messagesByRun, [runId]: truncateHead([...existing, ...fresh], 1000) };
+        this.messagesByRun = { ...this.messagesByRun, [runId]: truncateHead([...existing, ...fresh], MAX_LOADED_MESSAGES_PER_RUN) };
         this.#hydrateAwaitingFromMessages(runId);
       }
     } catch (e) { console.warn("backfillAfterReconnect failed", e); }
@@ -1260,7 +1321,13 @@ class RelayStore {
     return day < 7 ? `${day}天前` : new Date(t).toLocaleDateString();
   }
 
-  formatAbsTime = (ts: string): string => { const t = Date.parse(ts); return Number.isFinite(t) ? new Date(t).toLocaleString() : ts; };
+  formatAbsTime = (ts: string): string => {
+    const t = Date.parse(ts);
+    if (!Number.isFinite(t)) return ts;
+    const d = new Date(t);
+    const p = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+    return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  };
   renderMarkdownBasic = (src: string): string => {
     const parts = (src ?? "").split("```");
     let out = "";

@@ -215,6 +215,9 @@
             copyText={relay.copyText}
             selectedOutput={relay.selectedOutput}
             tailLines={relay.tailLines}
+            hasOlderMessages={relay.selectedHasOlderMessages}
+            loadingEarlierMessages={relay.selectedLoadingEarlierMessages}
+            onLoadEarlierMessages={() => relay.selectedRunId && relay.loadEarlierMessages(relay.selectedRunId)}
             selectedRunReady={relay.selectedRunReady}
             outputAutoScroll={relay.outputAutoScroll}
             bind:outputSearchText={relay.outputSearchText}

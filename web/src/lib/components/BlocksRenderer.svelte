@@ -23,12 +23,18 @@
     if (/(^|\s)ok=false(\s|$)/.test(text || "")) return false;
     return null;
   }
+
+  let openTools: Record<string, boolean> = {};
+  function handleToolToggle(id: string, e: Event) {
+    const open = Boolean((e.currentTarget as HTMLDetailsElement | null)?.open);
+    openTools = { ...openTools, [id]: open };
+  }
 </script>
 
 {#each blocks as b (b.id)}
   {#if b.type === "tool_pair"}
     <div class="chat-row" data-role="system">
-      <details class="tool-card">
+      <details class="tool-card" on:toggle={(e) => handleToolToggle(b.id, e)}>
         <summary>
           <span class="event-badge" data-kind="tool_call">工具调用</span>
           <code class="tool-name">{b.label}</code>
@@ -42,6 +48,7 @@
           <time class="chat-time">{formatAbsTime(b.ts)}</time>
           <span class="tool-chevron" aria-hidden="true">⌄</span>
         </summary>
+        {#if openTools[b.id]}
         <div class="tool-card-body">
           <div class="tool-card-actions">
             <button
@@ -77,15 +84,14 @@
             <div class="tool-md">{@html renderMarkdownBasic(b.result_details || "")}</div>
           {/if}
         </div>
+        {/if}
       </details>
     </div>
   {:else}
     {#if b.kind === "run.permission_requested"}
       <div class="chat-row" data-role="system">
-        <div class="chat-meta">
-          <span class="event-badge" data-kind="approval">审批</span>
-          <time class="chat-time">{formatAbsTime(b.ts)}</time>
-        </div>
+        <span class="event-badge" data-kind="approval">审批</span>
+        <time class="chat-time">{formatAbsTime(b.ts)}</time>
         <div class="perm-event">
           {#if runTool}
             <span class="perm-event-tool">{runTool}</span>
@@ -97,10 +103,8 @@
       </div>
     {:else if b.kind === "run.awaiting_input"}
       <div class="chat-row" data-role="system">
-        <div class="chat-meta">
-          <span class="event-badge" data-kind="system">系统</span>
-          <time class="chat-time">{formatAbsTime(b.ts)}</time>
-        </div>
+        <span class="event-badge" data-kind="system">系统</span>
+        <time class="chat-time">{formatAbsTime(b.ts)}</time>
         {#if b.text}
           <div class="awaiting-card">
             <div class="awaiting-card-prompt">{b.text}</div>
@@ -124,7 +128,7 @@
       {@const label = toolLabelFromText(b.text || "")}
       {@const ok = resultOkFromText(b.text || "")}
       <div class="chat-row" data-role="system">
-        <details class="tool-card" data-event-kind={b.kind}>
+        <details class="tool-card" data-event-kind={b.kind} on:toggle={(e) => handleToolToggle(b.id, e)}>
           <summary>
             <span class="event-badge" data-kind={badge.kind}>{badge.label}</span>
             <code class="tool-name">{label}</code>
@@ -136,19 +140,19 @@
             <time class="chat-time">{formatAbsTime(b.ts)}</time>
             <span class="tool-chevron" aria-hidden="true">⌄</span>
           </summary>
+          {#if openTools[b.id]}
           <div class="tool-card-body">
             <pre class="tool-json">{b.text}</pre>
           </div>
+          {/if}
         </details>
       </div>
     {:else}
       {@const badge = eventBadgeFor(b.kind, b.role, b.text)}
       {@const isSystem = badge.kind === "system"}
       <div class="chat-row" data-role={isSystem ? "system" : b.role}>
-        <div class="chat-meta">
-          <span class="event-badge" data-kind={badge.kind}>{badge.label}</span>
-          <time class="chat-time">{formatAbsTime(b.ts)}</time>
-        </div>
+        <span class="event-badge" data-kind={badge.kind}>{badge.label}</span>
+        <time class="chat-time">{formatAbsTime(b.ts)}</time>
         {#if isSystem}
           <div class="chat-system">
             {@html renderMarkdownBasic(b.text || "")}
@@ -156,9 +160,7 @@
         {:else}
           <div class="chat-bubble" data-role={b.role}>
             {@html renderMarkdownBasic(b.text || "")}
-            <button class="copy-btn" on:click={() => doCopy(b.text || "")} type="button" title="复制文本">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-            </button>
+            <button class="copy-btn" on:click={() => doCopy(b.text || "")} type="button" title="复制文本" aria-label="复制文本"></button>
           </div>
         {/if}
       </div>
@@ -169,28 +171,29 @@
 <style>
   .chat-row {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin: 10px 0;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--s-2);
+    row-gap: var(--s-1);
     width: 100%;
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 80px;
   }
   .chat-row > * {
     min-width: 0;
     max-width: 100%;
   }
-  .chat-row[data-role="assistant"] { align-items: flex-start; }
-  .chat-row[data-role="user"] { align-items: flex-end; }
-  .chat-row[data-role="system"] { align-items: center; text-align: center; }
+  .chat-row[data-role="assistant"] { justify-content: flex-start; }
+  .chat-row[data-role="user"] { justify-content: flex-end; }
+  .chat-row[data-role="system"] { justify-content: center; text-align: center; }
+  .chat-row > .chat-bubble,
+  .chat-row > .chat-system,
+  .chat-row > .perm-event,
+  .chat-row > .awaiting-card { flex-basis: 100%; }
 
-  .chat-meta {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s-2);
-    min-height: 18px;
-  }
 
   .chat-time {
     font-family: "Geist", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -295,6 +298,11 @@
     justify-content: center;
     transition: opacity var(--t-fast, 120ms) ease;
     z-index: 2;
+  }
+  .copy-btn::before {
+    content: "⧉";
+    font-size: 13px;
+    line-height: 1;
   }
   .copy-btn:active, .copy-btn:focus-visible { opacity: 1; color: var(--accent-bright); }
 

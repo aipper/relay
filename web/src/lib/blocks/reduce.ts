@@ -36,6 +36,14 @@ export type ReduceToBlocksOptions = {
   includeOutputInEvents?: boolean;
 };
 
+export type ReduceCache = {
+  blocks: UiBlock[];
+  messageCount: number;
+  firstKey: string;
+  lastKey: string;
+  optsKey: string;
+};
+
 function isImportantRunOutput(m: ChatMessageLike): boolean {
   if (m.kind !== "run.output") return false;
   const raw = m.text || "";
@@ -46,7 +54,7 @@ function isImportantRunOutput(m: ChatMessageLike): boolean {
     return (
       raw.includes('"type":"stream_error"') ||
       (raw.includes('"type":"mcp_startup_complete"') && raw.includes('"failed":[')) ||
-      (raw.includes('"type":"mcp_startup_update"') && raw.toLowerCase().includes('error'))
+      (raw.includes('"type":"mcp_startup_update"') && raw.toLowerCase().includes("error"))
     );
   }
 
@@ -66,13 +74,17 @@ function isImportantRunOutput(m: ChatMessageLike): boolean {
   );
 }
 
-export function reduceToBlocks(msgs: ChatMessageLike[], opts: ReduceToBlocksOptions): UiBlock[] {
-  const includeOutputInEvents = opts.includeOutputInEvents ?? (opts.outputMode === "log" || opts.runTool === "opencode");
-  const out: UiBlock[] = [];
+function consumeRange(
+  msgs: ChatMessageLike[],
+  start: number,
+  out: UiBlock[],
+  opts: ReduceToBlocksOptions,
+  includeOutputInEvents: boolean,
+): void {
   const pinnedReqId = opts.pinnedRequestId || null;
 
-  for (let i = 0; i < msgs.length; i++) {
-    const m = msgs[i];
+  for (let i = start; i < msgs.length; i++) {
+    const m = msgs[i]!;
 
     if (!includeOutputInEvents && m.kind === "run.output" && !isImportantRunOutput(m)) continue;
 
@@ -132,7 +144,7 @@ export function reduceToBlocks(msgs: ChatMessageLike[], opts: ReduceToBlocksOpti
       if (cleaned.trim() === "" && !isImportantRunOutput(m)) continue;
       const prev = out[out.length - 1];
       if (prev?.type === "markdown" && prev.kind === "run.output" && prev.role === "assistant") {
-        (prev as MarkdownBlock).text = mergeOutputFrames((prev as MarkdownBlock).text ?? "", cleaned);
+        out[out.length - 1] = { ...prev, text: mergeOutputFrames(prev.text ?? "", cleaned) };
         continue;
       }
       const mb: MarkdownBlock = {
@@ -182,6 +194,79 @@ export function reduceToBlocks(msgs: ChatMessageLike[], opts: ReduceToBlocksOpti
 
     out.push(mb);
   }
+}
 
+export function reduceToBlocks(msgs: ChatMessageLike[], opts: ReduceToBlocksOptions): UiBlock[] {
+  const includeOutputInEvents = opts.includeOutputInEvents ?? (opts.outputMode === "log" || opts.runTool === "opencode");
+  const out: UiBlock[] = [];
+  consumeRange(msgs, 0, out, opts, includeOutputInEvents);
   return out;
+}
+
+function reduceOptsKey(opts: ReduceToBlocksOptions, includeOutputInEvents: boolean): string {
+  return `${opts.runTool}\u0000${opts.pinnedRequestId ?? ""}\u0000${includeOutputInEvents ? "1" : "0"}\u0000${opts.outputMode ?? ""}`;
+}
+
+function makeCache(blocks: UiBlock[], msgs: ChatMessageLike[], optsKey: string): ReduceCache {
+  return {
+    blocks,
+    messageCount: msgs.length,
+    firstKey: msgs.length > 0 ? msgs[0]!.key : "",
+    lastKey: msgs.length > 0 ? msgs[msgs.length - 1]!.key : "",
+    optsKey,
+  };
+}
+
+/**
+ * Incremental variant of reduceToBlocks.
+ *
+ * Appending messages (live run.output, tool results) reuses the cached blocks
+ * and only reduces the new tail; the only cross-boundary cases are an
+ * unpaired trailing tool.call awaiting its result and an assistant run.output
+ * merging into the previous assistant block. Replacing or truncating the
+ * prefix (§cache prefix check fails) falls back to a full reduce.
+ */
+export function reduceToBlocksIncremental(
+  cache: ReduceCache | null,
+  msgs: ChatMessageLike[],
+  opts: ReduceToBlocksOptions,
+): ReduceCache {
+  const includeOutputInEvents = opts.includeOutputInEvents ?? (opts.outputMode === "log" || opts.runTool === "opencode");
+  const optsKey = reduceOptsKey(opts, includeOutputInEvents);
+
+  if (cache && cache.optsKey === optsKey) {
+    const n = msgs.length;
+    if (n === cache.messageCount) {
+      if (n === 0 || (msgs[0]?.key === cache.firstKey && msgs[n - 1]?.key === cache.lastKey)) {
+        return cache;
+      }
+    } else if (n > cache.messageCount) {
+      const prefixOk =
+        cache.messageCount === 0 ||
+        (msgs[0]?.key === cache.firstKey && msgs[cache.messageCount - 1]?.key === cache.lastKey);
+      if (prefixOk) {
+        const out = cache.blocks.slice();
+        let startAt = cache.messageCount;
+        const prevLast = cache.messageCount > 0 ? msgs[cache.messageCount - 1] : undefined;
+        if (prevLast && prevLast.kind === "tool.call") {
+          const lastBlock = out[out.length - 1];
+          if (
+            lastBlock &&
+            lastBlock.type === "markdown" &&
+            lastBlock.kind === "tool.call" &&
+            lastBlock.id === `msg:${prevLast.key}`
+          ) {
+            out.pop();
+            startAt = cache.messageCount - 1;
+          }
+        }
+        consumeRange(msgs, startAt, out, opts, includeOutputInEvents);
+        return makeCache(out, msgs, optsKey);
+      }
+    }
+  }
+
+  const out: UiBlock[] = [];
+  consumeRange(msgs, 0, out, opts, includeOutputInEvents);
+  return makeCache(out, msgs, optsKey);
 }

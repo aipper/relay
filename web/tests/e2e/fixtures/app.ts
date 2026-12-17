@@ -33,6 +33,39 @@ export const test = base.extend<TestFixtures>({
         { id: 5, seq: 5, ts: new Date(Date.now() - 50_000).toISOString(), role: "assistant", kind: "run.output", text: "Found the project. Let me continue working on this.\n" },
         { id: 6, seq: 6, ts: new Date(Date.now() - 40_000).toISOString(), role: "user", kind: "run.input", text: "Please inspect the project" },
       ];
+      const seedParams = new URLSearchParams(window.location.search);
+      const seedPerf = seedParams.get("e2e_perf") === "1";
+      const seedPaged = seedParams.get("e2e_paged") === "1";
+      const PERF_MESSAGES = (() => {
+        if (!seedPerf) return DEFAULT_MESSAGES;
+        const base = Date.now() - 1_500_000;
+        const out: any[] = [];
+        for (let i = 1; i <= 1500; i++) {
+          const ts = new Date(base + i * 1000).toISOString();
+          const mod = i % 10;
+          if (mod === 0 || mod === 5) {
+            out.push({ id: i, seq: i, ts, role: "user", kind: "run.input", text: `消息 #${i}: 请检查模块 ${i} 的状态并说明下一步修改。` });
+          } else if (mod === 2 || mod === 6) {
+            out.push({ id: i, seq: i, ts, role: "assistant", kind: "tool.call", request_id: `perf-req-${i}`, text: `tool.call fs.read {"path":"src/module-${i}.ts"}`, data: { tool: "fs.read", args: { path: `src/module-${i}.ts` } } });
+          } else if (mod === 3 || mod === 7) {
+            out.push({ id: i, seq: i, ts, role: "assistant", kind: "tool.result", request_id: `perf-req-${i - 1}`, text: `tool.result fs.read ok=true duration_ms=12 {"bytes":${i * 10}}`, data: { ok: true, result: { bytes: i * 10 } } });
+          } else {
+            out.push({ id: i, seq: i, ts, role: "assistant", kind: "run.output", text: `分析步骤 #${i}: 正在检查工作区文件并整理结果，确认配置与测试覆盖情况。\n` });
+          }
+        }
+        return out;
+      })();
+      const PAGED_MESSAGES = (() => {
+        if (!seedPaged) return DEFAULT_MESSAGES;
+        const base = Date.now() - 400_000;
+        return Array.from({ length: 380 }, (_, idx) => {
+          const i = idx + 1;
+          const ts = new Date(base + i * 1000).toISOString();
+          return i % 2 === 0
+            ? { id: i, seq: i, ts, role: "assistant", kind: "run.output", text: `较早回复 #${i}` }
+            : { id: i, seq: i, ts, role: "user", kind: "run.input", text: `较早提问 #${i}` };
+        });
+      })();
       const WS_STREAM: Record<string, object[]> = {
         "run-001": [{ type: "run.output", ts: new Date(Date.now() - 20_000).toISOString(), run_id: "run-001", seq: 10, data: { text: "[mock] real-time update from WebSocket\n" } }],
         "run-003": [{ type: "run.permission_requested", ts: new Date(Date.now() - 5_000).toISOString(), run_id: "run-003", data: { request_id: "req-001", reason: "tool", op_tool: "fs.write", op_args_summary: '{"path":"/etc/passwd"}', approve_text: "同意", deny_text: "拒绝", prompt: "Tool fs.write wants to write to /etc/passwd. Allow?" } }],
@@ -105,6 +138,18 @@ export const test = base.extend<TestFixtures>({
       };
 
       const originalFetch = window.fetch.bind(window);
+      const originalJson = Response.prototype.json;
+      Response.prototype.json = async function (this: Response, ...args: any[]) {
+        const isMessages = this.headers.get("X-E2E-Messages") === "1";
+        const t0 = performance.now();
+        const data = await originalJson.apply(this, args as []);
+        if (isMessages) {
+          const w = window as unknown as Record<string, any>;
+          const t1 = performance.now();
+          w.__e2ePerf = { ...(w.__e2ePerf || {}), parseStart: t0, parseEnd: t1, parseMs: t1 - t0 };
+        }
+        return data;
+      } as typeof Response.prototype.json;
       (window as unknown as Record<string, unknown>).__e2eInputGone = null;
       (window as unknown as Record<string, unknown>).__e2eLastRunStart = null;
       (window as unknown as Record<string, unknown>).WebSocket = class extends EventTarget {
@@ -267,7 +312,24 @@ export const test = base.extend<TestFixtures>({
         }
         const msgMatch = path.match(/^\/sessions\/([^/]+)\/messages$/);
         if (msgMatch && method === "GET") {
-          return new Response(JSON.stringify(DEFAULT_MESSAGES), { status: 200, headers: { "Content-Type": "application/json" } });
+          const runId = msgMatch[1];
+          const params = new URL(url, "http://localhost").searchParams;
+          const limit = Number(params.get("limit") ?? 200);
+          const beforeId = params.get("before_id") !== null ? Number(params.get("before_id")) : null;
+          const afterSeq = params.get("after_seq") !== null ? Number(params.get("after_seq")) : null;
+          let rows: any[] = DEFAULT_MESSAGES;
+          if (seedPerf && runId === "run-001") {
+            rows = beforeId !== null ? [] : PERF_MESSAGES;
+          } else if (seedPaged && runId === "run-001") {
+            let filtered = PAGED_MESSAGES;
+            if (beforeId !== null) filtered = filtered.filter((m) => m.id < beforeId);
+            if (afterSeq !== null) filtered = filtered.filter((m) => m.seq > afterSeq);
+            rows = filtered.slice(-Math.max(0, limit));
+          }
+          const w = window as unknown as Record<string, any>;
+          w.__e2eMessageRequests = [...(w.__e2eMessageRequests || []), String(url)];
+          w.__e2ePerf = { ...(w.__e2ePerf || {}), fetchStart: performance.now(), rows: rows.length, before_id: beforeId, limit };
+          return new Response(JSON.stringify(rows), { status: 200, headers: { "Content-Type": "application/json", "X-E2E-Messages": "1" } });
         }
         const inputMatch = path.match(/^\/runs\/([^/]+)\/input$/);
         if (inputMatch && method === "POST") {

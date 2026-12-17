@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reduceToBlocks } from "./reduce";
+import { reduceToBlocks, reduceToBlocksIncremental } from "./reduce";
 import type { ChatMessageLike } from "./types";
 
 let seq = 0;
@@ -209,5 +209,52 @@ describe("reduceToBlocks pinned + label", () => {
     expect(fromText.label).toBe("mytool");
     expect(fromData.label).toBe("real-tool");
     expect(fallback.label).toBe("tool.call");
+  });
+});
+
+describe("reduceToBlocksIncremental", () => {
+  const opts = { runTool: "opencode", pinnedRequestId: null };
+
+  it("流式追加只处理尾部并保持旧块引用", () => {
+    const m1 = m({ kind: "run.output", role: "assistant", text: "hello\n" });
+    const m2 = m({ kind: "run.output", role: "assistant", text: "world\n" });
+    const c1 = reduceToBlocksIncremental(null, [m1], opts);
+    const c2 = reduceToBlocksIncremental(c1, [m1, m2], opts);
+    expect(c2.blocks).toHaveLength(1);
+    expect(c2.blocks[0]).toMatchObject({ type: "markdown", text: "hello\nworld" });
+    const m3 = m({ kind: "run.input", role: "user", text: "hi" });
+    const c3 = reduceToBlocksIncremental(c2, [m1, m2, m3], opts);
+    expect(c3.blocks).toHaveLength(2);
+    expect(c3.blocks[0]).toBe(c2.blocks[0]);
+    expect(c3.blocks[1]).toMatchObject({ kind: "run.input", text: "hi" });
+  });
+
+  it("跨边界 tool.call 与追加的 tool.result 配对", () => {
+    const call = m({ kind: "tool.call", text: "tool.call bash ls", request_id: "r1", data: { tool: "bash", args: {} } });
+    const res = m({ kind: "tool.result", text: "tool.result bash ok=true", request_id: "r1", data: { ok: true, result: "a" } });
+    const c1 = reduceToBlocksIncremental(null, [call], opts);
+    expect(c1.blocks).toHaveLength(1);
+    expect(c1.blocks[0]).toMatchObject({ type: "markdown", kind: "tool.call" });
+    const c2 = reduceToBlocksIncremental(c1, [call, res], opts);
+    expect(c2.blocks).toHaveLength(1);
+    expect(c2.blocks[0]).toMatchObject({ type: "tool_pair", label: "bash", ok: true });
+  });
+
+  it("替换前缀或切换选项时回退全量 reduce", () => {
+    const a = m({ kind: "run.input", role: "user", text: "a" });
+    const b = m({ kind: "run.input", role: "user", text: "b" });
+    const c = m({ kind: "run.input", role: "user", text: "c" });
+    const c1 = reduceToBlocksIncremental(null, [a, b], opts);
+    expect(c1.blocks).toHaveLength(2);
+    const shifted = m({ kind: "run.input", role: "user", text: "b2" });
+    const c2 = reduceToBlocksIncremental(c1, [shifted, c], opts);
+    expect(c2.blocks).toHaveLength(2);
+    expect(c2.blocks[0]).toMatchObject({ text: "b2" });
+    expect(c2.blocks[1]).toMatchObject({ text: "c" });
+    const stream = m({ kind: "run.output", role: "assistant", text: "stream" });
+    const co = reduceToBlocksIncremental(null, [stream], opts);
+    expect(co.blocks).toHaveLength(1);
+    const cc = reduceToBlocksIncremental(co, [stream], { runTool: "codex", pinnedRequestId: null });
+    expect(cc.blocks).toHaveLength(0);
   });
 });

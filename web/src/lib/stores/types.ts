@@ -22,6 +22,7 @@ export type RunRow = {
 
 export type ChatMessage = {
   key: string;
+  api_id?: number;
   ts: string;
   role: "user" | "assistant" | "system";
   kind: string;

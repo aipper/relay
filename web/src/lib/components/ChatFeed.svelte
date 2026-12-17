@@ -1,9 +1,15 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import BlocksRenderer from "./BlocksRenderer.svelte";
+  import type { UiBlock } from "../blocks/types";
+
+  const INITIAL_WINDOW_BLOCKS = 150;
+  const EARLIER_STEP_BLOCKS = 150;
+  const INITIAL_RENDER_BATCH = 40;
+  const RENDER_BATCH = 40;
 
   let {
-    uiBlocks = [] as any[],
+    uiBlocks = [] as UiBlock[],
     selectedRun = null as any,
     renderMarkdownBasic = ((src: string) => "") as (src: string) => string,
     formatAbsTime = ((ts: string) => "") as (ts: string) => string,
@@ -11,17 +17,29 @@
     selectedRunId = "",
     selectedOutput = "",
     tailLines = ((text: string, n: number) => "") as (text: string, n: number) => string,
+    hasOlderMessages = false,
+    loadingEarlierMessages = false,
+    onLoadEarlierMessages = (() => {}) as () => void | Promise<void>,
     onSendMessage = ((text: string) => {}) as (text: string) => void,
   } = $props();
 
   let feedEl: HTMLDivElement;
-  let autoScroll = true;
+  let autoScroll = $state(true);
+  let visibleCount = $state(INITIAL_WINDOW_BLOCKS);
+  let progressiveCount = $state(INITIAL_RENDER_BATCH);
+  let localLoading = $state(false);
+  let lastRunId = "";
+
+  let visibleBlocks = $derived(uiBlocks.slice(Math.max(0, uiBlocks.length - visibleCount)));
+  let hiddenCount = $derived(Math.max(0, uiBlocks.length - visibleBlocks.length));
+  let loadingEarlier = $derived(localLoading || loadingEarlierMessages);
+  let renderedBlocks = $derived(visibleBlocks.slice(Math.max(0, visibleBlocks.length - progressiveCount)));
 
   let quickOptions = $derived.by(() => {
     if (uiBlocks.length === 0) return [];
     const last = uiBlocks[uiBlocks.length - 1];
     if (!last || (last.role !== "assistant" && last.kind === "tool.result")) return [];
-    const text = (last.text ?? last.result_details ?? "") as string;
+    const text = (last.text ?? ("result_details" in last ? last.result_details : "") ?? "") as string;
     if (!text) return [];
     return extractOptions(text);
   });
@@ -43,15 +61,30 @@
     return out.slice(0, 8);
   }
 
-  onMount(() => {
-    scrollToBottom();
+
+  $effect(() => {
+    if (selectedRunId !== lastRunId) {
+      lastRunId = selectedRunId;
+      visibleCount = INITIAL_WINDOW_BLOCKS;
+      progressiveCount = INITIAL_RENDER_BATCH;
+      autoScroll = true;
+    }
   });
 
   $effect(() => {
-    const n = uiBlocks.length;
-    if (n > 0 && autoScroll) {
+    const blocks = renderedBlocks;
+    if (blocks.length > 0 && autoScroll) {
       tick().then(() => scrollToBottom());
     }
+  });
+
+  $effect(() => {
+    const pending = Math.max(0, visibleBlocks.length - renderedBlocks.length);
+    if (pending <= 0) return;
+    const id = requestAnimationFrame(() => {
+      progressiveCount = Math.min(visibleBlocks.length, progressiveCount + RENDER_BATCH);
+    });
+    return () => cancelAnimationFrame(id);
   });
 
   function scrollToBottom() {
@@ -59,22 +92,69 @@
     feedEl.scrollTop = feedEl.scrollHeight;
   }
 
+  let scrollRaf = 0;
   function handleScroll() {
-    if (!feedEl) return;
-    const threshold = 80;
-    autoScroll = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < threshold;
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      if (!feedEl) return;
+      const threshold = 80;
+      autoScroll = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < threshold;
+    });
+  }
+
+  onDestroy(() => {
+    if (scrollRaf) cancelAnimationFrame(scrollRaf);
+  });
+
+  async function handleLoadEarlier() {
+    if (loadingEarlier) return;
+    autoScroll = false;
+    const beforeLen = uiBlocks.length;
+    const beforeHeight = feedEl?.scrollHeight ?? 0;
+    const beforeTop = feedEl?.scrollTop ?? 0;
+    visibleCount += EARLIER_STEP_BLOCKS;
+    if (hasOlderMessages) {
+      localLoading = true;
+      try {
+        await onLoadEarlierMessages();
+        await tick();
+        const added = Math.max(0, uiBlocks.length - beforeLen);
+        visibleCount += added;
+      } finally {
+        localLoading = false;
+      }
+    }
+    await tick();
+    progressiveCount = visibleCount;
+    if (feedEl) {
+      feedEl.scrollTop = beforeTop + (feedEl.scrollHeight - beforeHeight);
+    }
   }
 </script>
 
 <div class="chat-feed" bind:this={feedEl} onscroll={handleScroll}>
   <div class="feed-column">
+    {#if hiddenCount > 0 || hasOlderMessages}
+      <div class="earlier-bar">
+        {#if loadingEarlier}
+          <span class="earlier-loading">正在加载更早…</span>
+        {:else}
+          <button class="earlier-btn" type="button" onclick={handleLoadEarlier}>加载更早</button>
+          {#if hiddenCount > 0}
+            <span class="earlier-hint">还有 {hiddenCount} 块更早内容暂未渲染</span>
+          {/if}
+        {/if}
+      </div>
+    {/if}
+
     {#if uiBlocks.length === 0}
       <div class="empty-feed">
         <p>消息将在对话中显示</p>
       </div>
     {:else}
       <BlocksRenderer
-        blocks={uiBlocks}
+        blocks={renderedBlocks}
         runTool={selectedRun?.tool ?? ""}
         {renderMarkdownBasic}
         {formatAbsTime}
@@ -101,6 +181,7 @@
 <style>
   .chat-feed {
     margin-top: var(--s-3);
+    overflow-anchor: none;
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -119,6 +200,40 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
+  }
+
+  .earlier-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--s-2);
+    min-height: 32px;
+    padding-bottom: var(--s-2);
+    margin-bottom: var(--s-2);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .earlier-btn {
+    padding: 4px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong, var(--border));
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .earlier-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent-bright);
+  }
+
+  .earlier-hint,
+  .earlier-loading {
+    font-size: 12px;
+    color: var(--text-dim);
   }
 
   .empty-feed {

@@ -41,11 +41,11 @@
 
 ## 5. 前端：渲染性能（卡 11，WEB-081）
 
-- [ ] 5.1 `web/src/lib/stores/relay-store.svelte.ts`：uiBlocks 按 run 增量 reduce 缓存（流式追加不重建全表）
-- [ ] 5.2 `web/src/lib/components/ChatFeed.svelte`：窗口化最后 ~150 块；向上滚动用 Messages API `before_id/after_seq` 分页加载更早 +「加载更早」提示
-- [ ] 5.3 块容器 `content-visibility: auto; contain-intrinsic-size: auto 80px`；删除 `web/package.json` 的 xterm 依赖、无引用的 `XtermTerminal.svelte` 与 lockfile 条目
-- [ ] 5.4 新增性能 e2e 门禁（1500 事件 / 4× CPU / 390×844）：首开渲染 <200ms、DOM <4000、滚动 max frame <34ms；解析耗时单独记录
-- [ ] 5.5 `cd web && bun run test:unit` + `cd web && bun run build` 通过
+- [x] 5.1 `web/src/lib/stores/relay-store.svelte.ts` + `blocks/reduce.ts`：`reduceToBlocksIncremental` 按 run 缓存 `ReduceCache`（追加只 reduce 尾部，处理跨边界 tool.call→tool.result 配对与 assistant run.output 合并；前缀替换/选项变化回退全量）；store `#blockCaches` Map 缓存、`messagesByRun` 改 `$state.raw`、上限 5000、`api_id` 映射、`hasOlder/loadingEarlier` 状态、`loadEarlierMessages` before_id 分页；reduce 单测 3 例
+- [x] 5.2 `ChatFeed.svelte`：窗口最后 150 块（首帧 40 块 + rAF 40/批补齐）；顶部 `.earlier-bar`「加载更早」+ 剩余块数提示；`handleLoadEarlier` 调 Messages API `before_id` 分页并保持滚动位置；SessionDetail/SessionsPage 透传 props；新增 `refresh-paged.spec.ts`（380 条 fixture，初始 150 行 + before_id=181 + 展开 380 行）
+- [x] 5.3 `.chat-row` 加 `content-visibility:auto; contain-intrinsic-size:auto 80px`；tool card 正文按展开态懒挂载、复制图标改 CSS 伪元素、移除 `.chat-meta` 包装（DOM 2121→1220）；删除 `web/package.json`/`bun.lock` 的 xterm 依赖与无引用 `XtermTerminal.svelte`；`bun install --frozen-lockfile` 通过
+- [x] 5.4 新增 `refresh-perf.spec.ts`（`?e2e_perf=1` 1500 消息 / CDP 4× CPU / 390×844 / trace off）：首开 render 117–154 ms（<200）、解析与网络分别记录（parse 136–152 ms、network 83–108 ms）、DOM 1220（<4000）、scroll max frame 33.3–33.4 ms（<34）；fixture 记录 parse/fetch 时间与请求日志
+- [x] 5.5 `cd web && bun run test:unit`（6 files / 118 passed）+ `cd web && bun run build` 通过（CSS 94.96 kB / gzip 13.63，JS 473.69 kB / gzip 93.13）；desktop Playwright 64 passed
 
 ## 6. 验证与交付
 
