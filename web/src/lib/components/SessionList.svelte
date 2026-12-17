@@ -717,7 +717,7 @@
   }
 
   .sl-project-select.active .sl-project-name {
-    color: var(--accent);
+    color: color-mix(in srgb, var(--accent) 55%, var(--text));
   }
 
   .sl-project-static {
@@ -765,7 +765,7 @@
     border-radius: 999px;
     border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
     background: color-mix(in srgb, var(--warning) 16%, transparent);
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
     font-size: 11px;
     font-weight: 600;
     line-height: 1.5;
@@ -790,7 +790,7 @@
 
   .sl-badge-run,
   .sl-badge-wait {
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 800;
     border-radius: 999px;
     padding: 1px 6px;
@@ -800,13 +800,13 @@
   }
 
   .sl-badge-run {
-    color: var(--success);
+    color: color-mix(in srgb, var(--success) 82%, var(--text));
     background: color-mix(in srgb, var(--success) 16%, transparent);
     border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
   }
 
   .sl-badge-wait {
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
     background: color-mix(in srgb, var(--warning) 16%, transparent);
     border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
   }
@@ -941,14 +941,14 @@
     border-radius: 10px;
     border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
     background: color-mix(in srgb, var(--danger) 12%, transparent);
-    color: var(--danger);
+    color: color-mix(in srgb, var(--danger) 70%, var(--text));
     font-size: 12px;
     line-height: 1.4;
   }
 
   .sl-project-error {
     margin: 2px 0 4px 28px;
-    color: var(--danger);
+    color: color-mix(in srgb, var(--danger) 70%, var(--text));
     font-size: 12px;
     line-height: 1.4;
   }
@@ -985,7 +985,7 @@
   .sl-retry:hover,
   .sl-clear-filter:hover {
     border-color: var(--accent);
-    color: var(--accent);
+    color: color-mix(in srgb, var(--accent) 55%, var(--text));
   }
 
   .sl-projects-loading {

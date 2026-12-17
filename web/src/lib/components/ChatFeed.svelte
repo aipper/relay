@@ -288,7 +288,7 @@
     border-radius: 999px;
     border: 1px solid var(--user-bubble-border);
     background: var(--user-bubble-bg);
-    color: var(--accent-bright);
+    color: color-mix(in srgb, var(--accent-bright) 82%, var(--text));
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;

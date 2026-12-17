@@ -169,7 +169,7 @@
   transform: scale(0.97);
 }
 :root button:disabled {
-  opacity: 0.4;
+  opacity: 0.55;
   cursor: not-allowed;
   transform: none;
 }
@@ -211,7 +211,7 @@
 }
 :root button.btn-danger-outline {
   background: transparent;
-  color: var(--danger);
+  color: color-mix(in srgb, var(--danger) 70%, var(--text));
   border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
 }
 :root button.btn-danger-outline:hover {
@@ -374,7 +374,7 @@
 }
 
 .run-state[data-state="running"] {
-  color: var(--success);
+  color: color-mix(in srgb, var(--success) 82%, var(--text));
 }
 
 .run-state[data-state="running"]::before {
@@ -386,7 +386,7 @@
 }
 
 .run-state[data-state="awaiting_approval"] {
-  color: var(--warning);
+  color: color-mix(in srgb, var(--warning) 62%, var(--text));
 }
 
 .run-state[data-state="awaiting_approval"]::before {
@@ -398,7 +398,7 @@
 }
 
 .run-state[data-state="awaiting_input"] {
-  color: var(--state-input);
+  color: color-mix(in srgb, var(--state-input) 78%, var(--text));
 }
 
 .run-state[data-state="awaiting_input"]::before {
@@ -417,7 +417,7 @@
 }
 
 .run-state[data-state="error"] {
-  color: var(--danger);
+  color: color-mix(in srgb, var(--danger) 70%, var(--text));
 }
 
 .run-state[data-state="error"]::before {

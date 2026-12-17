@@ -372,9 +372,9 @@
     color: var(--text-dim);
   }
 
-  .stat-card[data-kind="active"] .stat-card-value { color: var(--accent); }
-  .stat-card[data-kind="online"] .stat-card-value { color: var(--success); }
-  .stat-card[data-kind="pending"] .stat-card-value { color: var(--warning); }
+  .stat-card[data-kind="active"] .stat-card-value { color: color-mix(in srgb, var(--accent) 55%, var(--text)); }
+  .stat-card[data-kind="online"] .stat-card-value { color: color-mix(in srgb, var(--success) 82%, var(--text)); }
+  .stat-card[data-kind="pending"] .stat-card-value { color: color-mix(in srgb, var(--warning) 62%, var(--text)); }
 
   .mobile-overview-chrome .stat-cards {
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -507,7 +507,7 @@
     border-radius: 999px;
     border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
     background: color-mix(in srgb, var(--warning) 14%, transparent);
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
     font-size: 11px;
     font-weight: 600;
   }

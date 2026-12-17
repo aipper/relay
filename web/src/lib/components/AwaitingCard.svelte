@@ -53,14 +53,13 @@
   .awaiting-card {
     width: 100%;
     border-radius: var(--radius-lg);
-    border: 1px solid rgba(249, 115, 22, 0.28);
-    background: linear-gradient(165deg, rgba(255, 247, 237, 0.95), rgba(254, 243, 199, 0.72));
-    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+    background: color-mix(in srgb, var(--warning) 10%, var(--surface));
   }
 
   .awaiting-card-prompt {
     font-size: 12px;
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
     word-break: break-word;
     white-space: pre-wrap;
   }

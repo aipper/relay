@@ -36,6 +36,7 @@ export const test = base.extend<TestFixtures>({
       const seedParams = new URLSearchParams(window.location.search);
       const seedPerf = seedParams.get("e2e_perf") === "1";
       const seedPaged = seedParams.get("e2e_paged") === "1";
+      const seedStates = seedParams.get("e2e_states") === "1";
       const PERF_MESSAGES = (() => {
         if (!seedPerf) return DEFAULT_MESSAGES;
         const base = Date.now() - 1_500_000;
@@ -68,8 +69,16 @@ export const test = base.extend<TestFixtures>({
       })();
       const WS_STREAM: Record<string, object[]> = {
         "run-001": [{ type: "run.output", ts: new Date(Date.now() - 20_000).toISOString(), run_id: "run-001", seq: 10, data: { text: "[mock] real-time update from WebSocket\n" } }],
-        "run-003": [{ type: "run.permission_requested", ts: new Date(Date.now() - 5_000).toISOString(), run_id: "run-003", data: { request_id: "req-001", reason: "tool", op_tool: "fs.write", op_args_summary: '{"path":"/etc/passwd"}', approve_text: "同意", deny_text: "拒绝", prompt: "Tool fs.write wants to write to /etc/passwd. Allow?" } }],
+        "run-003": [{ type: "run.permission_requested", ts: new Date(Date.now() - 5_000).toISOString(), run_id: "run-003", data: { request_id: "req-001", reason: "tool", op_tool: "fs.write", op_args_summary: '{"path":"/etc/passwd"}', op_args: { path: "/etc/passwd", mode: "append" }, approve_text: "同意", deny_text: "拒绝", prompt: "Tool fs.write wants to write to /etc/passwd. Allow?" } }],
       };
+      if (seedStates) {
+        WS_STREAM["run-004"] = [{
+          type: "run.awaiting_input",
+          ts: new Date(Date.now() - 3_000).toISOString(),
+          run_id: "run-004",
+          data: { reason: "prompt", prompt: "需要你确认下一步：继续部署到灰度环境吗？" },
+        }];
+      }
       const DEFAULT_PROJECTS: any[] = [
         { id: "proj-relay", host_id: "host-dev", root_path: "/home/ab/projects/relay", name: "relay", kind: "git", git_remote: "https://github.com/example/relay.git", default_branch: "main", created_at: new Date(Date.now() - 1_000_000).toISOString(), last_active_at: new Date(Date.now() - 30_000).toISOString(), archived_at: null },
         { id: "proj-web", host_id: "host-dev", root_path: "/home/ab/projects/web", name: "web", kind: "folder", git_remote: null, default_branch: null, created_at: new Date(Date.now() - 1_000_000).toISOString(), last_active_at: new Date(Date.now() - 580_000).toISOString(), archived_at: null },
@@ -94,6 +103,21 @@ export const test = base.extend<TestFixtures>({
             last_active_at: new Date(now - 120_000 - i * 60_000).toISOString(),
           });
         }
+      }
+      if (seedStates) {
+        const now = Date.now();
+        DEFAULT_SESSIONS.push({
+          id: "run-004",
+          host_id: "host-dev",
+          project_id: "proj-relay",
+          tool: "opencode",
+          cwd: "/home/ab/projects/relay",
+          status: "awaiting_input",
+          pending_reason: "prompt",
+          pending_prompt: "需要你确认下一步：继续部署到灰度环境吗？",
+          started_at: new Date(now - 150_000).toISOString(),
+          last_active_at: new Date(now - 10_000).toISOString(),
+        });
       }
       const normalizeProject = (project: any) => {
         const runs = DEFAULT_SESSIONS.filter((r) => r.project_id === project.id);

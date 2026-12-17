@@ -1,0 +1,2591 @@
+{
+  "1440-overview": {
+    "shot": "shots/1440-overview.png",
+    "viewport": {
+      "w": 1440,
+      "h": 960
+    },
+    "doc": {
+      "scrollWidth": 1440,
+      "scrollHeight": 960,
+      "innerWidth": 1440,
+      "innerHeight": 960
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "flex",
+    "bottomNavDisplay": "none",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 1,
+    "sidebar": {
+      "visible": true,
+      "rect": {
+        "x": 16,
+        "y": 61,
+        "w": 400,
+        "h": 887,
+        "bottom": 948,
+        "right": 416
+      }
+    },
+    "main": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 61,
+        "w": 996,
+        "h": 887,
+        "bottom": 948,
+        "right": 1424
+      }
+    },
+    "overview": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 61,
+        "w": 996,
+        "h": 887,
+        "bottom": 948,
+        "right": 1424
+      }
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [
+      {
+        "label": "总会话",
+        "value": "4"
+      },
+      {
+        "label": "活跃",
+        "value": "1"
+      },
+      {
+        "label": "在线主机",
+        "value": "1/2"
+      },
+      {
+        "label": "待处理",
+        "value": "2"
+      }
+    ],
+    "pendingItems": [
+      {
+        "text": "tmp Development · opencode · 刚刚 待审批",
+        "state": "awaiting_approval"
+      },
+      {
+        "text": "relay Development · opencode · 10秒前 等待输入",
+        "state": "awaiting_input"
+      }
+    ],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      }
+    ],
+    "contextBar": null,
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": false,
+      "rect": null,
+      "rows": 0,
+      "badges": [],
+      "column": null
+    },
+    "composer": {
+      "visible": false,
+      "rect": null,
+      "inputVisible": false
+    },
+    "modal": null,
+    "awaiting": null,
+    "approvalCard": null,
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "1440-detail": {
+    "shot": "shots/1440-detail.png",
+    "viewport": {
+      "w": 1440,
+      "h": 960
+    },
+    "doc": {
+      "scrollWidth": 1440,
+      "scrollHeight": 960,
+      "innerWidth": 1440,
+      "innerHeight": 960
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "flex",
+    "bottomNavDisplay": "none",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 1,
+    "sidebar": {
+      "visible": true,
+      "rect": {
+        "x": 16,
+        "y": 61,
+        "w": 400,
+        "h": 887,
+        "bottom": 948,
+        "right": 416
+      }
+    },
+    "main": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 61,
+        "w": 996,
+        "h": 887,
+        "bottom": 948,
+        "right": 1424
+      }
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      }
+    ],
+    "contextBar": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 109,
+        "w": 996,
+        "h": 67,
+        "bottom": 176,
+        "right": 1424
+      },
+      "text": "host-dev Development cwd /home/ab/projects/relay run run-001 tool opencode 活跃 30秒前 model gpt-4o claude-3-5-sonnet 上下文 7 刷新",
+      "hasHost": true,
+      "hasCwd": true,
+      "hasContextGauge": true,
+      "modelVisible": true,
+      "approvalButtons": 0
+    },
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 230,
+        "w": 996,
+        "h": 617,
+        "bottom": 847,
+        "right": 1424
+      },
+      "rows": 7,
+      "badges": [
+        {
+          "label": "系统",
+          "kind": "system"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "工具调用",
+          "kind": "tool_call"
+        },
+        {
+          "label": "工具结果",
+          "kind": "tool_result"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "用户输入",
+          "kind": "user"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        }
+      ],
+      "column": {
+        "rect": {
+          "x": 606,
+          "y": 247,
+          "w": 641,
+          "h": 643,
+          "bottom": 890,
+          "right": 1246
+        },
+        "maxWidth": "640.688px",
+        "gapLeft": 178,
+        "gapRight": 178
+      }
+    },
+    "composer": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 847,
+        "w": 996,
+        "h": 101,
+        "bottom": 948,
+        "right": 1424
+      },
+      "inputVisible": true
+    },
+    "modal": null,
+    "awaiting": null,
+    "approvalCard": null,
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "1440-approval": {
+    "shot": "shots/1440-approval.png",
+    "viewport": {
+      "w": 1440,
+      "h": 960
+    },
+    "doc": {
+      "scrollWidth": 1440,
+      "scrollHeight": 960,
+      "innerWidth": 1440,
+      "innerHeight": 960
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "flex",
+    "bottomNavDisplay": "none",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 1,
+    "sidebar": {
+      "visible": true,
+      "rect": {
+        "x": 16,
+        "y": 61,
+        "w": 400,
+        "h": 887,
+        "bottom": 948,
+        "right": 416
+      }
+    },
+    "main": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 61,
+        "w": 996,
+        "h": 887,
+        "bottom": 948,
+        "right": 1424
+      }
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      }
+    ],
+    "contextBar": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 109,
+        "w": 996,
+        "h": 67,
+        "bottom": 176,
+        "right": 1424
+      },
+      "text": "host-dev Development cwd /tmp run run-003 tool opencode 活跃 刚刚 model gpt-4o claude-3-5-sonnet 上下文 8 刷新",
+      "hasHost": true,
+      "hasCwd": false,
+      "hasContextGauge": true,
+      "modelVisible": true,
+      "approvalButtons": 0
+    },
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 402,
+        "w": 996,
+        "h": 445,
+        "bottom": 847,
+        "right": 1424
+      },
+      "rows": 7,
+      "badges": [
+        {
+          "label": "系统",
+          "kind": "system"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "工具调用",
+          "kind": "tool_call"
+        },
+        {
+          "label": "工具结果",
+          "kind": "tool_result"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "用户输入",
+          "kind": "user"
+        },
+        {
+          "label": "审批",
+          "kind": "approval"
+        }
+      ],
+      "column": {
+        "rect": {
+          "x": 606,
+          "y": 301,
+          "w": 641,
+          "h": 529,
+          "bottom": 830,
+          "right": 1246
+        },
+        "maxWidth": "640.688px",
+        "gapLeft": 178,
+        "gapRight": 178
+      }
+    },
+    "composer": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 847,
+        "w": 996,
+        "h": 101,
+        "bottom": 948,
+        "right": 1424
+      },
+      "inputVisible": true
+    },
+    "modal": {
+      "visible": true,
+      "rect": {
+        "x": 445,
+        "y": 355,
+        "w": 550,
+        "h": 250,
+        "bottom": 605,
+        "right": 995
+      },
+      "actions": [
+        {
+          "text": "取消",
+          "cls": "btn-ghost",
+          "visible": true,
+          "bg": "rgba(0, 0, 0, 0)",
+          "color": "rgb(90, 111, 99)"
+        },
+        {
+          "text": "中止运行",
+          "cls": "btn-danger-outline",
+          "visible": true,
+          "bg": "rgba(0, 0, 0, 0)",
+          "color": "color(srgb 0.567059 0.25451 0.21451)"
+        },
+        {
+          "text": "拒绝",
+          "cls": "btn-outline",
+          "visible": true,
+          "bg": "rgba(0, 0, 0, 0)",
+          "color": "rgb(20, 32, 26)"
+        },
+        {
+          "text": "同意",
+          "cls": "btn-primary",
+          "visible": true,
+          "bg": "rgb(32, 116, 74)",
+          "color": "rgb(255, 255, 255)"
+        }
+      ],
+      "primaryCount": 1,
+      "focusedText": "取消",
+      "details": [
+        {
+          "summary": "参数",
+          "open": false,
+          "preFont": "Geist, \"JetBrains Mono\", \"Fira Code\", \"Noto Sans Mono CJK SC\", \"Noto Sans SC\", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace"
+        }
+      ],
+      "role": "dialog",
+      "ariaModal": "true"
+    },
+    "awaiting": null,
+    "approvalCard": {
+      "visible": true,
+      "openButton": true
+    },
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "1440-awaiting-input": {
+    "shot": "shots/1440-awaiting-input.png",
+    "viewport": {
+      "w": 1440,
+      "h": 960
+    },
+    "doc": {
+      "scrollWidth": 1440,
+      "scrollHeight": 960,
+      "innerWidth": 1440,
+      "innerHeight": 960
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "flex",
+    "bottomNavDisplay": "none",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 1,
+    "sidebar": {
+      "visible": true,
+      "rect": {
+        "x": 16,
+        "y": 61,
+        "w": 400,
+        "h": 887,
+        "bottom": 948,
+        "right": 416
+      }
+    },
+    "main": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 61,
+        "w": 996,
+        "h": 887,
+        "bottom": 948,
+        "right": 1424
+      }
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      }
+    ],
+    "contextBar": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 109,
+        "w": 996,
+        "h": 67,
+        "bottom": 176,
+        "right": 1424
+      },
+      "text": "host-dev Development cwd /home/ab/projects/relay run run-004 tool opencode 活跃 10秒前 model gpt-4o claude-3-5-sonnet 上下文 6 刷新",
+      "hasHost": true,
+      "hasCwd": true,
+      "hasContextGauge": true,
+      "modelVisible": true,
+      "approvalButtons": 0
+    },
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 377,
+        "w": 996,
+        "h": 470,
+        "bottom": 847,
+        "right": 1424
+      },
+      "rows": 6,
+      "badges": [
+        {
+          "label": "系统",
+          "kind": "system"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "工具调用",
+          "kind": "tool_call"
+        },
+        {
+          "label": "工具结果",
+          "kind": "tool_result"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "用户输入",
+          "kind": "user"
+        }
+      ],
+      "column": {
+        "rect": {
+          "x": 606,
+          "y": 394,
+          "w": 641,
+          "h": 491,
+          "bottom": 885,
+          "right": 1246
+        },
+        "maxWidth": "640.688px",
+        "gapLeft": 178,
+        "gapRight": 178
+      }
+    },
+    "composer": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 847,
+        "w": 996,
+        "h": 101,
+        "bottom": 948,
+        "right": 1424
+      },
+      "inputVisible": true
+    },
+    "modal": null,
+    "awaiting": {
+      "visible": true,
+      "rect": {
+        "x": 428,
+        "y": 228,
+        "w": 996,
+        "h": 125,
+        "bottom": 353,
+        "right": 1424
+      },
+      "prompt": "需要你确认下一步：继续部署到灰度环境吗？",
+      "textareaVisible": true
+    },
+    "approvalCard": null,
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "1440-settings": {
+    "shot": "shots/1440-settings.png",
+    "viewport": {
+      "w": 1440,
+      "h": 960
+    },
+    "doc": {
+      "scrollWidth": 1440,
+      "scrollHeight": 960,
+      "innerWidth": 1440,
+      "innerHeight": 960
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "flex",
+    "bottomNavDisplay": "none",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 0,
+    "searchVisible": 0,
+    "sidebar": {
+      "visible": false,
+      "rect": null
+    },
+    "main": {
+      "visible": false,
+      "rect": null
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [],
+    "contextBar": null,
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": false,
+      "rect": null,
+      "rows": 0,
+      "badges": [],
+      "column": null
+    },
+    "composer": {
+      "visible": false,
+      "rect": null,
+      "inputVisible": false
+    },
+    "modal": null,
+    "awaiting": null,
+    "approvalCard": null,
+    "settings": {
+      "title": "设置",
+      "visible": true,
+      "cards": 4
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "768-overview": {
+    "shot": "shots/768-overview.png",
+    "viewport": {
+      "w": 768,
+      "h": 1024
+    },
+    "doc": {
+      "scrollWidth": 768,
+      "scrollHeight": 1024,
+      "innerWidth": 768,
+      "innerHeight": 1024
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "none",
+    "bottomNavDisplay": "flex",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 1,
+    "sidebar": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 56,
+        "w": 280,
+        "h": 911,
+        "bottom": 967,
+        "right": 292
+      }
+    },
+    "main": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 56,
+        "w": 452,
+        "h": 911,
+        "bottom": 967,
+        "right": 756
+      }
+    },
+    "overview": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 56,
+        "w": 452,
+        "h": 911,
+        "bottom": 967,
+        "right": 756
+      }
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [
+      {
+        "label": "总会话",
+        "value": "4"
+      },
+      {
+        "label": "活跃",
+        "value": "1"
+      },
+      {
+        "label": "在线主机",
+        "value": "1/2"
+      },
+      {
+        "label": "待处理",
+        "value": "2"
+      }
+    ],
+    "pendingItems": [
+      {
+        "text": "tmp Development · opencode · 刚刚 待审批",
+        "state": "awaiting_approval"
+      },
+      {
+        "text": "relay Development · opencode · 10秒前 等待输入",
+        "state": "awaiting_input"
+      }
+    ],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      }
+    ],
+    "contextBar": null,
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": false,
+      "rect": null,
+      "rows": 0,
+      "badges": [],
+      "column": null
+    },
+    "composer": {
+      "visible": false,
+      "rect": null,
+      "inputVisible": false
+    },
+    "modal": null,
+    "awaiting": null,
+    "approvalCard": null,
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "768-detail": {
+    "shot": "shots/768-detail.png",
+    "viewport": {
+      "w": 768,
+      "h": 1024
+    },
+    "doc": {
+      "scrollWidth": 768,
+      "scrollHeight": 1024,
+      "innerWidth": 768,
+      "innerHeight": 1024
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "none",
+    "bottomNavDisplay": "flex",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 1,
+    "sidebar": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 56,
+        "w": 280,
+        "h": 911,
+        "bottom": 967,
+        "right": 292
+      }
+    },
+    "main": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 56,
+        "w": 452,
+        "h": 911,
+        "bottom": 967,
+        "right": 756
+      }
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      }
+    ],
+    "contextBar": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 104,
+        "w": 452,
+        "h": 85,
+        "bottom": 189,
+        "right": 756
+      },
+      "text": "host-dev Development cwd /home/ab/projects/relay run run-001 tool opencode 活跃 30秒前 model gpt-4o claude-3-5-sonnet 上下文 7 刷新",
+      "hasHost": true,
+      "hasCwd": true,
+      "hasContextGauge": true,
+      "modelVisible": true,
+      "approvalButtons": 0
+    },
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 243,
+        "w": 452,
+        "h": 623,
+        "bottom": 866,
+        "right": 756
+      },
+      "rows": 7,
+      "badges": [
+        {
+          "label": "系统",
+          "kind": "system"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "工具调用",
+          "kind": "tool_call"
+        },
+        {
+          "label": "工具结果",
+          "kind": "tool_result"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "用户输入",
+          "kind": "user"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        }
+      ],
+      "column": {
+        "rect": {
+          "x": 321,
+          "y": 256,
+          "w": 418,
+          "h": 664,
+          "bottom": 920,
+          "right": 739
+        },
+        "maxWidth": "640.688px",
+        "gapLeft": 17,
+        "gapRight": 17
+      }
+    },
+    "composer": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 866,
+        "w": 452,
+        "h": 101,
+        "bottom": 967,
+        "right": 756
+      },
+      "inputVisible": true
+    },
+    "modal": null,
+    "awaiting": null,
+    "approvalCard": null,
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "768-approval": {
+    "shot": "shots/768-approval.png",
+    "viewport": {
+      "w": 768,
+      "h": 1024
+    },
+    "doc": {
+      "scrollWidth": 768,
+      "scrollHeight": 1024,
+      "innerWidth": 768,
+      "innerHeight": 1024
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "none",
+    "bottomNavDisplay": "flex",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 1,
+    "sidebar": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 56,
+        "w": 280,
+        "h": 911,
+        "bottom": 967,
+        "right": 292
+      }
+    },
+    "main": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 56,
+        "w": 452,
+        "h": 911,
+        "bottom": 967,
+        "right": 756
+      }
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      }
+    ],
+    "contextBar": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 104,
+        "w": 452,
+        "h": 85,
+        "bottom": 189,
+        "right": 756
+      },
+      "text": "host-dev Development cwd /tmp run run-003 tool opencode 活跃 刚刚 model gpt-4o claude-3-5-sonnet 上下文 8 刷新",
+      "hasHost": true,
+      "hasCwd": false,
+      "hasContextGauge": true,
+      "modelVisible": true,
+      "approvalButtons": 0
+    },
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 448,
+        "w": 452,
+        "h": 418,
+        "bottom": 866,
+        "right": 756
+      },
+      "rows": 7,
+      "badges": [
+        {
+          "label": "系统",
+          "kind": "system"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "工具调用",
+          "kind": "tool_call"
+        },
+        {
+          "label": "工具结果",
+          "kind": "tool_result"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "用户输入",
+          "kind": "user"
+        },
+        {
+          "label": "审批",
+          "kind": "approval"
+        }
+      ],
+      "column": {
+        "rect": {
+          "x": 321,
+          "y": 299,
+          "w": 418,
+          "h": 550,
+          "bottom": 849,
+          "right": 739
+        },
+        "maxWidth": "640.688px",
+        "gapLeft": 17,
+        "gapRight": 17
+      }
+    },
+    "composer": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 866,
+        "w": 452,
+        "h": 101,
+        "bottom": 967,
+        "right": 756
+      },
+      "inputVisible": true
+    },
+    "modal": {
+      "visible": true,
+      "rect": {
+        "x": 109,
+        "y": 387,
+        "w": 550,
+        "h": 250,
+        "bottom": 637,
+        "right": 659
+      },
+      "actions": [
+        {
+          "text": "取消",
+          "cls": "btn-ghost",
+          "visible": true,
+          "bg": "rgba(0, 0, 0, 0)",
+          "color": "rgb(90, 111, 99)"
+        },
+        {
+          "text": "中止运行",
+          "cls": "btn-danger-outline",
+          "visible": true,
+          "bg": "rgba(0, 0, 0, 0)",
+          "color": "color(srgb 0.567059 0.25451 0.21451)"
+        },
+        {
+          "text": "拒绝",
+          "cls": "btn-outline",
+          "visible": true,
+          "bg": "rgba(0, 0, 0, 0)",
+          "color": "rgb(20, 32, 26)"
+        },
+        {
+          "text": "同意",
+          "cls": "btn-primary",
+          "visible": true,
+          "bg": "rgb(32, 116, 74)",
+          "color": "rgb(255, 255, 255)"
+        }
+      ],
+      "primaryCount": 1,
+      "focusedText": "取消",
+      "details": [
+        {
+          "summary": "参数",
+          "open": false,
+          "preFont": "Geist, \"JetBrains Mono\", \"Fira Code\", \"Noto Sans Mono CJK SC\", \"Noto Sans SC\", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace"
+        }
+      ],
+      "role": "dialog",
+      "ariaModal": "true"
+    },
+    "awaiting": null,
+    "approvalCard": {
+      "visible": true,
+      "openButton": true
+    },
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "768-awaiting-input": {
+    "shot": "shots/768-awaiting-input.png",
+    "viewport": {
+      "w": 768,
+      "h": 1024
+    },
+    "doc": {
+      "scrollWidth": 768,
+      "scrollHeight": 1024,
+      "innerWidth": 768,
+      "innerHeight": 1024
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "none",
+    "bottomNavDisplay": "flex",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 1,
+    "sidebar": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 56,
+        "w": 280,
+        "h": 911,
+        "bottom": 967,
+        "right": 292
+      }
+    },
+    "main": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 56,
+        "w": 452,
+        "h": 911,
+        "bottom": 967,
+        "right": 756
+      }
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      }
+    ],
+    "contextBar": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 104,
+        "w": 452,
+        "h": 85,
+        "bottom": 189,
+        "right": 756
+      },
+      "text": "host-dev Development cwd /home/ab/projects/relay run run-004 tool opencode 活跃 10秒前 model gpt-4o claude-3-5-sonnet 上下文 6 刷新",
+      "hasHost": true,
+      "hasCwd": true,
+      "hasContextGauge": true,
+      "modelVisible": true,
+      "approvalButtons": 0
+    },
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 390,
+        "w": 452,
+        "h": 476,
+        "bottom": 866,
+        "right": 756
+      },
+      "rows": 6,
+      "badges": [
+        {
+          "label": "系统",
+          "kind": "system"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "工具调用",
+          "kind": "tool_call"
+        },
+        {
+          "label": "工具结果",
+          "kind": "tool_result"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "用户输入",
+          "kind": "user"
+        }
+      ],
+      "column": {
+        "rect": {
+          "x": 321,
+          "y": 407,
+          "w": 418,
+          "h": 513,
+          "bottom": 920,
+          "right": 739
+        },
+        "maxWidth": "640.688px",
+        "gapLeft": 17,
+        "gapRight": 17
+      }
+    },
+    "composer": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 866,
+        "w": 452,
+        "h": 101,
+        "bottom": 967,
+        "right": 756
+      },
+      "inputVisible": true
+    },
+    "modal": null,
+    "awaiting": {
+      "visible": true,
+      "rect": {
+        "x": 304,
+        "y": 241,
+        "w": 452,
+        "h": 125,
+        "bottom": 366,
+        "right": 756
+      },
+      "prompt": "需要你确认下一步：继续部署到灰度环境吗？",
+      "textareaVisible": true
+    },
+    "approvalCard": null,
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "768-settings": {
+    "shot": "shots/768-settings.png",
+    "viewport": {
+      "w": 768,
+      "h": 1024
+    },
+    "doc": {
+      "scrollWidth": 768,
+      "scrollHeight": 1024,
+      "innerWidth": 768,
+      "innerHeight": 1024
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "none",
+    "bottomNavDisplay": "flex",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 0,
+    "searchVisible": 0,
+    "sidebar": {
+      "visible": false,
+      "rect": null
+    },
+    "main": {
+      "visible": false,
+      "rect": null
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [],
+    "contextBar": null,
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": false,
+      "rect": null,
+      "rows": 0,
+      "badges": [],
+      "column": null
+    },
+    "composer": {
+      "visible": false,
+      "rect": null,
+      "inputVisible": false
+    },
+    "modal": null,
+    "awaiting": null,
+    "approvalCard": null,
+    "settings": {
+      "title": "设置",
+      "visible": true,
+      "cards": 4
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "390-overview": {
+    "shot": "shots/390-overview.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "doc": {
+      "scrollWidth": 390,
+      "scrollHeight": 844,
+      "innerWidth": 390,
+      "innerHeight": 844
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "none",
+    "bottomNavDisplay": "flex",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 1,
+    "sidebar": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 165,
+        "w": 366,
+        "h": 622,
+        "bottom": 787,
+        "right": 378
+      }
+    },
+    "main": {
+      "visible": false,
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0,
+        "bottom": 0,
+        "right": 0
+      }
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 56,
+        "w": 366,
+        "h": 101,
+        "bottom": 157,
+        "right": 378
+      }
+    },
+    "statCards": [
+      {
+        "label": "总会话",
+        "value": "4"
+      },
+      {
+        "label": "活跃",
+        "value": "1"
+      },
+      {
+        "label": "在线主机",
+        "value": "1/2"
+      },
+      {
+        "label": "待处理",
+        "value": "2"
+      }
+    ],
+    "pendingItems": [],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "7px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      }
+    ],
+    "contextBar": null,
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": false,
+      "rect": null,
+      "rows": 0,
+      "badges": [],
+      "column": null
+    },
+    "composer": {
+      "visible": false,
+      "rect": null,
+      "inputVisible": false
+    },
+    "modal": null,
+    "awaiting": null,
+    "approvalCard": null,
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "390-detail": {
+    "shot": "shots/390-detail.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "doc": {
+      "scrollWidth": 390,
+      "scrollHeight": 844,
+      "innerWidth": 390,
+      "innerHeight": 844
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "none",
+    "bottomNavDisplay": "flex",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 0,
+    "sidebar": {
+      "visible": false,
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0,
+        "bottom": 0,
+        "right": 0
+      }
+    },
+    "main": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 56,
+        "w": 366,
+        "h": 731,
+        "bottom": 787,
+        "right": 378
+      }
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "0px",
+        "shapeH": "0px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      }
+    ],
+    "contextBar": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 112,
+        "w": 366,
+        "h": 80,
+        "bottom": 192,
+        "right": 378
+      },
+      "text": "host-dev Development cwd /home/ab/projects/relay run run-001 tool opencode model gpt-4o claude-3-5-sonnet 上下文 7 刷新",
+      "hasHost": true,
+      "hasCwd": true,
+      "hasContextGauge": true,
+      "modelVisible": true,
+      "approvalButtons": 0
+    },
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 242,
+        "w": 366,
+        "h": 463,
+        "bottom": 705,
+        "right": 378
+      },
+      "rows": 7,
+      "badges": [
+        {
+          "label": "系统",
+          "kind": "system"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "工具调用",
+          "kind": "tool_call"
+        },
+        {
+          "label": "工具结果",
+          "kind": "tool_result"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "用户输入",
+          "kind": "user"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        }
+      ],
+      "column": {
+        "rect": {
+          "x": 21,
+          "y": 35,
+          "w": 348,
+          "h": 774,
+          "bottom": 809,
+          "right": 369
+        },
+        "maxWidth": "640.688px",
+        "gapLeft": 9,
+        "gapRight": 9
+      }
+    },
+    "composer": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 705,
+        "w": 366,
+        "h": 82,
+        "bottom": 787,
+        "right": 378
+      },
+      "inputVisible": true
+    },
+    "modal": null,
+    "awaiting": null,
+    "approvalCard": null,
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "390-approval": {
+    "shot": "shots/390-approval.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "doc": {
+      "scrollWidth": 390,
+      "scrollHeight": 844,
+      "innerWidth": 390,
+      "innerHeight": 844
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "none",
+    "bottomNavDisplay": "flex",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 0,
+    "sidebar": {
+      "visible": false,
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0,
+        "bottom": 0,
+        "right": 0
+      }
+    },
+    "main": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 56,
+        "w": 366,
+        "h": 731,
+        "bottom": 787,
+        "right": 378
+      }
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "0px",
+        "shapeH": "0px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "0px",
+        "shapeH": "0px",
+        "shapeBorder": "none solid solid"
+      }
+    ],
+    "contextBar": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 112,
+        "w": 366,
+        "h": 80,
+        "bottom": 192,
+        "right": 378
+      },
+      "text": "host-dev Development cwd /tmp run run-003 tool opencode model gpt-4o claude-3-5-sonnet 上下文 8 刷新",
+      "hasHost": true,
+      "hasCwd": false,
+      "hasContextGauge": true,
+      "modelVisible": true,
+      "approvalButtons": 0
+    },
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 447,
+        "w": 366,
+        "h": 258,
+        "bottom": 705,
+        "right": 378
+      },
+      "rows": 7,
+      "badges": [
+        {
+          "label": "系统",
+          "kind": "system"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "工具调用",
+          "kind": "tool_call"
+        },
+        {
+          "label": "工具结果",
+          "kind": "tool_result"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "用户输入",
+          "kind": "user"
+        },
+        {
+          "label": "审批",
+          "kind": "approval"
+        }
+      ],
+      "column": {
+        "rect": {
+          "x": 21,
+          "y": 80,
+          "w": 348,
+          "h": 616,
+          "bottom": 696,
+          "right": 369
+        },
+        "maxWidth": "640.688px",
+        "gapLeft": 9,
+        "gapRight": 9
+      }
+    },
+    "composer": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 705,
+        "w": 366,
+        "h": 82,
+        "bottom": 787,
+        "right": 378
+      },
+      "inputVisible": true
+    },
+    "modal": {
+      "visible": true,
+      "rect": {
+        "x": 16,
+        "y": 297,
+        "w": 358,
+        "h": 250,
+        "bottom": 547,
+        "right": 374
+      },
+      "actions": [
+        {
+          "text": "取消",
+          "cls": "btn-ghost",
+          "visible": true,
+          "bg": "rgba(0, 0, 0, 0)",
+          "color": "rgb(90, 111, 99)"
+        },
+        {
+          "text": "中止运行",
+          "cls": "btn-danger-outline",
+          "visible": true,
+          "bg": "rgba(0, 0, 0, 0)",
+          "color": "color(srgb 0.567059 0.25451 0.21451)"
+        },
+        {
+          "text": "拒绝",
+          "cls": "btn-outline",
+          "visible": true,
+          "bg": "rgba(0, 0, 0, 0)",
+          "color": "rgb(20, 32, 26)"
+        },
+        {
+          "text": "同意",
+          "cls": "btn-primary",
+          "visible": true,
+          "bg": "rgb(32, 116, 74)",
+          "color": "rgb(255, 255, 255)"
+        }
+      ],
+      "primaryCount": 1,
+      "focusedText": "取消",
+      "details": [
+        {
+          "summary": "参数",
+          "open": false,
+          "preFont": "Geist, \"JetBrains Mono\", \"Fira Code\", \"Noto Sans Mono CJK SC\", \"Noto Sans SC\", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace"
+        }
+      ],
+      "role": "dialog",
+      "ariaModal": "true"
+    },
+    "awaiting": null,
+    "approvalCard": {
+      "visible": true,
+      "openButton": true
+    },
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "390-awaiting-input": {
+    "shot": "shots/390-awaiting-input.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "doc": {
+      "scrollWidth": 390,
+      "scrollHeight": 844,
+      "innerWidth": 390,
+      "innerHeight": 844
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "none",
+    "bottomNavDisplay": "flex",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 1,
+    "searchVisible": 0,
+    "sidebar": {
+      "visible": false,
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0,
+        "bottom": 0,
+        "right": 0
+      }
+    },
+    "main": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 56,
+        "w": 366,
+        "h": 731,
+        "bottom": 787,
+        "right": 378
+      }
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [
+      {
+        "text": "待审批",
+        "state": "awaiting_approval",
+        "color": "color(srgb 0.457725 0.351608 0.111686)",
+        "bg": "color(srgb 0.457725 0.351608 0.111686 / 0.12)",
+        "shapeW": "0px",
+        "shapeH": "0px",
+        "shapeBorder": "none solid solid"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "运行中",
+        "state": "running",
+        "color": "color(srgb 0.0977255 0.414902 0.249882)",
+        "bg": "color(srgb 0.0977255 0.414902 0.249882 / 0.12)",
+        "shapeW": "8px",
+        "shapeH": "8px",
+        "shapeBorder": "solid"
+      },
+      {
+        "text": "已结束",
+        "state": "ended",
+        "color": "rgb(90, 111, 99)",
+        "bg": "color(srgb 0.352941 0.435294 0.388235 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      },
+      {
+        "text": "等待输入",
+        "state": "awaiting_input",
+        "color": "color(srgb 0.567843 0.28149 0.0499608)",
+        "bg": "color(srgb 0.567843 0.28149 0.0499608 / 0.12)",
+        "shapeW": "6px",
+        "shapeH": "6px",
+        "shapeBorder": "none"
+      }
+    ],
+    "contextBar": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 112,
+        "w": 366,
+        "h": 80,
+        "bottom": 192,
+        "right": 378
+      },
+      "text": "host-dev Development cwd /home/ab/projects/relay run run-004 tool opencode model gpt-4o claude-3-5-sonnet 上下文 6 刷新",
+      "hasHost": true,
+      "hasCwd": true,
+      "hasContextGauge": true,
+      "modelVisible": true,
+      "approvalButtons": 0
+    },
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 389,
+        "w": 366,
+        "h": 316,
+        "bottom": 705,
+        "right": 378
+      },
+      "rows": 6,
+      "badges": [
+        {
+          "label": "系统",
+          "kind": "system"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "工具调用",
+          "kind": "tool_call"
+        },
+        {
+          "label": "工具结果",
+          "kind": "tool_result"
+        },
+        {
+          "label": "助手",
+          "kind": "assistant"
+        },
+        {
+          "label": "用户输入",
+          "kind": "user"
+        }
+      ],
+      "column": {
+        "rect": {
+          "x": 21,
+          "y": 291,
+          "w": 348,
+          "h": 569,
+          "bottom": 860,
+          "right": 369
+        },
+        "maxWidth": "640.688px",
+        "gapLeft": 9,
+        "gapRight": 9
+      }
+    },
+    "composer": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 705,
+        "w": 366,
+        "h": 82,
+        "bottom": 787,
+        "right": 378
+      },
+      "inputVisible": true
+    },
+    "modal": null,
+    "awaiting": {
+      "visible": true,
+      "rect": {
+        "x": 12,
+        "y": 244,
+        "w": 366,
+        "h": 125,
+        "bottom": 369,
+        "right": 378
+      },
+      "prompt": "需要你确认下一步：继续部署到灰度环境吗？",
+      "textareaVisible": true
+    },
+    "approvalCard": null,
+    "settings": {
+      "title": "",
+      "visible": false,
+      "cards": 0
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  },
+  "390-settings": {
+    "shot": "shots/390-settings.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "doc": {
+      "scrollWidth": 390,
+      "scrollHeight": 844,
+      "innerWidth": 390,
+      "innerHeight": 844
+    },
+    "visibleNavs": 1,
+    "topbarNavDisplay": "none",
+    "bottomNavDisplay": "flex",
+    "brandCount": 1,
+    "brandVisible": true,
+    "codeRemoteCount": 0,
+    "searchDomCount": 0,
+    "searchVisible": 0,
+    "sidebar": {
+      "visible": false,
+      "rect": null
+    },
+    "main": {
+      "visible": false,
+      "rect": null
+    },
+    "overview": {
+      "visible": false,
+      "rect": null
+    },
+    "mobileChrome": {
+      "visible": false,
+      "rect": null
+    },
+    "statCards": [],
+    "pendingItems": [],
+    "statusPills": [],
+    "contextBar": null,
+    "detailTabsCount": 0,
+    "feed": {
+      "visible": false,
+      "rect": null,
+      "rows": 0,
+      "badges": [],
+      "column": null
+    },
+    "composer": {
+      "visible": false,
+      "rect": null,
+      "inputVisible": false
+    },
+    "modal": null,
+    "awaiting": null,
+    "approvalCard": null,
+    "settings": {
+      "title": "设置",
+      "visible": true,
+      "cards": 4
+    },
+    "bodyBg": "rgb(244, 246, 244)"
+  }
+}

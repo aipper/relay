@@ -272,19 +272,19 @@
   .risk-pill[data-kind="read"] {
     background: color-mix(in srgb, #38bdf8 12%, transparent);
     border-color: color-mix(in srgb, #38bdf8 25%, transparent);
-    color: #38bdf8;
+    color: color-mix(in srgb, #38bdf8 42%, var(--text));
   }
 
   .risk-pill[data-kind="write"] {
     background: color-mix(in srgb, var(--warning) 12%, transparent);
     border-color: color-mix(in srgb, var(--warning) 25%, transparent);
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
   }
 
   .risk-pill[data-kind="exec"] {
     background: color-mix(in srgb, var(--danger) 12%, transparent);
     border-color: color-mix(in srgb, var(--danger) 25%, transparent);
-    color: var(--danger);
+    color: color-mix(in srgb, var(--danger) 70%, var(--text));
   }
 
   .risk-pill[data-kind="other"] {
@@ -360,7 +360,7 @@
 
   .approval-questions-title {
     font-size: 12px;
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
     font-weight: 800;
     margin-bottom: 6px;
   }
@@ -382,7 +382,7 @@
     display: block;
     margin-top: 10px;
     font-size: 12px;
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
     font-weight: 800;
   }
 

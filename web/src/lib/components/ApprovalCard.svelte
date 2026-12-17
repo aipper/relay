@@ -109,7 +109,7 @@
   .approval-card-prompt {
     margin-top: 8px;
     font-size: 12px;
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
     word-break: break-word;
     white-space: pre-wrap;
   }
@@ -131,7 +131,7 @@
 
   .approval-questions-title {
     font-size: 12px;
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
     font-weight: 800;
     margin-bottom: 6px;
   }
@@ -153,7 +153,7 @@
     display: block;
     margin-top: 10px;
     font-size: 12px;
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
     font-weight: 800;
   }
 

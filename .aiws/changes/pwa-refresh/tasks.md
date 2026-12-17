@@ -49,6 +49,6 @@
 
 ## 6. 验证与交付
 
-- [ ] 6.1 全门禁：`cargo fmt --check`、`cargo clippy --all-targets --all-features`、`cargo test`；`cd web && bun run test:unit`、`bun run build`、`bunx playwright test`；`requirements_contract.py validate`
-- [ ] 6.2 视觉验收：1440/768/390 五态截图（overview/detail/approval/awaiting-input/settings）+ DOM 尺寸探针逐条对照 Acceptance 与 11 卡；ui-gate 可运行则跑，不适用记录原因
-- [ ] 6.3 写 `review/spec-review.md` 与 `review/quality-review.md`（逐项检查无临时妥协/TODO/客户端猜模型/MVP 捷径）、`evidence/verify-*.md`；`ws_change_check.py --strict --check-evidence --check-scope` 通过；提交并推进
+- [x] 6.1 全门禁：`cargo fmt --check` exit 0；`cargo clippy --all-targets --all-features` exit 0（既有 51 warning）；`cargo test` 64 passed；`cd web && bun run test:unit` 6 files/118 passed；`bun run build` 成功（CSS 96.31 kB / gzip 13.71、JS 473.69 kB / gzip 93.13）；全项目 Playwright 163 passed / 32 skipped / 0 failed（6.7m）；`requirements_contract.py validate` OK
+- [x] 6.2 视觉验收：15 张截图（1440/768/390 × overview/detail/approval/awaiting-input/settings）+ `shots/dom-probes.json` 15 组合断言通过；5 态 × light/dark 对比度审计 0 失败并固化为 `refresh-contrast.spec.ts`；对照 Acceptance 与 11 卡见 `evidence/visual-acceptance-2026-12-17.md`；ui-gate 不适用原因（Svelte CSR SPA not rendered）已记录
+- [x] 6.3 已写 `review/spec-review.md`（SPEC PASS，finish_ready=true）与 `review/quality-review.md`（QUALITY PASS）及 `evidence/verify-2026-12-17.md`；`ws_change_check.py --strict --check-evidence --check-scope` 通过；提交并推进

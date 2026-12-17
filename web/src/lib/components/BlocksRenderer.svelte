@@ -217,23 +217,23 @@
     flex: 0 0 auto;
   }
   .event-badge[data-kind="user"] {
-    color: var(--accent-bright);
+    color: color-mix(in srgb, var(--accent-bright) 82%, var(--text));
     border-color: color-mix(in srgb, var(--accent) 35%, transparent);
     background: var(--user-bubble-bg);
   }
   .event-badge[data-kind="assistant"] { color: var(--text); }
   .event-badge[data-kind="tool_call"] {
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
     border-color: color-mix(in srgb, var(--warning) 35%, transparent);
     background: color-mix(in srgb, var(--warning) 12%, transparent);
   }
   .event-badge[data-kind="tool_result"] {
-    color: var(--success);
+    color: color-mix(in srgb, var(--success) 82%, var(--text));
     border-color: color-mix(in srgb, var(--success) 35%, transparent);
     background: color-mix(in srgb, var(--success) 12%, transparent);
   }
   .event-badge[data-kind="approval"] {
-    color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
     border-color: color-mix(in srgb, var(--warning) 45%, transparent);
     background: color-mix(in srgb, var(--warning) 12%, transparent);
   }
@@ -345,9 +345,9 @@
     white-space: nowrap;
   }
   .tool-status { font-size: 12px; font-weight: 700; white-space: nowrap; flex: 0 0 auto; }
-  .tool-status.ok { color: var(--success); }
-  .tool-status.err { color: var(--danger); }
-  .tool-status.pending { color: var(--warning); }
+  .tool-status.ok { color: color-mix(in srgb, var(--success) 82%, var(--text)); }
+  .tool-status.err { color: color-mix(in srgb, var(--danger) 70%, var(--text)); }
+  .tool-status.pending { color: color-mix(in srgb, var(--warning) 62%, var(--text)); }
   .tool-chevron { color: var(--text-dim); font-size: 14px; flex: 0 0 auto; }
   .tool-card summary .chat-time { margin-left: auto; flex: 0 0 auto; }
   .tool-card-body { margin-top: 8px; text-align: left; }

@@ -504,8 +504,8 @@
 
   .ctx-bar[data-kind="warn"] .ctx-fill { background: var(--warning); }
   .ctx-bar[data-kind="high"] .ctx-fill { background: var(--danger); }
-  .ctx-bar[data-kind="warn"] .ctx-count { color: var(--warning); }
-  .ctx-bar[data-kind="high"] .ctx-count { color: var(--danger); }
+  .ctx-bar[data-kind="warn"] .ctx-count { color: color-mix(in srgb, var(--warning) 62%, var(--text)); }
+  .ctx-bar[data-kind="high"] .ctx-count { color: color-mix(in srgb, var(--danger) 70%, var(--text)); }
 
   .ctx-count {
     font-family: "Geist Mono", monospace;

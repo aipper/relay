@@ -181,7 +181,7 @@
   }
 
   .top-nav-btn.active {
-    color: var(--accent);
+    color: color-mix(in srgb, var(--accent) 55%, var(--text));
     background: var(--surface-2);
     border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   }
@@ -276,7 +276,7 @@
   }
 
   .nav-btn.active {
-    color: var(--accent);
+    color: color-mix(in srgb, var(--accent) 55%, var(--text));
   }
 
   .nav-btn:focus-visible {
