@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "kind": "aiws_scaffold_ledger",
+  "block": {
+    "version": 4,
+    "sha256": "6a7596fe513b2db462c9c9675f55e85ab3e3e1aacbfcba691071e314261f94ef",
+    "inserted_at": "2026-12-16T05:35:24.340Z"
+  }
+}

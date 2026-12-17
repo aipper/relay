@@ -1,0 +1,676 @@
+{
+  "schema_version": 1,
+  "kind": "aiws_projection_ledger",
+  "package_version": "0.5.14",
+  "generated_at": "2026-12-16T05:35:24.366Z",
+  "paths": {
+    ".agents/skills/ask-matt/PHASE-BOUNDARIES.md": {
+      "sha256": "a8aa20158609ef39e2b308b6ba0660c91066838d07a867202e63a7744a88a3ed",
+      "bytes": 4249
+    },
+    ".agents/skills/ask-matt/SKILL.md": {
+      "sha256": "1371f5ce005de0992a44b137748bfb960a56948aa9871b405fe9d90b24332e3c",
+      "bytes": 12594
+    },
+    ".agents/skills/ask-matt/agents/openai.yaml": {
+      "sha256": "bdffbc5a0a99ed1b6ef3253d251d755fd18162b9845972e380007f844b09b05c",
+      "bytes": 137
+    },
+    ".agents/skills/brandkit/SKILL.md": {
+      "sha256": "9584a127e535c90b686c8dcb5a707ede586dac6791fbf92cfd118c5fea96f9a0",
+      "bytes": 19057
+    },
+    ".agents/skills/brutalist-skill/SKILL.md": {
+      "sha256": "fffbaac8597f07679e9d87145533567658aedba3b5eca6f16a7075a333048caa",
+      "bytes": 8456
+    },
+    ".agents/skills/claude-handoff/SKILL.md": {
+      "sha256": "79357a18425d66d4c24048bedf83dceb79d3bba356f38014950f764a7fab4026",
+      "bytes": 1424
+    },
+    ".agents/skills/claude-handoff/agents/openai.yaml": {
+      "sha256": "2308a672978864633286fb9f0792b08657e501426b3f7883fc418d5d2eac5eb0",
+      "bytes": 141
+    },
+    ".agents/skills/code-review/SKILL.md": {
+      "sha256": "9c921a8d88138a41401d8897ca1bb852088ab1b7b605cdd04edc13e3e8aab6dd",
+      "bytes": 6721
+    },
+    ".agents/skills/code-review/agents/openai.yaml": {
+      "sha256": "8229ca854e11dc8e6aef2131ee03f31fb1561cf905fab9ccc325180cf3331352",
+      "bytes": 100
+    },
+    ".agents/skills/codebase-design/DEEPENING.md": {
+      "sha256": "f3dd099ce99289bd213914d8ee3e2429b78309c3957ca4583f7659551b1d53c1",
+      "bytes": 2553
+    },
+    ".agents/skills/codebase-design/DESIGN-IT-TWICE.md": {
+      "sha256": "c222ab5a82e0405672eb9062d62496139a08828e45d07fc5f18e4952c10fac1a",
+      "bytes": 2699
+    },
+    ".agents/skills/codebase-design/SKILL.md": {
+      "sha256": "2c20617f87ec8af6a434859f381b2f061a69b530444e74eb39e78bb016a6d1e2",
+      "bytes": 6446
+    },
+    ".agents/skills/codebase-design/agents/openai.yaml": {
+      "sha256": "edebc9e4fcfe102114012575eaa9600b9b5fd08c311664f389c36e7bc717740f",
+      "bytes": 102
+    },
+    ".agents/skills/diagnosing-bugs/SKILL.md": {
+      "sha256": "849198df88cdb65fd0d97236604c1fca7ff2f22d2f705f9724a800d0266b118d",
+      "bytes": 8664
+    },
+    ".agents/skills/diagnosing-bugs/agents/openai.yaml": {
+      "sha256": "3e430dbe4334a87597488c060cb3dc3786bb00c9182877d6f5ec41f62490e90b",
+      "bytes": 103
+    },
+    ".agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh": {
+      "sha256": "35103539fc36873eea36074769ad454f9379d6fc8b2dc0e26ce987fd3bfe5503",
+      "bytes": 1316
+    },
+    ".agents/skills/domain-modeling/ADR-FORMAT.md": {
+      "sha256": "944c92aa790e8fbdc9199640b170979abb8a34ba8d0fe18c2a01a63bce140ca0",
+      "bytes": 2733
+    },
+    ".agents/skills/domain-modeling/GLOSSARY-FORMAT.md": {
+      "sha256": "479bb4d9cae0ef5cca8fa23ffb5ed5b1b93b41490878315551ceb0c727146cb6",
+      "bytes": 2504
+    },
+    ".agents/skills/domain-modeling/SKILL.md": {
+      "sha256": "7b925d7b1e341a2eeae33ad68a8a8c0ab889a38ddd22a7598e4c240e5a7556a3",
+      "bytes": 3346
+    },
+    ".agents/skills/domain-modeling/agents/openai.yaml": {
+      "sha256": "f6bf2aa996c6e6f53fdd0708e18a0d16a56aed8322cca59fedbe3c0d2c75f06b",
+      "bytes": 101
+    },
+    ".agents/skills/e2e-playwright/SKILL.md": {
+      "sha256": "e7dcef6e3bfa0c91b891153e3de7cfb58e1e5e23d63d7128cd6cd92e99b55337",
+      "bytes": 2449
+    },
+    ".agents/skills/git-guardrails-claude-code/SKILL.md": {
+      "sha256": "69b291d655626a01602b998a1836fcb93c058ede68dfafddfd71e87f17074764",
+      "bytes": 2313
+    },
+    ".agents/skills/git-guardrails-claude-code/agents/openai.yaml": {
+      "sha256": "d53cd783fc0ac208dec9a4c267989284384785aab6422dccdaed42f9e40243ec",
+      "bytes": 112
+    },
+    ".agents/skills/git-guardrails-claude-code/scripts/block-dangerous-git.sh": {
+      "sha256": "234922b83c0a1737ee7300806c21ac0f389b07aaeb65c2d71ccedafbc5e1ea4b",
+      "bytes": 507
+    },
+    ".agents/skills/gpt-tasteskill/SKILL.md": {
+      "sha256": "d2dfb60b01f5b45bdc2d25a3c6a7eed04d6ec59715361182c2f49369a3f87a77",
+      "bytes": 8384
+    },
+    ".agents/skills/grill-me/SKILL.md": {
+      "sha256": "caaf8b8de1684f96e26b28f3c29189db5c89cce4b73e1c93d86164f66ef88637",
+      "bytes": 157
+    },
+    ".agents/skills/grill-me/agents/openai.yaml": {
+      "sha256": "c061e39c3e0f9d865fb1b97556d485704af2a8a58f4b8221a8917a5c2074a32b",
+      "bytes": 137
+    },
+    ".agents/skills/grill-with-docs/SKILL.md": {
+      "sha256": "7de372c13488f1ee96cc11cd8907b56b6809cc93eef776eeddd37de6b6cbe3fe",
+      "bytes": 247
+    },
+    ".agents/skills/grill-with-docs/agents/openai.yaml": {
+      "sha256": "94cd0ab161fb468a836349f5ed482ba58ce8e709a05c57ce533d739dbd35cca9",
+      "bytes": 145
+    },
+    ".agents/skills/grilling/SKILL.md": {
+      "sha256": "094b08ae88ab780a8018ed10c11ee77e746629d6050c607dc87fa8815476fc4f",
+      "bytes": 2438
+    },
+    ".agents/skills/grilling/agents/openai.yaml": {
+      "sha256": "cf29b9a8dbf35a58a908a6ca4f64dcd86c2b2130291eee0a78b9f706b138825b",
+      "bytes": 105
+    },
+    ".agents/skills/handoff/SKILL.md": {
+      "sha256": "4cbb043950dad2ffd3662ff1a5a0b51ae676004b5cae10e3787e8ee7a4ee69d3",
+      "bytes": 940
+    },
+    ".agents/skills/handoff/agents/openai.yaml": {
+      "sha256": "5c479fd562c691851690e8b18c8501045bef0943c10743d636b2fae26add1d28",
+      "bytes": 141
+    },
+    ".agents/skills/image-to-code-skill/SKILL.md": {
+      "sha256": "4c060a8064a8b13380bc2ef3d6e6a1d0b1e316aa093cd9807d0ce9e4eeb037fa",
+      "bytes": 36442
+    },
+    ".agents/skills/imagegen-frontend-mobile/SKILL.md": {
+      "sha256": "8a33389979f3074fa0926678e266ad2eb9234624472254469fc1ad916b9caa24",
+      "bytes": 40326
+    },
+    ".agents/skills/imagegen-frontend-web/SKILL.md": {
+      "sha256": "6b5c2256522fdba1e3313eafa3d743b960a7b13ec029d3e6586e04b23327c1f8",
+      "bytes": 36854
+    },
+    ".agents/skills/implement/SKILL.md": {
+      "sha256": "483bdc4ccf4ac31d86ac7beeaa0d0db80313e71e120bb8c59b3196ae5decd53d",
+      "bytes": 622
+    },
+    ".agents/skills/implement/agents/openai.yaml": {
+      "sha256": "8970a8596ade0c28ab427f41a4ea242d6bdf6186c59ebf55e1238dbecaab79dc",
+      "bytes": 139
+    },
+    ".agents/skills/implement-spec/SKILL.md": {
+      "sha256": "1993a473cec40ac85d081c112cdffdc63ec3267c2e412055ad09e013a2f623d1",
+      "bytes": 2835
+    },
+    ".agents/skills/implement-spec/agents/openai.yaml": {
+      "sha256": "fd41efb42c60c96320d6531be7e4bf15cbf5518cd652d57dff27ccffa46988e9",
+      "bytes": 168
+    },
+    ".agents/skills/improve-codebase-architecture/HTML-REPORT.md": {
+      "sha256": "581e8bb5a521e46bbda8ca7e19b15948bed882187108092ebb90c62513b77528",
+      "bytes": 6641
+    },
+    ".agents/skills/improve-codebase-architecture/SKILL.md": {
+      "sha256": "35b03a3db61e0f5aa333ea59b54963e45a3d2ace6649b2ef4f9576603e2582a6",
+      "bytes": 6028
+    },
+    ".agents/skills/improve-codebase-architecture/agents/openai.yaml": {
+      "sha256": "c8cb20f68ebf0edb4e497bc11ae5fcaa196004e661cd189015b04f4109ced7f1",
+      "bytes": 166
+    },
+    ".agents/skills/loop-me/SKILL.md": {
+      "sha256": "e44d1cc3e760fb86ac42964c2a5f1fcac511715db50fb375f3f7be814de1eaa7",
+      "bytes": 2522
+    },
+    ".agents/skills/loop-me/agents/openai.yaml": {
+      "sha256": "b66fa10079957051be6a812f45e55b67ac394b71d5ba88349962b4c9205802c3",
+      "bytes": 140
+    },
+    ".agents/skills/migrate-to-shoehorn/SKILL.md": {
+      "sha256": "de4da4c11d924fac79c924b2ee3d2db4a5cb98386eb490a599119463d036ae72",
+      "bytes": 2795
+    },
+    ".agents/skills/migrate-to-shoehorn/agents/openai.yaml": {
+      "sha256": "395c2db852e66a199f1cd07f7ed92d66cb6f0787460c5475926f1a5e778b699d",
+      "bytes": 110
+    },
+    ".agents/skills/minimalist-skill/SKILL.md": {
+      "sha256": "769ab38eed137bb22c7c09ee08ebb628e9acf3ad37f138d43f772e3af83933e4",
+      "bytes": 8212
+    },
+    ".agents/skills/output-skill/SKILL.md": {
+      "sha256": "e5bf48b1ae561511439cf71672209a10a88cee0968cc925909ff861dfa0a96a7",
+      "bytes": 2592
+    },
+    ".agents/skills/pr/CREDITS.md": {
+      "sha256": "a7a087127665d7298a72280ef6e19c41ad8404523712a788c8dc3ab414bc2497",
+      "bytes": 604
+    },
+    ".agents/skills/pr/SKILL.md": {
+      "sha256": "ab63f1cf78647389edcd386c9427c5dfca27ed2836930c24773ffee834c19bcd",
+      "bytes": 4169
+    },
+    ".agents/skills/pr/agents/openai.yaml": {
+      "sha256": "2295b586624db4ef546f3fd4695492f039d941a46d8a1593a702ce3ca511b8ad",
+      "bytes": 93
+    },
+    ".agents/skills/prototype/LOGIC.md": {
+      "sha256": "f61c7d249e786a79ef289018901c348271e1798dd0b0bc5607b5c6f4d4a01ab9",
+      "bytes": 6036
+    },
+    ".agents/skills/prototype/SKILL.md": {
+      "sha256": "714de632d116bb73f65cdb5a882db15b9369a6713b9a47c0fad827848f0bfbe3",
+      "bytes": 2931
+    },
+    ".agents/skills/prototype/UI.md": {
+      "sha256": "723211e878acbc7b6ff09755263f3295cde724ba902ff0064da41eed51d45ad3",
+      "bytes": 6913
+    },
+    ".agents/skills/prototype/agents/openai.yaml": {
+      "sha256": "5af65e43ab41a350436697b81e27b7f848d36782043b73c322bb2c9fa9cc55dc",
+      "bytes": 100
+    },
+    ".agents/skills/redesign-skill/SKILL.md": {
+      "sha256": "a75d547d04595fe97a5d377dddf145d029d51487a4f2a0a5a9d3b532ca3b84cd",
+      "bytes": 16267
+    },
+    ".agents/skills/research/SKILL.md": {
+      "sha256": "1f629e18ab899412683bc6a1c4efb4339999e27c2fdac328f26ee10a8c031d33",
+      "bytes": 832
+    },
+    ".agents/skills/research/agents/openai.yaml": {
+      "sha256": "9b4c470d63221c1f68f22df70b83e2f12401b317babe0d1b7b5f24a974474d0d",
+      "bytes": 94
+    },
+    ".agents/skills/retro/SKILL.md": {
+      "sha256": "33fbc28568e3146f20fd908b12998bc0ab30aa4f4c87288199a40793efa94696",
+      "bytes": 4369
+    },
+    ".agents/skills/retro/agents/openai.yaml": {
+      "sha256": "cb6fb9d7e6b4be5975f41f6def1dd00a1255bad5d9b02696b124c924a8b8745c",
+      "bytes": 146
+    },
+    ".agents/skills/scaffold-exercises/SKILL.md": {
+      "sha256": "75f5c9d771606fb9762f16522efc954df11c324f87148d8ff069bce166257de9",
+      "bytes": 3589
+    },
+    ".agents/skills/scaffold-exercises/agents/openai.yaml": {
+      "sha256": "525b33913340bea7947ad2de17f2a7c5fb94be543345fe80ae753b9a44ba601d",
+      "bytes": 108
+    },
+    ".agents/skills/setup-matt-pocock-skills/SKILL.md": {
+      "sha256": "b01e05bfe8c323171275c6ceec78b12f1bd4c62dfd26c2cfe8be806d3883f1ed",
+      "bytes": 7526
+    },
+    ".agents/skills/setup-matt-pocock-skills/agents/openai.yaml": {
+      "sha256": "9527de0110541c45712319025155aeab8dc7d77c6ed6e5e83271bab1851ab939",
+      "bytes": 152
+    },
+    ".agents/skills/setup-matt-pocock-skills/domain.md": {
+      "sha256": "593a7042218689f1d24df89df14eaf0a20e19e0d0a7d479a01947ac78f0784b9",
+      "bytes": 2042
+    },
+    ".agents/skills/setup-matt-pocock-skills/issue-tracker-github.md": {
+      "sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692",
+      "bytes": 5082
+    },
+    ".agents/skills/setup-matt-pocock-skills/issue-tracker-gitlab.md": {
+      "sha256": "947602d33a80f98f939fb990995b8f95a3459b114b919c4221d08bd75d7cffe0",
+      "bytes": 3979
+    },
+    ".agents/skills/setup-matt-pocock-skills/issue-tracker-local.md": {
+      "sha256": "7dcda20a2eb4bdc89b95d1143423c0691309921cadae3132e6424f371030506e",
+      "bytes": 1810
+    },
+    ".agents/skills/setup-matt-pocock-skills/triage-labels.md": {
+      "sha256": "ae512af838c78b8750471c42cd2b20fa32319553e61d84c9a23d171b40ce14aa",
+      "bytes": 1057
+    },
+    ".agents/skills/setup-pre-commit/SKILL.md": {
+      "sha256": "c9819d7f1e3b198064edc1faa3154224ed67395e9f07f5d3cea4b67cf0a11a98",
+      "bytes": 2258
+    },
+    ".agents/skills/setup-pre-commit/agents/openai.yaml": {
+      "sha256": "acf41db398c5c43afe504008bb7d615a97b6498b0f1f6c5b2395254c0bfb57d1",
+      "bytes": 99
+    },
+    ".agents/skills/setup-ts-deep-modules/SKILL.md": {
+      "sha256": "29acca66ac99d4532e2a6f0370d8125d7cba1e87c9ac66573203c75189d3e6c7",
+      "bytes": 7546
+    },
+    ".agents/skills/setup-ts-deep-modules/agents/openai.yaml": {
+      "sha256": "159f680217d50747702620c05fd65734a152185b3219a8ca5ee4630878a354fa",
+      "bytes": 149
+    },
+    ".agents/skills/setup-ts-deep-modules/dependency-cruiser.config.cjs": {
+      "sha256": "3c4973bec69f73b2117654abf9e666a7c28665b213be20e6d39869e29842428e",
+      "bytes": 3712
+    },
+    ".agents/skills/soft-skill/SKILL.md": {
+      "sha256": "e1e32f5e2d420872c6c7332b53d5ff7721946766b78c4822b424c2d512c8fdbc",
+      "bytes": 10561
+    },
+    ".agents/skills/stitch-skill/DESIGN.md": {
+      "sha256": "0ab6740c4ebb1966dbceddb823a66d4bf027e960efbd73faca56cbf8370ae2ad",
+      "bytes": 12053
+    },
+    ".agents/skills/stitch-skill/SKILL.md": {
+      "sha256": "46bdb08fee2dded38b6ba0a051230a502d6ac6e4044afd47592cb40c256028b5",
+      "bytes": 11851
+    },
+    ".agents/skills/taste-skill/README.md": {
+      "sha256": "5e33fd716b3e1ffaca9340f645d44c193f9b446107fa67f0cce498d33025672c",
+      "bytes": 5345
+    },
+    ".agents/skills/taste-skill/SKILL.md": {
+      "sha256": "ee847084e58f5a81a46120912be9cd15f083570a6ca8f3d1a30372a720633043",
+      "bytes": 29312
+    },
+    ".agents/skills/taste-skill/assets/base.css": {
+      "sha256": "6cb587d7238819288599ea500c60f683be6601351202857c068c6ced1e54fab0",
+      "bytes": 6017
+    },
+    ".agents/skills/taste-skill/assets/base.js": {
+      "sha256": "8d50416125596b84c0083d5d5ffba09add57db4b06cbf0eedac2d4999b7653bc",
+      "bytes": 2162
+    },
+    ".agents/skills/taste-skill/evals/evals.json": {
+      "sha256": "07856fb030058f3dc5ab17f9ac25f5609bf0021b7f050587801823b6d31e9d68",
+      "bytes": 5153
+    },
+    ".agents/skills/taste-skill/library/directions.json": {
+      "sha256": "d71e3824af33a92d9e1ca543e17f80baa5b7a30c815df5125cfe3300a14892c1",
+      "bytes": 61466
+    },
+    ".agents/skills/taste-skill/library/heroes.json": {
+      "sha256": "b6015f6de0a6b8bcb8e20a118816df138e4e5ef31ce7dc08158bbe5d924d5877",
+      "bytes": 87404
+    },
+    ".agents/skills/taste-skill/library/motions.json": {
+      "sha256": "1129ce0f0d552c9d5b4dccdd5ebeee66d3e487eaa385bf1e5cb7890f466f3237",
+      "bytes": 4554
+    },
+    ".agents/skills/taste-skill/library/palettes.json": {
+      "sha256": "a14be9f45baba848c53436f4aa44eb4f1925ad3e232c5d1dcddf4f565661a525",
+      "bytes": 34753
+    },
+    ".agents/skills/taste-skill/library/photos.json": {
+      "sha256": "8fc3b76bca90f44675bd99d99bb4ce95b0756c6c5d4141b7e917d11d90e61520",
+      "bytes": 160632
+    },
+    ".agents/skills/taste-skill/library/sections.json": {
+      "sha256": "4be76b7da5b1f5a84070385eba2bb88d8e1e91320981d734d08ad1617f46237b",
+      "bytes": 253292
+    },
+    ".agents/skills/taste-skill/library/sites.json": {
+      "sha256": "92196d14a05e7518d38b4bd189f45d24147a92179bf5ce5737922ba41ef2f9a4",
+      "bytes": 686973
+    },
+    ".agents/skills/taste-skill/library/type.json": {
+      "sha256": "01a36c53c4398f48ff945b0f31a256281c1c0c1075729747c11bec70867b6232",
+      "bytes": 82290
+    },
+    ".agents/skills/taste-skill/references/colour.md": {
+      "sha256": "6556bcc7eed48b7bc2d0d281c28bf57c1b75e94d7ca0bde49f5d9df8c6a09351",
+      "bytes": 6853
+    },
+    ".agents/skills/taste-skill/references/copy.md": {
+      "sha256": "676edbe75d5f3cfd8a793010ea9f730525ae074b231a674c2426264d3398262e",
+      "bytes": 9436
+    },
+    ".agents/skills/taste-skill/references/critique.md": {
+      "sha256": "5943ea74ebe015cf33de3f8e2116f4fb990a126ae47fa56b4e6e8932d748f5b8",
+      "bytes": 10179
+    },
+    ".agents/skills/taste-skill/references/imagery.md": {
+      "sha256": "c5e2b5e50a8f947a6ad65bb50ce2010a84972f777389bdeb61fd6a35ed019917",
+      "bytes": 24421
+    },
+    ".agents/skills/taste-skill/references/layout.md": {
+      "sha256": "87d915bfb9324cafa23d90d2b71e977c835c01f56ea96ada31f604ada81bf675",
+      "bytes": 10540
+    },
+    ".agents/skills/taste-skill/references/motion.md": {
+      "sha256": "12b193563cc4b5d1107f61b90cdbaa9850885b73433d06976fa44b52cde11965",
+      "bytes": 13999
+    },
+    ".agents/skills/taste-skill/references/research.md": {
+      "sha256": "016d908b429099f49c665fb0ef649932f79dc35832e2e5689eceefdb1a0ec5c7",
+      "bytes": 20403
+    },
+    ".agents/skills/taste-skill/references/tells.md": {
+      "sha256": "31a759a787afdde60ec052086b7c2345d881b6cfadd3188af40df38eef404709",
+      "bytes": 7420
+    },
+    ".agents/skills/taste-skill/references/type.md": {
+      "sha256": "6353ff1d0ce2f9913628c88fbcb7dad3cc3877e61196848bce99e33a17d20611",
+      "bytes": 8495
+    },
+    ".agents/skills/taste-skill/scripts/assets.mjs": {
+      "sha256": "b4b4b99b5634735f5a0b4213169cda5240ee6bbed8ed8042ad1bcf2b6607c1fa",
+      "bytes": 64522
+    },
+    ".agents/skills/taste-skill/scripts/draw.mjs": {
+      "sha256": "1e680f8dc80341541afd3830a4598c574311415a1ffef6a3311f591bb6eb968d",
+      "bytes": 48609
+    },
+    ".agents/skills/taste-skill/scripts/inspect.mjs": {
+      "sha256": "0fc0a847b038f554a70911c7da91c26a3491e86987fc34fea7cb25833e5d5906",
+      "bytes": 17810
+    },
+    ".agents/skills/taste-skill/scripts/lib/cdp.mjs": {
+      "sha256": "1065d3307c817e1b704477988cae1e4e4146f920ce38748dc3346d068a934c12",
+      "bytes": 9691
+    },
+    ".agents/skills/taste-skill/scripts/lib/probe.mjs": {
+      "sha256": "5c5148893414ce7eeca4aaa0c476cf196cd8c22cfc514b737c2a614fac77fc1c",
+      "bytes": 45663
+    },
+    ".agents/skills/taste-skill/scripts/lib/rules.mjs": {
+      "sha256": "71435cdac327b71f2ff8b79b8bbb26ff6023c40fb21eab8cce2ef71af4a3812a",
+      "bytes": 17331
+    },
+    ".agents/skills/taste-skill/scripts/lint.mjs": {
+      "sha256": "8480ff2104f4b8f864678395d50ecefb8b2d353a48f96d72b950b6f82020c49e",
+      "bytes": 10549
+    },
+    ".agents/skills/taste-skill-v1/SKILL.md": {
+      "sha256": "43f6f3ed310642931dcebf978a6844d09d6b220c3fa89a177a041d60d06004ed",
+      "bytes": 21172
+    },
+    ".agents/skills/taste-skill-v2-experimental/SKILL.md": {
+      "sha256": "eed1412f267baabb9329cece8cf6caf1f19c3abfcc5c150da05c6b0b392a72fb",
+      "bytes": 89635
+    },
+    ".agents/skills/tdd/SKILL.md": {
+      "sha256": "5505d25bbaa8fc14a79e4d20163936958992a2995b7f1dd1d6197edc9ed722e0",
+      "bytes": 3629
+    },
+    ".agents/skills/tdd/agents/openai.yaml": {
+      "sha256": "ea6f01cf1b8c06a4b0f5b649d74b1b8ce8685e72af1b38d70d877693e092af0b",
+      "bytes": 87
+    },
+    ".agents/skills/tdd/mocking.md": {
+      "sha256": "3ceb807fdf4a47d6a93d4d9a891e5ba6d362a6247bd08adc451feebfc17361ef",
+      "bytes": 1481
+    },
+    ".agents/skills/tdd/tests.md": {
+      "sha256": "859f9e592c188fda4fc7277dd180e4ce9c7a2e13f6efe1f6f29eccc9d28c106a",
+      "bytes": 2214
+    },
+    ".agents/skills/teach/GLOSSARY-FORMAT.md": {
+      "sha256": "9b99859ec28437668130d8f2ce5a342938970f8a1ed4fd38c3eab4f4b5fff210",
+      "bytes": 2122
+    },
+    ".agents/skills/teach/LEARNING-RECORD-FORMAT.md": {
+      "sha256": "701fa34b6748aa89e6c960ffb815257f481a7d77fb2900f9028f7edf3fdd6052",
+      "bytes": 2747
+    },
+    ".agents/skills/teach/MISSION-FORMAT.md": {
+      "sha256": "8cacbb3c0644d3ae0ea4965564797099401a6930a23f7cf462918576587f2418",
+      "bytes": 1540
+    },
+    ".agents/skills/teach/RESOURCES-FORMAT.md": {
+      "sha256": "e9cacf34026e11a8d1c8f9de88abe5bcbf654f4ebdb25cae8c0de0d5f48f44ec",
+      "bytes": 1924
+    },
+    ".agents/skills/teach/SKILL.md": {
+      "sha256": "550482c2d674b085c9043b87bfdc14a8f2ec453c736119e7fcbb1e9332bffeba",
+      "bytes": 9733
+    },
+    ".agents/skills/teach/agents/openai.yaml": {
+      "sha256": "5856f3ae8aec742f1499c640aecdd5f1d6af5fa210a7c6ec794de8263a6f733f",
+      "bytes": 139
+    },
+    ".agents/skills/to-questionnaire/SKILL.md": {
+      "sha256": "b5eb929842ee0e93d867c5e906d183d350f2f2d149eaeaa86967d94d8eda1d3b",
+      "bytes": 2904
+    },
+    ".agents/skills/to-questionnaire/agents/openai.yaml": {
+      "sha256": "9e8a06c38c8842eea8d4922cb9d1ead8e3ace647bab259b943c994a1b4742bc2",
+      "bytes": 166
+    },
+    ".agents/skills/to-spec/SKILL.md": {
+      "sha256": "43ad9cf318e5e7d3d1fa360253a37021796dc87a0c2e595ad262661a10f85088",
+      "bytes": 3043
+    },
+    ".agents/skills/to-spec/agents/openai.yaml": {
+      "sha256": "1c5b4d1e3d8e52287ef19cc2742fdbbfae1914ac75d33af3e4c8174f08cc55bb",
+      "bytes": 135
+    },
+    ".agents/skills/to-tickets/SKILL.md": {
+      "sha256": "56ec23c5b2782785d4e65bff9e315b6d3aeb4ef977c174a219e99489fada1995",
+      "bytes": 5812
+    },
+    ".agents/skills/to-tickets/agents/openai.yaml": {
+      "sha256": "21bc6215fffcd7614e9f772bb1760e87cc5fc7dcc707e7d282bc9414267a6090",
+      "bytes": 146
+    },
+    ".agents/skills/triage/AGENT-BRIEF.md": {
+      "sha256": "7f5f87fed3033df1b06e083c480f3e847b1fbb0647746b8a4c6a50f9f26ef44f",
+      "bytes": 7942
+    },
+    ".agents/skills/triage/OUT-OF-SCOPE.md": {
+      "sha256": "1fbf9b432130c6380aa65813b55553cfda150309b27c595e183f8e335b8a190d",
+      "bytes": 4667
+    },
+    ".agents/skills/triage/SKILL.md": {
+      "sha256": "917b0baf74be583e74f110857ed45df2766617f75c00baf61fd136d7af515edf",
+      "bytes": 6558
+    },
+    ".agents/skills/triage/agents/openai.yaml": {
+      "sha256": "2e683717720cf456d165d0bb1a68bb600d0b6a8ccb61841c172e50d26f95351c",
+      "bytes": 135
+    },
+    ".agents/skills/wait-what/SKILL.md": {
+      "sha256": "d961bb37defd975c539427edb8f450cdbccdcdd552e213c1ece46676a7970905",
+      "bytes": 396
+    },
+    ".agents/skills/wait-what/agents/openai.yaml": {
+      "sha256": "b41faadf741d51e4ea184148b2d1854d93f947aaf754c7844f70a00f04194999",
+      "bytes": 158
+    },
+    ".agents/skills/wayfinder/SKILL.md": {
+      "sha256": "0c9fa96791aebf3b7d654cf35c6aadde97d81f57c17b07d13b27c14d9c46561f",
+      "bytes": 12408
+    },
+    ".agents/skills/wayfinder/agents/openai.yaml": {
+      "sha256": "88bc81a11a6d52ac67aeaa76b8b619e387020d47c5133a4dd4927fd15c4ad073",
+      "bytes": 144
+    },
+    ".agents/skills/wizard/SKILL.md": {
+      "sha256": "bdf31d48211ea559878f95a4f344aeabf8d85897488ba564382bab0b000daac1",
+      "bytes": 4123
+    },
+    ".agents/skills/wizard/agents/openai.yaml": {
+      "sha256": "98f44d682d58e262f160dc59a8befc365e0aa65820dd0261864af26aa8e59d83",
+      "bytes": 96
+    },
+    ".agents/skills/wizard/template.sh": {
+      "sha256": "6566f147299bc6f1d941e64591ed04385416d543e11f96f564c7228f5018d0ed",
+      "bytes": 9498
+    },
+    ".agents/skills/writing-beats/SKILL.md": {
+      "sha256": "a96abafa2372eede8267d770138b322d6125da8adaa7ccf0a5e08e4ee13ee71e",
+      "bytes": 4855
+    },
+    ".agents/skills/writing-beats/agents/openai.yaml": {
+      "sha256": "ddaef01da61d8e3c5f482c4403033c20cf5823f08a1dbf1d4c871670831d01e2",
+      "bytes": 142
+    },
+    ".agents/skills/writing-for-agents/SKILL-MECHANICS.md": {
+      "sha256": "c768e6307c7c10728c401c213f2c4ba71c542127eeb7ad2956aabd15a0fa0059",
+      "bytes": 2629
+    },
+    ".agents/skills/writing-for-agents/SKILL.md": {
+      "sha256": "551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a",
+      "bytes": 10886
+    },
+    ".agents/skills/writing-for-agents/agents/openai.yaml": {
+      "sha256": "eacb24b2a618cfb81dacb0416f4fdd75ddf3a8060f8ddb99aae1b1e301907e4b",
+      "bytes": 102
+    },
+    ".agents/skills/writing-fragments/SKILL.md": {
+      "sha256": "298b0edd23df229183630de592ed8aa4289233560f2040691f6eb77caeaad4ea",
+      "bytes": 3558
+    },
+    ".agents/skills/writing-fragments/agents/openai.yaml": {
+      "sha256": "81167f25ee8ea1bb4b4958f12b6702ea972ad31b05e03ec91e39fa4bae0c2641",
+      "bytes": 140
+    },
+    ".agents/skills/writing-shape/SKILL.md": {
+      "sha256": "f5e6c57bdd85178ace4a260c92f46da6b64ddee18215b461d875739c68976f72",
+      "bytes": 5922
+    },
+    ".agents/skills/writing-shape/agents/openai.yaml": {
+      "sha256": "56de45430e23104ff178415f5ecf7821d51a9cfabd8814b1607ebf39da2ef5cd",
+      "bytes": 144
+    },
+    ".agents/skills/ws-analyze/SKILL.md": {
+      "sha256": "5e484c635a177a363e76ee2cffb4efaa68e3801f5876ddcc25dec1517f5de035",
+      "bytes": 2051
+    },
+    ".agents/skills/ws-audit/SKILL.md": {
+      "sha256": "f588d5f18c7bff8f9e969bd257696760b42e8839defc384226d535c8de00e28a",
+      "bytes": 4640
+    },
+    ".agents/skills/ws-delegate/SKILL.md": {
+      "sha256": "31f6f8fc468f95636b930f234c54843eb66ef15978fb6d8f62a97716b0c7ecae",
+      "bytes": 2891
+    },
+    ".agents/skills/ws-dev/SKILL.md": {
+      "sha256": "58c98260afdc06496cc2579de9da353c3a397284b0b0bec7e5e7926e7de9fa57",
+      "bytes": 4617
+    },
+    ".agents/skills/ws-dev-lite/SKILL.md": {
+      "sha256": "840f4d6e032f1ff09df665bdacc4d384421f908a32a1135c2c8f113b3485d378",
+      "bytes": 2314
+    },
+    ".agents/skills/ws-finish/SKILL.md": {
+      "sha256": "89ffd3d6b39f46f24fec9b88d6cbbd6bc61a645526273c36ca1dbef3d2b3ba48",
+      "bytes": 3161
+    },
+    ".agents/skills/ws-frontend-design/SKILL.md": {
+      "sha256": "1304528ebfb42d33637fd6263523d505b47f10d07315a4ed8955205bf65b51f0",
+      "bytes": 9131
+    },
+    ".agents/skills/ws-frontend-design/references/interface-floor.md": {
+      "sha256": "833cca636300138f5b73e7c04c758148e55f8b424070f5bd2f5bba814cb8e583",
+      "bytes": 6036
+    },
+    ".agents/skills/ws-frontend-design/references/slop-tells.md": {
+      "sha256": "4cb253d71175b0844c3af99b80707258e825a7fbbd26281356951416af881250",
+      "bytes": 4739
+    },
+    ".agents/skills/ws-frontend-design/scripts/ui-gate.mjs": {
+      "sha256": "4ebae06ea68b310515203e1582e3623e13f4b8f476c0119f7e49668498ffc3bc",
+      "bytes": 16397
+    },
+    ".agents/skills/ws-frontend-design/scripts/ui-render.mjs": {
+      "sha256": "57f15f8103a2e1ec0ecf32ffd0c5ca5ecd8e312c8f1028f76419c1b4960bd68a",
+      "bytes": 18884
+    },
+    ".agents/skills/ws-goal/SKILL.md": {
+      "sha256": "39f70a66ff1f1947603eb0e098b4c176f0465166dd762cf5797726884b84a23c",
+      "bytes": 5187
+    },
+    ".agents/skills/ws-handoff/SKILL.md": {
+      "sha256": "4a7407c20a0ef8d2576883e736484fea1d304fd2efa66f23ddfeb3d4a9a182ba",
+      "bytes": 4417
+    },
+    ".agents/skills/ws-intake/SKILL.md": {
+      "sha256": "8b5f05bf5e02a2e53e955975c5468e8310f9d023ca468ee72e731a41b566d32e",
+      "bytes": 2290
+    },
+    ".agents/skills/ws-memory/SKILL.md": {
+      "sha256": "010546a387c73c574d0346ef669e4cd2c7da2733f9c13d57981b4d2d5571977e",
+      "bytes": 8165
+    },
+    ".agents/skills/ws-plan/SKILL.md": {
+      "sha256": "ce850d33c21c26b306a9fd3a98adc4e861ea76d321c53d28459ba4ce7e99a55f",
+      "bytes": 5507
+    },
+    ".agents/skills/ws-preflight/SKILL.md": {
+      "sha256": "356fe7aa0b1f7d7e5123a63708009be544842e45ca2d15c29e2860568096e128",
+      "bytes": 3739
+    },
+    ".agents/skills/ws-quality-review/SKILL.md": {
+      "sha256": "2d8797205a5c3ce37f45a293515b70d3970400f911275239bf574c4da41b9b0f",
+      "bytes": 6493
+    },
+    ".agents/skills/ws-requirements/SKILL.md": {
+      "sha256": "5f894215f406df619518aa4e93e7148feecc014926506442d6d0b941750be62a",
+      "bytes": 2074
+    },
+    ".agents/skills/ws-review/SKILL.md": {
+      "sha256": "317daf1f7531f49b5de259d1245c60eda8392d804dad498b37c1d2c9ead3c571",
+      "bytes": 4916
+    },
+    ".agents/skills/ws-router/SKILL.md": {
+      "sha256": "99ed1a295d2b8f508aa280576d8ee00b82c92e78a991ce3b0d4563c3208d0aa0",
+      "bytes": 3558
+    },
+    ".agents/skills/ws-spec-review/SKILL.md": {
+      "sha256": "57eafc2fedb5a8b5c7d63114ddfe21557b61407977655b77ae6d2fe5c79a7c5b",
+      "bytes": 3134
+    }
+  }
+}

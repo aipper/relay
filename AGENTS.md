@@ -1,37 +1,31 @@
 # Repository Guidelines
 
-<!-- AIWS_MANAGED_BEGIN:agents -->
-本仓库启用 AIWS（AI Workspace）约定。真值文件（按优先读取）：
-1) `AI_PROJECT.md`（规则/边界）→ 2) `REQUIREMENTS.md`（需求与验收真值）→ 3) `AI_WORKSPACE.md`（运行/测试入口真值）
+<!-- aiws:scaffold:begin -->
+## AIWS 工作规则
 
-快速分流：
-- 小修（≤3 文件，≤100 行）→ `/ws-dev-lite`
-- 常规实现 → `/ws-plan` → `ws-dev`
-- 高风险变更 → 加 `ws-spec-review` + `ws-quality-review` 双审查
-- 不确定 → `/using-aiws`（先读真值，再路由）
+> 本块由 `aiws init` / `aiws update` 维护，**块内改动会被覆盖**。项目规则请写在块外（下方）。
 
-协作约束：
-- 变更绑定 `change/<id>`，走 plan→verify→dev→review→commit→finish
-- review 完成 → `ws-verify-before-complete` 确认验证通过 → 再 finish
-- review 三方（spec/quality/verify）需 triage 确定是否有 HIGH blocker
-- 主 session 编排收敛，不直接写业务代码；实现与验证由 subagent 产出
-- 提交前 `aiws validate .`；敏感信息不入 git
-- 缺真值文件先 stop，不直接开工
-- handoff 产出 `handoff-evidence.md` 供后续 session 恢复
+**真值优先级**：`AI_PROJECT.md` > `REQUIREMENTS.md` > `AI_WORKSPACE.md` > `.aiws/core/` >
+`.aiws/changes/<change-id>/`（人读投影，不是第二权威）。
 
-Red Flags（这些想法都是错的）：
-| 你想的 | 实际 |
-|--------|------|
-| "看着简单直接改" | 简单→ws-dev-lite，不确定→先 /using-aiws |
-| "先动手再说" | 评估先于行动，分流在实现之前 |
-| "跳过 review" | review 是门禁，不是建议 |
-| "主 session 自己写代码" | 编排收敛，subagent 实现 |
-| "不想走流程直接改" | escape-hatch: 可走 ws-dev-lite，但须遵守最小约束（降级需标明） |
+- `.aiws/core/` 是唯一机器可读真值，禁止手改；写入只经 `aiws change` / `aiws task` / `aiws run`。
+- 每个实现绑定 `change/<change-id>` 分支：`aiws change create` → `aiws change advance --to active --expected-revision <n>`。
+- build / test / lint 未跑完，不得提交、合并或发布。
+- 不得写入 secrets、token、私钥或 `.env*`。
+- 不得隐式启动 daemon、watcher、网络或后台服务。
+- 前端改动（新建/改版页面，或改 `*.html`、`*.css`、`*.tsx`、`*.vue`、`*.svelte` 的页面与组件）：按 `ws-frontend-design` 先在 `.aiws/plan/<date>-<change-id>.md` 写 `## Frontend plan` 并冻结，再动标记；纯样式微调只写 Tokens 与 States，并标一句「light plan」。
+- 页面交付前给 1440/768/390 截图并与计划逐条对照；跑不了的检查在 evidence 写明原因。
 
-阶段产物（最少）：intake=`.aiws/plan/*.intake.md` | planning=`.aiws/plan/...`+`proposal.md`+`tasks.md` | dev=代码+Verify | review=`review/...` | validate=`aiws-validate/*.json` | archive=`evidence/...`+`handoff.md`
+### 回答形状（面向人的回复）
 
-平台前缀：OpenCode=`/` | 例：`/ws-dev`
-<!-- AIWS_MANAGED_END:agents -->
+- 第一行给结论或下一步动作，不写「让我先看看」这类开场。
+- 多步任务用编号，一步一个可执行动作。
+- 结尾给一个具体下一步，不写「还需要什么随时说」。
+- 报错只说三件事：在哪、期望 vs 实际、怎么修。
+- 只约束展示顺序；evidence、日志、阻断项照实全列，不因简洁删项。
+
+常用入口：`aiws status`、`aiws validate`、`aiws verify`、`aiws change list`。
+<!-- aiws:scaffold:end v4 -->
 
 ## Overview
 

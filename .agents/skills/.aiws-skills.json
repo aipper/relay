@@ -1,0 +1,302 @@
+{
+  "schema_version": 1,
+  "kind": "aiws_skills_snapshot",
+  "package_version": "0.5.14",
+  "generated_at": "2026-12-16T05:35:24.293Z",
+  "sources": [
+    {
+      "source": "https://gitea.aipper.de/github/skills",
+      "pinned_commit": "6f7f7831a625f040a8e06a0e7954826b87ce775a"
+    },
+    {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "pinned_commit": "f624f37a8c650b9cc550253104925efe4c8de246"
+    },
+    {
+      "source": "builtin:aiws",
+      "pinned_commit": null
+    }
+  ],
+  "skills": {
+    "ask-matt": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "f6141481f35f48068b80c4a9812c3eecc890f2c2a60550895ce86e7177f9b8a8"
+    },
+    "brandkit": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "d7a36847307542348d3c055e40e1468a73854ad05127866675e37df935c5fd88"
+    },
+    "brutalist-skill": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "cc56de8e86a538c66b1639d05775035d02dddb526813e1009cd396b17656702e"
+    },
+    "claude-handoff": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "717642d01e025f5c11145cda26ca23152b5ca2a28a7ad16ed75005d05c3ea3a4"
+    },
+    "code-review": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "1b3a36d33071dcc05d888e27d8f69c1eba032112ecbec042b644a58b0cebb226"
+    },
+    "codebase-design": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "bdcb7124c3e8166de1024aead8c50459368a406b2baa357eeab6077e21def389"
+    },
+    "diagnosing-bugs": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "4f9fac605bc862bf542e5215a66cd445108e291c88c075016f653c0934bd3853"
+    },
+    "domain-modeling": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "a78c8065210e1dde99e743058b7cff70844c525d3b76e9dc799c6d67b63384e3"
+    },
+    "e2e-playwright": {
+      "source": "builtin:aiws",
+      "sha256": "c7c624e34ad6090bdf175c213bd0a232a115063b476a74564f4e0c99a2932c71"
+    },
+    "git-guardrails-claude-code": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "e2d9bbaa3505b5c9fa7aacd7804aa2c202993ed62d195976525d9619ede31e43"
+    },
+    "gpt-tasteskill": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "9c115acc77680e454a08689e6e7f64f853e7917a8168e18ad565e6501ba79113"
+    },
+    "grill-me": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "cc33ff5b40c6a1de02e12d2a7b2996333fac81868adf820aef9b49f7ad8d39ce"
+    },
+    "grill-with-docs": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "15d31e9cdda23a1b0fbecae8e173719fe34ad84f99c17518e60c25fb1aad6445"
+    },
+    "grilling": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "521bbf5f9710ffce9a28a9c6dcccc6037ae295c870da656099d2bdaf3898d378"
+    },
+    "handoff": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "ad60aef3262501a53fb66b72d551cedd98eca3fdd65ffe1ef3c3f22dfea89afd"
+    },
+    "image-to-code-skill": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "7ec3e622bc37e0cfe1207757a053439ffb8339ca7407bb3f09becef48fb80a46"
+    },
+    "imagegen-frontend-mobile": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "a5191c83f27870b387968e1c3bf007fe6965aced4829119ea55acbd687a61d03"
+    },
+    "imagegen-frontend-web": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "3aee013eafacb7af8c70f0413367d2e57a71482897bf1dbe506a08ba75fe866e"
+    },
+    "implement": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "a3513adedb7671c79cad6ff6a03295d7c2fa553aa8a9ec574a2ec32ac522970b"
+    },
+    "implement-spec": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "d92eaac6658116ae7417e8ad2dd329b75603dc1c01b93069b13a3e294d7cfde2"
+    },
+    "improve-codebase-architecture": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "c019883e28f16f8ed027435a66d87d701c314ea594b082e563df9239140edf1e"
+    },
+    "loop-me": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "20decb082c0d240f75f960a1ed8f5dd9821e2770870abec5eceff2a7f6c5492b"
+    },
+    "migrate-to-shoehorn": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "c0dddf6c9f6afef5ca9fa6af97b54607f06e50ea8b136ea05e64a2bfa5e0e767"
+    },
+    "minimalist-skill": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "b7b0367443c1f8ea9f0a9aebd1df250c93e6695591236ec040a33800133a59a0"
+    },
+    "output-skill": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "ea693ff855765d6f1204c446a91e6778e557a93e45524bdf392118d996235465"
+    },
+    "pr": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "89095c9a9613e87690c21838a3b0b34d2dc776230a64b2a7f2f9e31f786d50d2"
+    },
+    "prototype": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "120e3ea12d7766319b2f56b6e6f7bbcb8147e5ca4b6a516ea73ac934a635010c"
+    },
+    "redesign-skill": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "6c46a42aca454212b7eda5b030bdaaddc36f02e175a70102bc297ca9b00ca474"
+    },
+    "research": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "2be1394f8f72b07881e0324e11b3b6e3c65684c587865df032f241ca6f4bcdef"
+    },
+    "retro": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "fdfe1f6038a366e8c06543e346cb4611bccaf99daf2af4ab508ed2376dcf3e26"
+    },
+    "scaffold-exercises": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "7ce92b00c93a76734a5046364fcc2b4ac7dce57188b11d67d37b586c7f0c6afc"
+    },
+    "setup-matt-pocock-skills": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "ca04744145e55813b157821431eb821be406d15911e1815dad570ec1ee8f9263"
+    },
+    "setup-pre-commit": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "f34159e0809aa0eeff065c18d09280d5546f4b34549eea0ff17c860c41a35fcb"
+    },
+    "setup-ts-deep-modules": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "b932b908b919007de86874a2ccdcf587e05b94c30cb96dd3a2a005e5b946bd90"
+    },
+    "soft-skill": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "edd9849a6d68e892ed49643ed46219c111c8adeae6bc91ff0cfa1207b90de6db"
+    },
+    "stitch-skill": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "0a956e29ebd7c3337d5952a8acf62eddf0ea8e03f08c7328b0095b803a2368f3"
+    },
+    "taste-skill": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "8fdcaf3ba14e7341a99e2739b48ed35c437a59378c30bb0a60e4bdb02de96162"
+    },
+    "taste-skill-v1": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "23b58beffcdd3ffb62c97d029b1dd81e86b664130c8ca900dacc9e914fe78a6a"
+    },
+    "taste-skill-v2-experimental": {
+      "source": "https://gitea.aipper.de/github/taste-skill",
+      "sha256": "42fec771ba47329a1a3d88e4ee5321a9187df2e8a9563a46aeee681820e716a2"
+    },
+    "tdd": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "3e7f4fdfa29abcae12df74928b2e2581a8df4240f1ed7a92206db214159764d1"
+    },
+    "teach": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "86d3f5ef46feb100d757a40702fa2597cd56cdd6b7f7293beed39ced6581c86a"
+    },
+    "to-questionnaire": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "791bfefffb21dac75c3e91296c39f152d326885363029364754aaa48aafaf7aa"
+    },
+    "to-spec": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "4b28552c27d60e91096bd91c019a17393f784be066c78321d565cb3a46f43414"
+    },
+    "to-tickets": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "19afc23a866605427a9fa3408c9811fb3261b94cd3ef96011ffafbc6d1e26c4a"
+    },
+    "triage": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "1b2587a3aaea3875f9f2a950c2a4d2ba7649da755e20b22de98cbe1e0adcac96"
+    },
+    "wait-what": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "466a7d6ed71b0c0a604c09ae394e9f2e6e7ca84de8328508efcb57650b3f7a1f"
+    },
+    "wayfinder": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "e5b0428669ca1d8b8695e70b32e3d0d3785b5559e1712f73474ecf79791da0d5"
+    },
+    "wizard": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "bc02833b85c216a2cdceb8395cbccd8043d03846931142f2d54a4595cdc3e0a8"
+    },
+    "writing-beats": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "694e93aa04bf8a87fa1bf1bea4dc2fd9f0ffab48be53bd5a95741c5ed4fd2743"
+    },
+    "writing-for-agents": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "9a62bb1ce37c7045519b29722bdfae4e40064f52ab31a391e0db2be1ce3f5587"
+    },
+    "writing-fragments": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "cd644f1421bf057ec174551826250c6dcb036bb19f3b4e91835008c5ab7d0044"
+    },
+    "writing-shape": {
+      "source": "https://gitea.aipper.de/github/skills",
+      "sha256": "cd555cd25686157b04eb1e9dca83db01a195f866ec920b6578c74687046ce933"
+    },
+    "ws-analyze": {
+      "source": "builtin:aiws",
+      "sha256": "a7d63fa4a5767db39bb5e35d23484e3122b2c80d01cfc60f32f48aeef755ad42"
+    },
+    "ws-delegate": {
+      "source": "builtin:aiws",
+      "sha256": "c186490d6ba9683e55297d1abe4e19563d1764de5956a9fa2d4ec91e8abd2e02"
+    },
+    "ws-dev": {
+      "source": "builtin:aiws",
+      "sha256": "af7477595f62bb1099a461e757a54c89e0f222e58a2df6edaf4722b2f9722f26"
+    },
+    "ws-dev-lite": {
+      "source": "builtin:aiws",
+      "sha256": "201968bc6894c1fb5e5ea040c5fee14b15dc7859de9c3fc6497e32c5f6dada8a"
+    },
+    "ws-finish": {
+      "source": "builtin:aiws",
+      "sha256": "8359b07f87495c0f42784632704a6e5a07b242b635a9c315ad0c86b8eee89264"
+    },
+    "ws-frontend-design": {
+      "source": "builtin:aiws",
+      "sha256": "f4eda267b88088f77bf6a8c8f6e707c1e88709875960babe5482f110b304038e"
+    },
+    "ws-goal": {
+      "source": "builtin:aiws",
+      "sha256": "62a14d6e96e849d748e606a1fee74f955ae97fec6956e80f0951f4f09fb1362f"
+    },
+    "ws-handoff": {
+      "source": "builtin:aiws",
+      "sha256": "ca37fda9fc6a72be1b8048fc79ae573624a4263348c324b89c4ccde8efff75c0"
+    },
+    "ws-intake": {
+      "source": "builtin:aiws",
+      "sha256": "6e4e51733e385d0bd95c257da7c854c4f349799b9fba3e4e98eccd5cc1f6818f"
+    },
+    "ws-memory": {
+      "source": "builtin:aiws",
+      "sha256": "3cec1de9cd8524cc7f7a504788bc1749729953711bb8e3d4284823d959152bd4"
+    },
+    "ws-plan": {
+      "source": "builtin:aiws",
+      "sha256": "8de10d757a85941be6e02b8e32e85d4c0600a3a82f25255e6e69bab67290cfb5"
+    },
+    "ws-preflight": {
+      "source": "builtin:aiws",
+      "sha256": "461ddfc50c4559b1943d5b86e1465fdefd81940a0654c45c5e3f97c6c69a28dd"
+    },
+    "ws-quality-review": {
+      "source": "builtin:aiws",
+      "sha256": "0e31ad9eee00ca5d15faaa799133c7891ac2c819e178026cab0d97e7064bc3d7"
+    },
+    "ws-requirements": {
+      "source": "builtin:aiws",
+      "sha256": "ab50249fe64684f0b18e1bea092ce18c6575b533bfeb92260529f10ebb42584e"
+    },
+    "ws-review": {
+      "source": "builtin:aiws",
+      "sha256": "217b54c3232a800f59037fd7e4d63cdecafc272c3eea71cb6ffa764240355d53"
+    },
+    "ws-router": {
+      "source": "builtin:aiws",
+      "sha256": "b76264cd672d93408544d6d3e705eacdc58893fde58bac52f003da5804546e6c"
+    },
+    "ws-spec-review": {
+      "source": "builtin:aiws",
+      "sha256": "ede7f9b378e4b5a11cd1111aa9b90c06f0a0bd353e5686b5f162d5e57acdbbaa"
+    },
+    "ws-audit": {
+      "source": "builtin:aiws",
+      "sha256": "fef014c1e31c855b6995c9c56fbc5a0f46dbad9f12b221242e93edd0ffcf8e74"
+    }
+  }
+}
