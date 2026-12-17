@@ -25,8 +25,8 @@
 
 ## 3. 前端：审批决策面 + 品牌搜索去重 + 项目轴（卡 4/7/10）
 
-- [ ] 3.1 卡 4 审批决策面：入口 ≤2（粘滞条 + 模态）；唯一 primary 同意、拒绝 outline、中止运行 danger-outline、取消 ghost；参数等宽可折叠；`EXEC`→「执行」；Esc/遮罩关闭 + 焦点陷阱；删除 context bar 审批按钮
-- [ ] 3.2 卡 7 去重：删除 SessionList 内层 `sl-appbar` 品牌与独立刷新；单搜索框 `搜索会话（标题 / 项目 / host）`（移动端不隐藏）；品牌出现次数 == 1
+- [x] 3.1 卡 4 审批决策面：入口 ≤2（粘滞条 + 模态）；唯一 primary 同意、拒绝 outline、中止运行 danger-outline、取消 ghost；参数区等宽可折叠；`EXEC`→「执行」；Esc/遮罩关闭 + 焦点陷阱/焦点归还；删除 context bar 与 mobile-action-bar 审批按钮；transcript 审批块降级为 `.perm-event` 无决策入口（模态头部去重复关闭；按钮层 `btn-primary/btn-outline/btn-ghost/btn-danger-outline`；`onAbortRun` 走 `run.stop`）→ `refresh-approval.spec.ts` 2 passed
+- [x] 3.2 卡 7 去重：删除 SessionList 内层 `sl-appbar`（CodeRemote/Agent Live/独立刷新）与其 CSS；单搜索框 `搜索会话（标题 / 项目 / host）`（移动端不隐藏）；store 搜索补 host_id/display_name 匹配；品牌出现次数 == 1 → `refresh-approval.spec.ts` 断言 + app.spec 搜索用例通过
 - [ ] 3.3 卡 10 前端项目轴：store 接 `GET /projects` 与项目 RPC；侧栏按项目分组（最近活跃降序、host 徽标、选中筛选）；项目重命名/归档（归档不删 run 历史）；「在此项目新建会话」预填 host+cwd；运行时不由 cwd 猜项目
 - [ ] 3.4 `cd web && bun run build` 通过；更新受影响的既有 e2e 选择器并保留断言语义
 

@@ -9,6 +9,7 @@ import {
   isRecord,
   looksLikeTuiAnsi,
   renderOutputHtml,
+  normalizePermissionActions,
   sessionSummary,
   sessionTitle,
   uid,
@@ -180,5 +181,30 @@ describe("renderOutputHtml", () => {
     const out = renderOutputHtml(["<a>foo</a>"], [{ id: "out-match-r1-0", line: 0, start: 3, end: 6 }], 0);
     expect(out).toContain("<mark");
     expect(out).toContain("&lt;");
+  });
+});
+
+describe("normalizePermissionActions", () => {
+  it("默认 approve/deny 标签中文化", () => {
+    const out = normalizePermissionActions([
+      { id: "approve", label: "Approve", behavior: "approve" },
+      { id: "deny", label: "Deny", behavior: "deny" },
+    ]);
+    expect(out).toEqual([
+      { id: "approve", label: "同意", behavior: "approve" },
+      { id: "deny", label: "拒绝", behavior: "deny" },
+    ]);
+  });
+  it("未知 behavior 降级为 custom 且保留自定义标签", () => {
+    const out = normalizePermissionActions([{ id: "run_tests", label: "Run tests", behavior: "teleport" }]);
+    expect(out).toEqual([{ id: "run_tests", label: "Run tests", behavior: "custom" }]);
+  });
+  it("缺省 behavior 按 id 推断 abort", () => {
+    const out = normalizePermissionActions([{ id: "abort", label: "Abort" }]);
+    expect(out[0]).toEqual({ id: "abort", label: "中止运行", behavior: "abort" });
+  });
+  it("非数组或空项返回空列表", () => {
+    expect(normalizePermissionActions(undefined)).toEqual([]);
+    expect(normalizePermissionActions([null, { label: "x" }])).toEqual([]);
   });
 });

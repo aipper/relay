@@ -95,6 +95,46 @@ export function parseHostToolStatuses(value: unknown): HostToolStatus[] {
     .filter((item) => Boolean(item.tool));
 }
 
+export type PermissionActionEntry = {
+  id: string;
+  label: string;
+  behavior: "approve" | "deny" | "abort" | "custom";
+};
+
+/** Normalize host-provided approval actions: default English labels -> Chinese,
+ *  unknown behaviors fail closed to Custom (protocol contract). */
+export function normalizePermissionActions(actions: unknown): PermissionActionEntry[] {
+  if (!Array.isArray(actions)) return [];
+  const out: PermissionActionEntry[] = [];
+  for (const raw of actions) {
+    if (!isRecord(raw)) continue;
+    const id = typeof raw.id === "string" ? raw.id.trim() : "";
+    if (!id) continue;
+    const rawBehavior = typeof raw.behavior === "string" ? raw.behavior.toLowerCase() : "";
+    let behavior: PermissionActionEntry["behavior"];
+    if (rawBehavior === "approve" || rawBehavior === "deny" || rawBehavior === "abort" || rawBehavior === "custom") {
+      behavior = rawBehavior;
+    } else if (rawBehavior) {
+      behavior = "custom";
+    } else if (/approve/i.test(id)) {
+      behavior = "approve";
+    } else if (/deny/i.test(id)) {
+      behavior = "deny";
+    } else if (/abort/i.test(id)) {
+      behavior = "abort";
+    } else {
+      behavior = "custom";
+    }
+    const rawLabel = typeof raw.label === "string" ? raw.label.trim() : "";
+    let label = rawLabel || id;
+    if (behavior === "approve" && (!rawLabel || /^approve$/i.test(rawLabel))) label = "同意";
+    else if (behavior === "deny" && (!rawLabel || /^deny$/i.test(rawLabel))) label = "拒绝";
+    else if (behavior === "abort" && (!rawLabel || /^abort$/i.test(rawLabel))) label = "中止运行";
+    out.push({ id, label, behavior });
+  }
+  return out;
+}
+
 export function sanitizeTerminalOutput(input: string): string {
   const s0 = input ?? "";
   if (!s0) return "";

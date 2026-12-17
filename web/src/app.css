@@ -165,6 +165,40 @@
   border-color: var(--border-strong);
 }
 
+:root button.btn-primary {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+}
+:root button.btn-primary:hover {
+  filter: brightness(1.06);
+}
+:root button.btn-outline {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border-strong, var(--border));
+}
+:root button.btn-outline:hover {
+  background: var(--surface-2);
+}
+:root button.btn-ghost {
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid transparent;
+}
+:root button.btn-ghost:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+:root button.btn-danger-outline {
+  background: transparent;
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
+}
+:root button.btn-danger-outline:hover {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
 :root button.danger {
   background: var(--user-bubble-bg);
   color: var(--danger);

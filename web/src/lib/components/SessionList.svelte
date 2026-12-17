@@ -183,16 +183,6 @@
 </script>
 
 <div class="sl-root">
-  <header class="sl-appbar">
-    <span class="sl-brand">CodeRemote</span>
-    <span class="sl-live">
-      <span class="sl-online-dot" data-on={token ? "1" : "0"} aria-hidden="true"></span>
-      Agent Live
-    </span>
-    <button class="sl-refresh" on:click={onRefresh} disabled={!token} title="刷新" aria-label="刷新">
-      ↻
-    </button>
-  </header>
 
   <div class="sl-tabs" role="tablist" aria-label="侧栏视图">
     <button
@@ -240,7 +230,7 @@
   {:else}
     <div class="sl-search">
       <span class="sl-search-icon" aria-hidden="true">⌕</span>
-      <input type="search" bind:value={sessionSearch} placeholder="Search sessions, repos, tools…" aria-label="搜索会话" />
+      <input type="search" bind:value={sessionSearch} placeholder="搜索会话（标题 / 项目 / host）" aria-label="搜索会话" />
     </div>
 
     {#if showSessionSelector}
@@ -402,67 +392,6 @@
     min-height: 100%;
   }
 
-  .sl-appbar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 4px 0 4px;
-  }
-
-  .sl-brand {
-    font-weight: 800;
-    font-size: 15px;
-    letter-spacing: -0.01em;
-  }
-
-  .sl-live {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--text-dim);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 3px 10px;
-  }
-
-  .sl-online-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background: var(--text-dim);
-    flex: 0 0 auto;
-  }
-
-  .sl-online-dot[data-on="1"] {
-    background: #22c55e;
-    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
-  }
-
-  .sl-refresh {
-    margin-left: auto;
-    width: 30px;
-    height: 30px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text-dim);
-    font-size: 15px;
-    line-height: 1;
-    cursor: pointer;
-  }
-
-  .sl-refresh:hover:not(:disabled) {
-    color: var(--text);
-    border-color: var(--accent);
-  }
-
-  .sl-refresh:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
 
   .sl-tabs {
     display: grid;
@@ -871,7 +800,6 @@
   .sl-group-header:focus-visible,
   .sl-project-header:focus-visible,
   .sl-new:focus-visible,
-  .sl-refresh:focus-visible,
   .sl-search input:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;

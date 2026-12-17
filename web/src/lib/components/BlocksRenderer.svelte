@@ -69,15 +69,13 @@
   {:else}
     {#if b.kind === "run.permission_requested"}
       <div class="chat-row" data-role="system">
-        <div class="approval-card">
-          <div class="approval-card-top">
-            <span class="meta-pill">
-              <span class="meta-k">tool</span>
-              <span class="meta-v">{runTool}</span>
-            </span>
-          </div>
+        <div class="perm-event">
+          <span class="perm-event-badge">审批</span>
+          {#if runTool}
+            <span class="perm-event-tool">{runTool}</span>
+          {/if}
           {#if b.text}
-            <div class="approval-card-prompt">{b.text}</div>
+            <span class="perm-event-text">{b.text}</span>
           {/if}
         </div>
         <div class="chat-ts">{formatAbsTime(b.ts)}</div>
@@ -301,7 +299,33 @@
   }
   .thinking-body { margin-top: 8px; font-size: 13px; line-height: 1.55; color: var(--text-dim); }
 
-  .approval-card, .awaiting-card {
+  .perm-event {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-dim);
+    text-align: left;
+  }
+  .perm-event-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+    color: var(--warning);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .perm-event-tool {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    color: var(--text-dim);
+  }
+  .perm-event-text {
+    color: var(--text);
+  }
+  .awaiting-card {
     width: 100%;
     border-radius: 14px;
     border: 1px solid var(--warning);
@@ -309,19 +333,7 @@
     padding: 12px;
     text-align: left;
   }
-  .approval-card-top { margin-bottom: 8px; }
-  .meta-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-  }
-  .meta-k { color: var(--text-dim); font-weight: 700; font-size: 12px; }
-  .meta-v { color: var(--text); font-weight: 700; font-size: 12px; }
-  .approval-card-prompt, .awaiting-card-prompt {
+  .awaiting-card-prompt {
     font-size: 14px;
     line-height: 1.55;
     color: var(--text);

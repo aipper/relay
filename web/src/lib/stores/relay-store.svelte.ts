@@ -155,7 +155,9 @@ class RelayStore {
     return this.runs.filter((r) => {
       const title = this.sessionTitle(r);
       const summary = this.cwdShort(r);
-      return (title || summary ? `${title} ${summary}` : r.id).toLowerCase().includes(q);
+      const host = this.hostsById[r.host_id] ?? null;
+      const hostText = `${r.host_id} ${this.hostDisplayName(host, r.host_id)}`;
+      return `${title} ${summary} ${hostText}`.toLowerCase().includes(q);
     });
   });
   runGroups = $derived.by(() => {
@@ -1087,10 +1089,10 @@ class RelayStore {
   riskForOpTool(name?: string | null): any {
     const t = (name ?? "").trim().toLowerCase();
     if (!t) return null;
-    if (t.startsWith("fs.read")) return { kind: "read", label: "read" };
-    if (t.startsWith("fs.write")) return { kind: "write", label: "write" };
-    if (t === "bash" || t.endsWith(".bash")) return { kind: "exec", label: "exec" };
-    return { kind: "other", label: "other" };
+    if (t.startsWith("fs.read")) return { kind: "read", label: "读取" };
+    if (t.startsWith("fs.write")) return { kind: "write", label: "写入" };
+    if (t === "bash" || t.endsWith(".bash")) return { kind: "exec", label: "执行" };
+    return { kind: "other", label: "其他" };
   }
 
   awaitingIsApproval(a: any): boolean { if (!a) return false; return Boolean(a.request_id || a.op_tool); }

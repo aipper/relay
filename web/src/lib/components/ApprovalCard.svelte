@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { normalizePermissionActions } from "../stores/utils";
+
   export let awaiting: any = null;
   export let runTool: string = "";
   export let status: string = "";
@@ -7,9 +9,20 @@
 
   export let onSendDecision: (decision: string) => void = () => {};
   export let onSendAction: (actionId: string) => void = () => {};
+  export let onOpenModal: () => void = () => {};
   export let onToggleApprovalForSession: () => void = () => {};
 
-  $: actionList = Array.isArray(awaiting?.actions) ? awaiting.actions.filter((a: any) => a && typeof a.id === "string" && typeof a.label === "string") : [];
+  const ACTION_RANK: Record<string, number> = { abort: 0, deny: 1, custom: 2, approve: 3 };
+
+  $: actionList = normalizePermissionActions(awaiting?.actions).sort(
+    (a, b) => (ACTION_RANK[a.behavior] ?? 2) - (ACTION_RANK[b.behavior] ?? 2),
+  );
+
+  function actionClass(behavior: string): string {
+    if (behavior === "approve") return "btn-primary";
+    if (behavior === "abort") return "btn-danger-outline";
+    return "btn-outline";
+  }
 </script>
 
 {#if awaiting}
@@ -25,6 +38,7 @@
       {#if awaiting.op_args_summary}
         <span class="session-op-args">{awaiting.op_args_summary}</span>
       {/if}
+      <button class="btn-ghost approval-card-detail" data-testid="open-approval-detail" type="button" on:click={onOpenModal}>查看参数</button>
     </div>
     {#if awaiting.prompt}
       <div class="approval-card-prompt">{awaiting.prompt}</div>
@@ -54,11 +68,16 @@
       <div class="approval-card-actions">
         {#if actionList.length > 0}
           {#each actionList as action (action.id)}
-            <button type="button" disabled={status !== "connected"} on:click={() => onSendAction(action.id)}>{action.label}</button>
+            <button
+              class={actionClass(action.behavior)}
+              type="button"
+              disabled={status !== "connected"}
+              on:click={() => onSendAction(action.id)}
+            >{action.label}</button>
           {/each}
         {:else}
-          <button class="secondary" type="button" disabled={status !== "connected"} on:click={() => onSendDecision("deny")}>拒绝</button>
-          <button type="button" disabled={status !== "connected"} on:click={() => onSendDecision("approve")}>同意</button>
+          <button class="btn-outline" type="button" disabled={status !== "connected"} on:click={() => onSendDecision("deny")}>拒绝</button>
+          <button class="btn-primary" type="button" disabled={status !== "connected"} on:click={() => onSendDecision("approve")}>同意</button>
         {/if}
       </div>
     </div>
@@ -79,6 +98,12 @@
     gap: 6px;
     flex-wrap: wrap;
     align-items: center;
+  }
+
+  .approval-card-detail {
+    margin-left: auto;
+    padding: 4px 8px;
+    font-size: 12px;
   }
 
   .approval-card-prompt {
@@ -146,9 +171,5 @@
     border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
     padding: 2px 6px;
     border-radius: 8px;
-  }
-
-  .approval-card-actions .secondary {
-    background: var(--bg-surface);
   }
 </style>

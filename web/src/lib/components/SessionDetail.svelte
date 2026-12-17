@@ -169,9 +169,6 @@
         <button class="secondary" on:click={onBack} type="button">返回</button>
       {/if}
       <span class="session-status" data-kind={st.kind}>{st.label}</span>
-      {#if selectedAwaiting && awaitingIsApproval(selectedAwaiting)}
-        <button class="btn-approval" on:click={onOpenApprovalModal} disabled={!selectedRunId} type="button">审批</button>
-      {/if}
       <button class="secondary" on:click={() => onSendStop("int")} disabled={!selectedRunId || status !== "connected"} type="button" title="Ctrl+C">中断</button>
       <button on:click={onOpenStopConfirm} disabled={!selectedRunId || status !== "connected"}>停止</button>
       <button class="secondary btn-continue" on:click={() => onContinueSession(selectedRun)} type="button">继续此会话</button>
@@ -234,6 +231,7 @@
             {onSendDecision}
             {onSendAction}
             {onToggleApprovalForSession}
+            onOpenModal={onOpenApprovalModal}
           />
         {:else if awaitingIsPrompt(selectedAwaiting)}
           <AwaitingCard
@@ -259,9 +257,6 @@
      />
      {#if isMobile}
        <div class="mobile-action-bar">
-         {#if selectedAwaiting && awaitingIsApproval(selectedAwaiting)}
-           <button on:click={onOpenApprovalModal} disabled={!selectedRunId} type="button">审批</button>
-         {/if}
          <button class="secondary" on:click={() => onSendStop("int")} disabled={!selectedRunId || status !== "connected"} type="button" title="Ctrl+C">中断</button>
          <button on:click={onOpenStopConfirm} disabled={!selectedRunId || status !== "connected"} type="button">停止</button>
        </div>
@@ -711,7 +706,6 @@
        keep only back/interrupt/stop in .detail-actions (sticky top). */
     .detail-actions .btn-continue,
     .detail-actions .session-status,
-    .detail-actions .btn-approval,
     .mobile-action-bar {
       display: none !important;
     }

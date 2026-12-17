@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { normalizePermissionActions } from "../stores/utils";
+
   export let show: boolean = false;
   export let awaiting: any = null;
   export let runTool: string = "";
@@ -13,18 +15,93 @@
   export let onClose: () => void = () => {};
   export let onSendDecision: (decision: string) => void = () => {};
   export let onSendAction: (actionId: string) => void = () => {};
+  export let onAbortRun: () => void = () => {};
   export let onToggleApprovalForSession: (v: boolean) => void = () => {};
 
-  $: actionList = Array.isArray(awaiting?.actions) ? awaiting.actions.filter((a: any) => a && typeof a.id === "string" && typeof a.label === "string") : [];
+  const ACTION_RANK: Record<string, number> = { abort: 0, deny: 1, custom: 2, approve: 3 };
+
+  $: actionList = normalizePermissionActions(awaiting?.actions).sort(
+    (a, b) => (ACTION_RANK[a.behavior] ?? 2) - (ACTION_RANK[b.behavior] ?? 2),
+  );
+
+  function actionClass(behavior: string): string {
+    if (behavior === "approve") return "btn-primary";
+    if (behavior === "abort") return "btn-danger-outline";
+    return "btn-outline";
+  }
+
+  function handleOverlayClick(ev: MouseEvent) {
+    if (ev.target === ev.currentTarget) onClose();
+  }
+
+  function focusTrap(node: HTMLElement, closeFn: () => void) {
+    let close = closeFn;
+    const selector =
+      'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+    const focusables = () =>
+      Array.from(node.querySelectorAll<HTMLElement>(selector)).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement,
+      );
+    const prev = (typeof document !== "undefined" ? document.activeElement : null) as HTMLElement | null;
+    const timer = setTimeout(() => {
+      const initial = node.querySelector<HTMLElement>("[data-autofocus]") ?? focusables()[0] ?? node;
+      initial.focus();
+    }, 0);
+
+    const onKeydown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        close();
+        return;
+      }
+      if (ev.key !== "Tab") return;
+      const list = focusables();
+      if (list.length === 0) {
+        ev.preventDefault();
+        node.focus();
+        return;
+      }
+      const first = list[0]!;
+      const last = list[list.length - 1]!;
+      const active = document.activeElement as HTMLElement | null;
+      if (ev.shiftKey) {
+        if (!active || active === first || active === node || !node.contains(active)) {
+          ev.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !node.contains(active)) {
+        ev.preventDefault();
+        first.focus();
+      }
+    };
+
+    node.addEventListener("keydown", onKeydown);
+    return {
+      update(next: () => void) {
+        close = next;
+      },
+      destroy() {
+        clearTimeout(timer);
+        node.removeEventListener("keydown", onKeydown);
+        if (prev && typeof document !== "undefined" && document.contains(prev)) prev.focus();
+      },
+    };
+  }
 </script>
 
 {#if show && awaiting}
   {@const risk = riskForOpTool(awaiting.op_tool)}
-  <div class="modal-overlay" role="dialog" aria-modal="true">
-    <div class="modal">
+  <div
+    class="modal-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="approval-modal-title"
+    on:click={handleOverlayClick}
+  >
+    <div class="modal" tabindex="-1" use:focusTrap={onClose}>
       <div class="modal-head">
-        <div class="modal-title">待审批</div>
-        <button class="secondary" on:click={onClose} type="button">关闭</button>
+        <div class="modal-title" id="approval-modal-title">待审批</div>
       </div>
       <div class="modal-body">
         <div class="approval-meta">
@@ -53,7 +130,12 @@
 
         <div class="approval-extra">
           <label class="checkbox">
-            <input type="checkbox" checked={approvalForSession} on:change={onToggleApprovalForSession} disabled={!awaiting.op_tool} />
+            <input
+              type="checkbox"
+              checked={approvalForSession}
+              on:change={onToggleApprovalForSession}
+              disabled={!awaiting.op_tool || status !== "connected"}
+            />
             本会话允许{#if awaiting.op_tool}（<code>{awaiting.op_tool}</code>）{/if}
           </label>
         </div>
@@ -63,7 +145,13 @@
             <div class="approval-questions-title">需要回答</div>
             <pre class="approval-questions-json">{JSON.stringify(awaiting.questions, null, 2)}</pre>
             <div class="approval-answers-label">answers（JSON）</div>
-            <textarea class="approval-answers" rows="5" bind:value={approvalAnswersJson} placeholder={"{}"}></textarea>
+            <textarea
+              class="approval-answers"
+              rows="5"
+              bind:value={approvalAnswersJson}
+              placeholder={"{}"}
+              disabled={status !== "connected"}
+            ></textarea>
           </div>
         {/if}
 
@@ -75,14 +163,43 @@
         {/if}
       </div>
       <div class="modal-actions">
-        <button class="secondary" on:click={onClose} type="button">取消</button>
+        <button class="btn-ghost" data-autofocus on:click={onClose} type="button">取消</button>
         {#if actionList.length > 0}
           {#each actionList as action (action.id)}
-            <button on:click={() => { onSendAction(action.id); onClose(); }} disabled={!selectedRunId || status !== "connected"} type="button">{action.label}</button>
+            <button
+              class={actionClass(action.behavior)}
+              on:click={() => { onSendAction(action.id); onClose(); }}
+              disabled={!selectedRunId || status !== "connected"}
+              type="button"
+            >{action.label}</button>
           {/each}
+          {#if !actionList.some((a) => a.behavior === "abort")}
+            <button
+              class="btn-danger-outline"
+              on:click={() => { onAbortRun(); onClose(); }}
+              disabled={!selectedRunId || status !== "connected"}
+              type="button"
+            >中止运行</button>
+          {/if}
         {:else}
-          <button on:click={() => { onSendDecision("deny"); onClose(); }} disabled={!selectedRunId || status !== "connected"} type="button">拒绝</button>
-          <button on:click={() => { onSendDecision("approve"); onClose(); }} disabled={!selectedRunId || status !== "connected"} type="button">同意</button>
+          <button
+            class="btn-danger-outline"
+            on:click={() => { onAbortRun(); onClose(); }}
+            disabled={!selectedRunId || status !== "connected"}
+            type="button"
+          >中止运行</button>
+          <button
+            class="btn-outline"
+            on:click={() => { onSendDecision("deny"); onClose(); }}
+            disabled={!selectedRunId || status !== "connected"}
+            type="button"
+          >拒绝</button>
+          <button
+            class="btn-primary"
+            on:click={() => { onSendDecision("approve"); onClose(); }}
+            disabled={!selectedRunId || status !== "connected"}
+            type="button"
+          >同意</button>
         {/if}
       </div>
     </div>
@@ -111,6 +228,10 @@
     box-shadow:
       0 2px 12px rgba(0, 0, 0, 0.4),
       0 18px 50px rgba(0, 0, 0, 0.5);
+  }
+
+  .modal:focus {
+    outline: none;
   }
 
   .modal-head {
@@ -146,7 +267,6 @@
     background: var(--surface-2);
     font-weight: 900;
     font-size: 12px;
-    text-transform: uppercase;
   }
 
   .risk-pill[data-kind="read"] {
@@ -270,9 +390,5 @@
     width: 100%;
     margin-top: 6px;
     font-size: 12px;
-  }
-
-  .modal-actions .secondary {
-    background: var(--bg-surface);
   }
 </style>
