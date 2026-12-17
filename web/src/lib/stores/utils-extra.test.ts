@@ -3,6 +3,9 @@ import {
   buildProjectGroups,
   codexStructuredEventText,
   connLabel,
+  connectionIssueFor,
+  connectionIssueLabel,
+  statusLabel,
   dataAny,
   formatAbsTime,
   formatRelativeTime,
@@ -259,5 +262,42 @@ describe("buildProjectGroups", () => {
     expect(groups[0]?.project).toBeNull();
     expect(groups[0]?.name).toBe("未归属项目");
     expect(groups[0]?.host_label).toBe("Development");
+  });
+});
+
+describe("connectionIssueFor / connectionIssueLabel（P2 close 三态）", () => {
+  it("认证失效（4401 / auth_*）", () => {
+    expect(connectionIssueFor(4401, "auth_failed")).toBe("auth");
+    expect(connectionIssueFor(1000, "auth_expired")).toBe("auth");
+    expect(connectionIssueLabel("auth")).toBe("认证失效，请重新登录");
+  });
+
+  it("主机离线（4404 / host_offline）", () => {
+    expect(connectionIssueFor(4404, "host_offline")).toBe("host_offline");
+    expect(connectionIssueFor(1000, "host_offline")).toBe("host_offline");
+    expect(connectionIssueLabel("host_offline")).toBe("主机离线，等待重连");
+  });
+
+  it("连接受限/慢客户端（4408/4429 与 reason token）", () => {
+    expect(connectionIssueFor(4408, "slow_client")).toBe("limited");
+    expect(connectionIssueFor(4408, "first_frame_timeout")).toBe("limited");
+    expect(connectionIssueFor(4408, "idle_timeout")).toBe("limited");
+    expect(connectionIssueFor(4429, "connection_limit")).toBe("limited");
+    expect(connectionIssueFor(1000, "rate_limited")).toBe("limited");
+    expect(connectionIssueLabel("limited")).toBe("连接受限，稍后重试");
+  });
+
+  it("普通关闭无 issue，label 回退未连接", () => {
+    expect(connectionIssueFor(1000, "normal")).toBeNull();
+    expect(connectionIssueFor(1006, "")).toBeNull();
+    expect(connectionIssueLabel(null)).toBe("未连接");
+  });
+
+  it("host_offline 运行行 statusLabel 为 offline / 主机离线", () => {
+    expect(statusLabel(runRow({ status: "running", host_offline: true }))).toEqual({
+      label: "主机离线",
+      kind: "done",
+      state: "offline",
+    });
   });
 });

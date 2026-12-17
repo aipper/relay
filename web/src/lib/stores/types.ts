@@ -17,6 +17,7 @@ export type RunRow = {
   pending_op_tool?: string | null;
   pending_op_args_summary?: string | null;
   ended_at?: string | null;
+  host_offline?: boolean;
   exit_code?: number | null;
 };
 

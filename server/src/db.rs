@@ -58,7 +58,11 @@ CREATE TABLE IF NOT EXISTS hosts (
   id TEXT PRIMARY KEY NOT NULL,
   name TEXT,
   token_hash TEXT NOT NULL,
-  last_seen_at TEXT
+  last_seen_at TEXT,
+  token_hash_prev TEXT,
+  grace_until TEXT,
+  protocol_version INTEGER,
+  capabilities_json TEXT
 );
 "#,
     )
@@ -159,6 +163,19 @@ CREATE TABLE IF NOT EXISTS events (
     let _ = sqlx::query("ALTER TABLE runs ADD COLUMN pending_op_args_summary TEXT;")
         .execute(pool)
         .await;
+    // Host transport/credential hardening columns (P2, additive for legacy DBs).
+    let _ = sqlx::query("ALTER TABLE hosts ADD COLUMN token_hash_prev TEXT;")
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE hosts ADD COLUMN grace_until TEXT;")
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE hosts ADD COLUMN protocol_version INTEGER;")
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE hosts ADD COLUMN capabilities_json TEXT;")
+        .execute(pool)
+        .await;
     let _ = sqlx::query(
         "CREATE UNIQUE INDEX IF NOT EXISTS events_run_seq_uq ON events(run_id, seq) WHERE seq IS NOT NULL;",
     )
@@ -176,9 +193,37 @@ CREATE TABLE IF NOT EXISTS events (
         sqlx::query("UPDATE runs SET last_active_at = started_at WHERE last_active_at IS NULL;")
             .execute(pool)
             .await;
-
+    ensure_host_guards(pool).await?;
     ensure_project_schema(pool).await?;
 
+    Ok(())
+}
+
+async fn ensure_host_guards(pool: &Db) -> anyhow::Result<()> {
+    sqlx::query(
+        r#"
+CREATE TRIGGER IF NOT EXISTS hosts_token_grace_pair_insert
+BEFORE INSERT ON hosts
+WHEN (NEW.token_hash_prev IS NULL) != (NEW.grace_until IS NULL)
+BEGIN
+  SELECT RAISE(ABORT, 'hosts token grace fields must be both present or both absent');
+END;
+"#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+CREATE TRIGGER IF NOT EXISTS hosts_token_grace_pair_update
+BEFORE UPDATE OF token_hash_prev, grace_until ON hosts
+WHEN (NEW.token_hash_prev IS NULL) != (NEW.grace_until IS NULL)
+BEGIN
+  SELECT RAISE(ABORT, 'hosts token grace fields must be both present or both absent');
+END;
+"#,
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -971,6 +1016,99 @@ pub async fn host_last_seen_at(pool: &Db, host_id: &str) -> anyhow::Result<Optio
     Ok(row)
 }
 
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct HostAuthRow {
+    pub token_hash: String,
+    pub token_hash_prev: Option<String>,
+    pub grace_until: Option<String>,
+}
+
+pub async fn get_host_auth(pool: &Db, host_id: &str) -> anyhow::Result<Option<HostAuthRow>> {
+    let row = sqlx::query_as::<_, HostAuthRow>(
+        "SELECT token_hash, token_hash_prev, grace_until FROM hosts WHERE id=?1",
+    )
+    .bind(host_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+pub async fn clear_host_grace(pool: &Db, host_id: &str) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE hosts SET token_hash_prev = NULL, grace_until = NULL WHERE id=?1 AND (token_hash_prev IS NOT NULL OR grace_until IS NOT NULL)",
+    )
+    .bind(host_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn store_host_hello(
+    pool: &Db,
+    host_id: &str,
+    protocol_version: i64,
+    capabilities_json: &str,
+    now_rfc3339: &str,
+) -> anyhow::Result<bool> {
+    let res = sqlx::query(
+        "UPDATE hosts SET protocol_version=?2, capabilities_json=?3, last_seen_at=?4 WHERE id=?1",
+    )
+    .bind(host_id)
+    .bind(protocol_version)
+    .bind(capabilities_json)
+    .bind(now_rfc3339)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// Atomically move the current hash into `token_hash_prev` and install the new
+/// hash plus future `grace_until`. Both grace columns move together, obeying
+/// the DB pair trigger. Returns `Ok(None)` for unknown hosts.
+pub async fn rotate_host_token(
+    pool: &Db,
+    host_id: &str,
+    new_hash: &str,
+    grace_until_rfc3339: &str,
+) -> anyhow::Result<Option<()>> {
+    anyhow::ensure!(!new_hash.is_empty(), "empty token hash");
+    let mut tx = pool.begin().await?;
+    let old_hash = sqlx::query_scalar::<_, String>("SELECT token_hash FROM hosts WHERE id=?1")
+        .bind(host_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(old_hash) = old_hash else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        old_hash != new_hash,
+        "new token must differ from current token"
+    );
+    sqlx::query("UPDATE hosts SET token_hash_prev=?2, token_hash=?3, grace_until=?4 WHERE id=?1")
+        .bind(host_id)
+        .bind(&old_hash)
+        .bind(new_hash)
+        .bind(grace_until_rfc3339)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Some(()))
+}
+
+pub async fn list_active_run_ids_for_host(pool: &Db, host_id: &str) -> anyhow::Result<Vec<String>> {
+    let rows = sqlx::query_scalar::<_, String>(
+        r#"
+SELECT id FROM runs
+WHERE host_id=?1 AND status IN ('running', 'awaiting_input', 'awaiting_approval')
+ORDER BY COALESCE(last_active_at, started_at) DESC
+"#,
+    )
+    .bind(host_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
 #[derive(sqlx::FromRow, serde::Serialize)]
 pub struct RunRow {
     pub id: String,
@@ -1089,12 +1227,14 @@ pub struct HostRow {
     pub id: String,
     pub name: Option<String>,
     pub last_seen_at: Option<String>,
+    pub protocol_version: Option<i64>,
+    pub capabilities_json: Option<String>,
 }
 
 pub async fn list_hosts(pool: &Db) -> anyhow::Result<Vec<HostRow>> {
     let rows = sqlx::query_as::<_, HostRow>(
         r#"
-SELECT id, name, last_seen_at
+SELECT id, name, last_seen_at, protocol_version, capabilities_json
 FROM hosts
 ORDER BY id ASC
 LIMIT 200
@@ -1593,5 +1733,147 @@ CREATE TABLE IF NOT EXISTS runs (
             .unwrap();
         assert!(unarchived.archived_at.is_none());
         assert_eq!(p2.host_id, "host-2");
+    }
+
+    #[tokio::test]
+    async fn host_migration_adds_columns_and_enforces_grace_pair_trigger() {
+        let db = connect("sqlite::memory:").await.unwrap();
+        sqlx::query(
+            "CREATE TABLE hosts (id TEXT PRIMARY KEY NOT NULL, name TEXT, token_hash TEXT NOT NULL, last_seen_at TEXT)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        init(&db).await.unwrap();
+
+        let cols: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('hosts') WHERE name IN ('token_hash_prev','grace_until','protocol_version','capabilities_json')",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(cols, 4);
+        // Idempotent re-init.
+        init(&db).await.unwrap();
+
+        sqlx::query("INSERT INTO hosts (id, token_hash, last_seen_at) VALUES ('host-1','h-old','2026-01-01T00:00:00Z')")
+            .execute(&db)
+            .await
+            .unwrap();
+        let err = sqlx::query("UPDATE hosts SET token_hash_prev='h-old' WHERE id='host-1'")
+            .execute(&db)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("both present") || err.to_string().contains("grace"));
+
+        sqlx::query(
+            "UPDATE hosts SET token_hash_prev='h-old', grace_until='2026-01-02T00:00:00Z' WHERE id='host-1'",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let err = sqlx::query("UPDATE hosts SET grace_until=NULL WHERE id='host-1'")
+            .execute(&db)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("both present") || err.to_string().contains("grace"));
+
+        clear_host_grace(&db, "host-1").await.unwrap();
+        let auth = get_host_auth(&db, "host-1").await.unwrap().unwrap();
+        assert!(auth.token_hash_prev.is_none());
+        assert!(auth.grace_until.is_none());
+    }
+
+    #[tokio::test]
+    async fn host_hello_rotation_and_active_runs_helpers() {
+        let db = connect("sqlite::memory:").await.unwrap();
+        init(&db).await.unwrap();
+        sqlx::query("INSERT INTO hosts (id, token_hash, last_seen_at) VALUES ('host-1','h-old','2026-01-01T00:00:00Z')")
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let auth = get_host_auth(&db, "host-1").await.unwrap().unwrap();
+        assert_eq!(auth.token_hash, "h-old");
+
+        assert!(
+            rotate_host_token(&db, "host-1", "h-old", "2099-01-01T00:00:00Z")
+                .await
+                .is_err()
+        );
+        assert!(
+            rotate_host_token(&db, "missing", "h-new", "2099-01-01T00:00:00Z")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        rotate_host_token(&db, "host-1", "h-new", "2099-01-01T00:00:00Z")
+            .await
+            .unwrap()
+            .unwrap();
+        let auth = get_host_auth(&db, "host-1").await.unwrap().unwrap();
+        assert_eq!(auth.token_hash, "h-new");
+        assert_eq!(auth.token_hash_prev.as_deref(), Some("h-old"));
+        assert_eq!(auth.grace_until.as_deref(), Some("2099-01-01T00:00:00Z"));
+
+        assert!(
+            store_host_hello(
+                &db,
+                "host-1",
+                1,
+                r#"["rpc.run.start"]"#,
+                "2026-12-17T00:00:00Z"
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            !store_host_hello(&db, "missing", 1, "[]", "2026-12-17T00:00:00Z")
+                .await
+                .unwrap()
+        );
+        let hosts = list_hosts(&db).await.unwrap();
+        let h = hosts.iter().find(|h| h.id == "host-1").unwrap();
+        assert_eq!(h.protocol_version, Some(1));
+        assert_eq!(h.capabilities_json.as_deref(), Some(r#"["rpc.run.start"]"#));
+
+        let now = Utc::now();
+        let project =
+            upsert_project_from_resolved(&db, "host-1", "/work", "work", "folder", None, None, now)
+                .await
+                .unwrap();
+        for (run_id, status) in [
+            ("run-running", "running"),
+            ("run-awaiting", "awaiting_approval"),
+            ("run-input", "awaiting_input"),
+            ("run-exited", "exited"),
+            ("run-stale", "stale"),
+        ] {
+            upsert_run_started(
+                &db,
+                run_id,
+                &project.id,
+                "host-1",
+                "opencode",
+                None,
+                "/work",
+                now,
+            )
+            .await
+            .unwrap();
+            sqlx::query("UPDATE runs SET status=?2 WHERE id=?1")
+                .bind(run_id)
+                .bind(status)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let active = list_active_run_ids_for_host(&db, "host-1").await.unwrap();
+        assert_eq!(active.len(), 3);
+        assert!(active.contains(&"run-running".to_string()));
+        assert!(active.contains(&"run-awaiting".to_string()));
+        assert!(active.contains(&"run-input".to_string()));
+        assert!(!active.contains(&"run-exited".to_string()));
+        assert!(!active.contains(&"run-stale".to_string()));
     }
 }

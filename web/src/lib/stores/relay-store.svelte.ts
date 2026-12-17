@@ -11,6 +11,7 @@ import {
   truncateTail, truncateHead, inferDefaultApiBaseUrl,
   uid, compareTsDesc,
   buildProjectGroups,
+  connectionIssueFor, connectionIssueLabel, type ConnectionIssue,
 } from "./utils";
 import { reduceToBlocksIncremental, type ReduceCache } from "../blocks/reduce";
 import type { UiBlock } from "../blocks/types";
@@ -46,6 +47,7 @@ class RelayStore {
   outputByRun = $state<Record<string, string>>({});
   runReadyByRun = $state<Record<string, boolean>>({});
   lastError = $state("");
+  connectionIssue = $state<ConnectionIssue | null>(null);
   toastText = $state("");
   sessionDetailTab = $state<"messages" | "output">("messages");
   outputAutoScroll = $state(true);
@@ -320,6 +322,7 @@ class RelayStore {
   #resetWsState() {
     this.events = []; this.outputByRun = {}; this.runReadyByRun = {};
     this.#wsSubscribedRunId = ""; this.awaitingByRun = {}; this.hosts = [];
+    this.connectionIssue = null;
     if (this.#ws) { try { this.#ws.close(); } catch {} this.#ws = null; }
   }
 
@@ -330,6 +333,7 @@ class RelayStore {
     nextWs.onopen = () => {
       if (this.#ws === nextWs) {
         this.status = "connected";
+        this.connectionIssue = null;
         if (this.#wsSubscribedRunId || this.selectedRunId) {
           const runId = this.#wsSubscribedRunId || this.selectedRunId;
           this.#subscribeToRun(runId);
@@ -337,7 +341,13 @@ class RelayStore {
         }
       }
     };
-    nextWs.onclose = () => { if (this.#ws === nextWs) this.status = "disconnected"; };
+    nextWs.onclose = (ev) => {
+      if (this.#ws !== nextWs) return;
+      this.status = "disconnected";
+      const issue = connectionIssueFor(ev.code, ev.reason);
+      this.connectionIssue = issue;
+      if (issue) this.setToast(connectionIssueLabel(issue));
+    };
     nextWs.onerror = () => { if (this.#ws === nextWs) this.status = "error"; };
     nextWs.onmessage = (ev) => {
       try {
@@ -403,7 +413,12 @@ class RelayStore {
       if (msg.run_id) {
         const last_active_at = msg.ts;
         const opencodeSessionId = dataString(msg, "opencode_session_id");
-        if (msg.type === "run.started") {
+        if (msg.type === "run.host_offline") {
+          const hostId = msg.host_id ?? dataString(msg, "host_id") ?? "";
+          if (hostId) this.hosts = this.hosts.map((h) => (h.id === hostId ? { ...h, online: false } : h));
+          if (!runsChanged) { nextRuns = [...nextRuns]; runsChanged = true; }
+          this.#runsUpdateInPlace(nextRuns, msg.run_id, (cur) => ({ ...cur, host_offline: true }));
+        } else if (msg.type === "run.started") {
           const startedProjectId = dataString(msg, "project_id")?.trim() ?? "";
           const rawStartedProject = isRecord(msg.data) ? msg.data["project"] : undefined;
           let startedProject: ProjectRow | null = null;
@@ -569,7 +584,7 @@ class RelayStore {
 
   disconnect() {
     if (this.#ws) { this.#ws.close(); this.#ws = null; }
-    this.token = ""; this.status = "disconnected"; this.persistAuthPrefs();
+    this.token = ""; this.status = "disconnected"; this.connectionIssue = null; this.persistAuthPrefs();
   }
 
   async refreshHosts() {
@@ -579,6 +594,11 @@ class RelayStore {
       if (r.status === 401) { this.setToast("登录已过期"); this.disconnect(); return; }
       if (r.ok) {
         this.hosts = (await r.json()) as HostInfo[];
+        const onlineIds = new Set(this.hosts.filter((h) => h.online).map((h) => h.id));
+        if (this.runs.some((r) => r.host_offline && onlineIds.has(r.host_id))) {
+          this.runs = this.runs.map((r) => (r.host_offline && onlineIds.has(r.host_id) ? { ...r, host_offline: false } : r));
+          this.#runsIndex = null;
+        }
         const online = this.hosts.filter((h) => h.online);
         if (online.length > 0 && !online.some((h) => h.id === this.startHostId)) this.startHostId = online[0].id;
       }
@@ -1353,6 +1373,7 @@ class RelayStore {
   }
 
   statusLabel(r: any): { label: string; kind: string; state: string } {
+    if (r.host_offline) return { label: "主机离线", kind: "done", state: "offline" };
     if (r.status === "stale") return { label: "已结束", kind: "done", state: "ended" };
     if (r.status === "awaiting_approval") {
       const reason = (r.pending_reason ?? "").trim().toLowerCase();

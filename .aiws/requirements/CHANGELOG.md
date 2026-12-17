@@ -1,5 +1,8 @@
 # Requirements Changelog
 
+## 2026-12-17
+- SRV-002：传输与协议硬化：limits 单表（首帧 2s、ping 15s/空闲 60s、1 MiB 帧、每 host 8 连接、pre-auth per-source 限速、有界队列 256、spool TTL 3 天）、scalars 标识校验、close codes 4401/4404/4408/4429 + `host_close_reason`、`run.host_offline` 与 web 三态、host hello 版本/能力落库、`rpc.host.rotate_token` 凭据双槽宽限、run.output 64 KiB / 结构化 8 KiB 幂等预算与 `truncated_bytes`。
+
 ## 2026-12-16
 - WEB-079：PWA 视觉/密度/审批决策面重做（frontend-refresh 卡 1–9）：单滚动定高两列、composer 首屏可见、首屏 run ≥ 12、审批入口 ≤ 2 且 primary 唯一/Esc 可关、状态三通道、事件徽章词表、单品牌单搜索框、移动端 host·cwd·上下文常驻、去掉单 tab tab 条。
 - WEB-080：显式 Project/工作区模型（卡 10）：`projects` 表 + `(host_id, root_path)` 唯一、`runs.project_id NOT NULL` 不可改、hostd `git rev-parse --show-toplevel`（非 git 回退 folder）解析与 server 幂等落库、`GET /projects` + `rpc.projects.ensure/rename/archive`、`rpc.run.start` project_id、存量迁移回填；侧栏按项目分组且不由 cwd 猜项目。

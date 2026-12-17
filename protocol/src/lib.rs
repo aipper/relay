@@ -2,7 +2,14 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod close_codes;
+pub mod limits;
+pub mod payload;
 pub mod redaction;
+pub mod scalars;
+
+/// Current relay wire protocol version reported in `host.hello`.
+pub const PROTOCOL_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WsEnvelope {
@@ -121,6 +128,41 @@ pub struct PermissionRequestedData {
     pub suggestions: Option<Vec<PermissionSuggestion>>,
 }
 
+/// First JSON frame sent by `hostd` on `/ws/host` after upgrade.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostHello {
+    pub protocol_version: u32,
+    pub capabilities: Vec<String>,
+}
+
+impl HostHello {
+    /// Validate version and capability bounds without touching the database.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.protocol_version != PROTOCOL_VERSION {
+            return Err(format!(
+                "unsupported protocol_version: {} (expected {})",
+                self.protocol_version, PROTOCOL_VERSION
+            ));
+        }
+        if self.capabilities.len() > limits::RELAY_LIMITS.max_host_capabilities {
+            return Err(format!(
+                "too many capabilities: {} (max {})",
+                self.capabilities.len(),
+                limits::RELAY_LIMITS.max_host_capabilities
+            ));
+        }
+        for token in &self.capabilities {
+            if !scalars::is_valid_capability_token(token) {
+                return Err("invalid capability token".to_string());
+            }
+            if token.len() > limits::RELAY_LIMITS.max_capability_token_bytes {
+                return Err("capability token too long".to_string());
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,5 +190,56 @@ mod tests {
         assert!(parsed.selected_action_id.is_none());
         let v = serde_json::to_value(&parsed).unwrap();
         assert!(v.get("selected_action_id").is_none());
+    }
+}
+
+#[cfg(test)]
+mod hello_tests {
+    use super::*;
+
+    fn caps(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("rpc.test.cap{i}")).collect()
+    }
+
+    #[test]
+    fn host_hello_accepts_current_version_and_16_tokens() {
+        let hello = HostHello {
+            protocol_version: PROTOCOL_VERSION,
+            capabilities: caps(16),
+        };
+        assert_eq!(hello.validate(), Ok(()));
+    }
+
+    #[test]
+    fn host_hello_rejects_wrong_version_too_many_or_invalid_tokens() {
+        let too_many = HostHello {
+            protocol_version: PROTOCOL_VERSION,
+            capabilities: caps(17),
+        };
+        assert!(too_many.validate().unwrap_err().contains("too many"));
+
+        let wrong = HostHello {
+            protocol_version: PROTOCOL_VERSION + 1,
+            capabilities: caps(1),
+        };
+        assert!(wrong.validate().unwrap_err().contains("protocol_version"));
+
+        let bad = HostHello {
+            protocol_version: PROTOCOL_VERSION,
+            capabilities: vec!["bad token".into()],
+        };
+        assert!(bad.validate().unwrap_err().contains("capability"));
+
+        let long = HostHello {
+            protocol_version: PROTOCOL_VERSION,
+            capabilities: vec![format!("a{}", "b".repeat(64))],
+        };
+        assert!(long.validate().is_err());
+    }
+
+    #[test]
+    fn host_hello_requires_capabilities_field_in_json() {
+        let missing = serde_json::json!({"protocol_version": 1});
+        assert!(serde_json::from_value::<HostHello>(missing).is_err());
     }
 }

@@ -31,3 +31,6 @@ version = "0.10"
 
 [dependencies.regex]
 version = "1"
+
+[dev-dependencies]
+tokio-tungstenite = "0.26"

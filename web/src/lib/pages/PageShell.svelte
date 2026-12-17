@@ -1,6 +1,7 @@
 <script lang="ts">
   import { relay } from "../stores/relay-store.svelte";
   import Toast from "../components/Toast.svelte";
+  import { connectionIssueLabel } from "../stores/utils";
 
   let { children }: { children: import("svelte").Snippet } = $props();
 
@@ -66,9 +67,21 @@
           {/if}
         </svg>
       </button>
-      <span class="conn-badge" data-status={relay.status === "connected" ? "connected" : "disconnected"}>
+      <span
+        class="conn-badge"
+        data-status={relay.status === "connected" ? "connected" : "disconnected"}
+        data-issue={relay.connectionIssue ?? undefined}
+        role="status"
+        aria-live="polite"
+      >
         <span class="conn-dot" aria-hidden="true"></span>
-        {relay.status === "connected" ? "已连接" : "未连接"}
+        {relay.status === "connected"
+          ? "已连接"
+          : relay.status === "connecting"
+            ? "连接中…"
+            : relay.connectionIssue
+              ? connectionIssueLabel(relay.connectionIssue)
+              : "未连接"}
       </span>
     </div>
   </header>
@@ -237,6 +250,30 @@
 
   .conn-badge[data-status="connected"] .conn-dot {
     background: var(--success);
+  }
+
+  .conn-badge[data-issue="auth"] {
+    color: color-mix(in srgb, var(--danger) 70%, var(--text));
+  }
+
+  .conn-badge[data-issue="auth"] .conn-dot {
+    background: var(--danger);
+  }
+
+  .conn-badge[data-issue="host_offline"] {
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
+  }
+
+  .conn-badge[data-issue="host_offline"] .conn-dot {
+    background: var(--warning);
+  }
+
+  .conn-badge[data-issue="limited"] {
+    color: color-mix(in srgb, var(--accent) 55%, var(--text));
+  }
+
+  .conn-badge[data-issue="limited"] .conn-dot {
+    background: var(--accent);
   }
 
   .page-content {

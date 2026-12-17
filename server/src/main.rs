@@ -1,14 +1,14 @@
 mod coalescer;
 mod config;
 mod db;
-
+mod transport;
 use argon2::PasswordHasher;
 use argon2::PasswordVerifier;
 use argon2::password_hash::SaltString;
 use axum::{
     Json, Router,
     extract::{
-        Query, State,
+        ConnectInfo, Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::HeaderMap,
@@ -17,20 +17,29 @@ use axum::{
     routing::{get, post},
 };
 use chrono::{Duration, Utc};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation};
 use rand_core::OsRng;
-use relay_protocol::{WsEnvelope, redaction::Redactor};
+use relay_protocol::{
+    HostHello, WsEnvelope,
+    close_codes::HostCloseReason,
+    limits::{RELAY_LIMITS, RelayLimits},
+    payload::bound_envelope_payload,
+    redaction::Redactor,
+    scalars::{is_valid_identifier, validate_envelope_identifiers},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use sqlx::Executor;
 use std::{
     collections::HashMap,
+    net::SocketAddr,
     sync::Arc,
     time::{Duration as StdDuration, Instant},
 };
-use tokio::sync::broadcast;
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::RwLock;
+use tokio::sync::{broadcast, mpsc};
+use tokio::time::{MissedTickBehavior, interval_at, sleep, timeout};
 use tracing_subscriber::prelude::*;
 
 #[derive(Serialize)]
@@ -54,10 +63,13 @@ struct AppState {
     jwt_encoding: EncodingKey,
     jwt_decoding: DecodingKey,
     redactor: Arc<Redactor>,
-    hosts_tx: Arc<RwLock<HashMap<String, mpsc::Sender<Message>>>>,
+    hosts_tx: Arc<RwLock<transport::HostRegistry>>,
     run_to_host: Arc<RwLock<HashMap<String, String>>>,
     web_dist_dir: Option<std::path::PathBuf>,
     server_log_path: Option<std::path::PathBuf>,
+    pre_auth: Arc<transport::PreAuthLimiter>,
+    metrics: Arc<transport::RelayMetrics>,
+    limits: RelayLimits,
 }
 
 #[derive(Deserialize)]
@@ -146,7 +158,7 @@ fn classify_input_target(run: Option<&db::RunRow>, host_offline: bool) -> InputT
 async fn is_host_offline(state: &AppState, host_id: &str) -> bool {
     {
         let hosts = state.hosts_tx.read().await;
-        if hosts.contains_key(host_id) {
+        if hosts.is_online(host_id) {
             return false;
         }
     }
@@ -230,7 +242,7 @@ async fn http_send_input(
 
     let tx = {
         let hosts = state.hosts_tx.read().await;
-        hosts.get(&host_id).cloned()
+        hosts.primary_tx(&host_id)
     };
     if let Some(tx) = tx {
         let _ = tx.send(Message::Text(payload)).await;
@@ -263,11 +275,7 @@ async fn resolve_host_id_for_run(state: &AppState, run_id: &str) -> Option<Strin
 
     let fallback_host = {
         let hosts = state.hosts_tx.read().await;
-        if hosts.len() == 1 {
-            hosts.keys().next().cloned()
-        } else {
-            None
-        }
+        hosts.only_online_host()
     };
     if let Some(host_id) = fallback_host {
         tracing::warn!(%run_id, %host_id, "run host mapping missing; falling back to sole connected host");
@@ -388,6 +396,8 @@ struct HostInfo {
     name: Option<String>,
     last_seen_at: Option<String>,
     online: bool,
+    protocol_version: Option<u32>,
+    capabilities: Vec<String>,
 }
 
 async fn http_list_hosts(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
@@ -400,10 +410,7 @@ async fn http_list_hosts(State(state): State<AppState>, headers: HeaderMap) -> i
 
     let online = {
         let hosts = state.hosts_tx.read().await;
-        hosts
-            .keys()
-            .cloned()
-            .collect::<std::collections::HashSet<_>>()
+        hosts.online_ids()
     };
 
     match db::list_hosts(&state.db).await {
@@ -415,6 +422,12 @@ async fn http_list_hosts(State(state): State<AppState>, headers: HeaderMap) -> i
                     id: h.id,
                     name: h.name,
                     last_seen_at: h.last_seen_at,
+                    protocol_version: h.protocol_version.map(|v| v as u32),
+                    capabilities: h
+                        .capabilities_json
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+                        .unwrap_or_default(),
                 })
                 .collect::<Vec<_>>();
             Json(out).into_response()
@@ -712,16 +725,26 @@ async fn tofu_register_or_verify_host(
     host_id: &str,
     host_token: &str,
 ) -> anyhow::Result<bool> {
+    tofu_register_or_verify_host_at(db, host_id, host_token, Utc::now()).await
+}
+
+async fn tofu_register_or_verify_host_at(
+    db: &db::Db,
+    host_id: &str,
+    host_token: &str,
+    now: chrono::DateTime<Utc>,
+) -> anyhow::Result<bool> {
     let host_id = host_id.trim();
     let host_token = host_token.trim();
     anyhow::ensure!(!host_id.is_empty(), "empty host_id");
     anyhow::ensure!(!host_token.is_empty(), "empty host_token");
 
     let token_hash = sha256_hex(host_token);
-    let now = Utc::now().to_rfc3339();
+    let now_rfc = now.to_rfc3339();
 
     // TOFU: first connection "claims" host_id by inserting token_hash.
-    // Subsequent connections must match the stored token_hash.
+    // Subsequent connections must match the current hash, or the previous
+    // hash while inside the rotation grace window (now < grace_until).
     let inserted = sqlx::query(
         r#"
 INSERT INTO hosts (id, token_hash, last_seen_at) VALUES (?1, ?2, ?3)
@@ -730,59 +753,111 @@ ON CONFLICT(id) DO NOTHING
     )
     .bind(host_id)
     .bind(&token_hash)
-    .bind(&now)
+    .bind(&now_rfc)
     .execute(db)
     .await?
     .rows_affected()
         == 1;
 
-    let stored_hash = sqlx::query_scalar::<_, String>("SELECT token_hash FROM hosts WHERE id=?1")
-        .bind(host_id)
-        .fetch_optional(db)
-        .await?;
-    let Some(stored_hash) = stored_hash else {
+    let Some(auth) = db::get_host_auth(db, host_id).await? else {
         anyhow::bail!("missing host record after TOFU insert");
     };
 
-    anyhow::ensure!(stored_hash == token_hash, "host_token mismatch");
-    Ok(inserted)
+    let mut previous_valid_hash: Option<String> = None;
+    match (auth.token_hash_prev.as_deref(), auth.grace_until.as_deref()) {
+        (Some(prev), Some(until)) => {
+            let deadline = chrono::DateTime::parse_from_rfc3339(until)
+                .ok()
+                .map(|dt| dt.with_timezone(&Utc));
+            match deadline {
+                Some(deadline) if now < deadline => {
+                    previous_valid_hash = Some(prev.to_string());
+                }
+                _ => {
+                    // Expired (or malformed) grace slot: clear both columns so
+                    // the pair stays all-present-or-absent.
+                    db::clear_host_grace(db, host_id).await?;
+                }
+            }
+        }
+        (None, None) => {}
+        _ => {
+            // Defensive cleanup if an old DB row violates the pair invariant.
+            db::clear_host_grace(db, host_id).await?;
+            anyhow::bail!("host token grace state invalid");
+        }
+    }
+
+    if auth.token_hash == token_hash {
+        return Ok(inserted);
+    }
+    if previous_valid_hash.as_deref() == Some(token_hash.as_str()) {
+        return Ok(false);
+    }
+    anyhow::bail!("host_token mismatch");
 }
 
 async fn ws_app(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Query(q): Query<WsAuthQuery>,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
-    if q.token
+    if !state.pre_auth.check_and_record(addr.ip(), Instant::now()) {
+        state.metrics.inc_pre_auth_rate_limited();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many connection attempts",
+        )
+            .into_response();
+    }
+    let Some(claims) = q
+        .token
         .as_deref()
         .and_then(|t| validate_jwt(&state, t).ok())
-        .is_none()
-    {
+    else {
         return (StatusCode::UNAUTHORIZED, "missing/invalid token").into_response();
-    }
+    };
 
-    ws.on_upgrade(move |socket| handle_app_socket(state, socket))
+    let limits = state.limits;
+    ws.max_message_size(limits.max_frame_bytes)
+        .max_frame_size(limits.max_frame_bytes)
+        .on_upgrade(move |socket| handle_app_socket(state, socket, claims.exp))
 }
-
 async fn ws_host(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Query(q): Query<WsAuthQuery>,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
-    let (Some(host_id), Some(host_token)) = (q.host_id.clone(), q.host_token.clone()) else {
+    if !state.pre_auth.check_and_record(addr.ip(), Instant::now()) {
+        state.metrics.inc_pre_auth_rate_limited();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many connection attempts",
+        )
+            .into_response();
+    }
+    let (Some(raw_host_id), Some(host_token)) = (q.host_id.clone(), q.host_token.clone()) else {
         return (
             StatusCode::UNAUTHORIZED,
             "missing host_id/host_token query params",
         )
             .into_response();
     };
+    let host_id = raw_host_id.trim().to_string();
+    if !is_valid_identifier(&host_id) {
+        // Never write the raw invalid value to DB or logs.
+        state.metrics.inc_invalid_identifier_frame();
+        return (StatusCode::UNAUTHORIZED, "invalid host_id/host_token").into_response();
+    }
 
     let inserted = match tofu_register_or_verify_host(&state.db, &host_id, &host_token).await {
         Ok(inserted) => inserted,
         Err(e) => {
             let msg = e.to_string();
-            if msg.contains("mismatch") {
-                tracing::warn!(%host_id, "host auth failed: token mismatch");
+            if msg.contains("mismatch") || msg.contains("grace") {
+                tracing::warn!(%host_id, "host auth failed: token rejected");
                 return (StatusCode::UNAUTHORIZED, "invalid host_id/host_token").into_response();
             }
             tracing::error!(%host_id, error=?e, "host auth failed");
@@ -800,7 +875,10 @@ async fn ws_host(
         tracing::info!(%host_id, "host authenticated");
     }
 
-    ws.on_upgrade(move |socket| handle_host_socket(state, socket, host_id, host_token))
+    let limits = state.limits;
+    ws.max_message_size(limits.max_frame_bytes)
+        .max_frame_size(limits.max_frame_bytes)
+        .on_upgrade(move |socket| handle_host_socket(state, socket, host_id))
 }
 
 fn validate_jwt(state: &AppState, token: &str) -> anyhow::Result<Claims> {
@@ -1078,19 +1156,8 @@ async fn handle_server_project_rpc(state: &AppState, env: &WsEnvelope) -> WsEnve
     }
 }
 
-async fn send_envelope(socket: &mut WebSocket, env: &WsEnvelope) {
-    if let Ok(payload) = serde_json::to_string(env) {
-        let _ = socket.send(Message::Text(payload)).await;
-    }
-}
-
-async fn send_direct_rpc_error(
-    socket: &mut WebSocket,
-    request_id: &str,
-    rpc_type: &str,
-    error: &str,
-) {
-    let env = WsEnvelope::new(
+fn direct_rpc_error(request_id: &str, rpc_type: &str, error: &str) -> WsEnvelope {
+    WsEnvelope::new(
         "rpc.response",
         serde_json::json!({
             "request_id": request_id,
@@ -1098,11 +1165,157 @@ async fn send_direct_rpc_error(
             "rpc_type": rpc_type,
             "error": error,
         }),
-    );
-    send_envelope(socket, &env).await;
+    )
 }
 
-async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
+enum HostHelloReadError {
+    Protocol,
+    InvalidIdentifier,
+}
+
+async fn read_host_hello(
+    receiver: &mut futures_util::stream::SplitStream<WebSocket>,
+) -> Result<HostHello, HostHelloReadError> {
+    loop {
+        let Some(next) = receiver.next().await else {
+            return Err(HostHelloReadError::Protocol);
+        };
+        let Ok(msg) = next else {
+            return Err(HostHelloReadError::Protocol);
+        };
+        match msg {
+            Message::Text(text) => {
+                let Ok(env) = serde_json::from_str::<WsEnvelope>(&text) else {
+                    return Err(HostHelloReadError::Protocol);
+                };
+                if validate_envelope_identifiers(&env).is_err() {
+                    return Err(HostHelloReadError::InvalidIdentifier);
+                }
+                if env.r#type != "host.hello" {
+                    return Err(HostHelloReadError::Protocol);
+                }
+                let Ok(hello) = serde_json::from_value::<HostHello>(env.data) else {
+                    return Err(HostHelloReadError::Protocol);
+                };
+                if hello.validate().is_err() {
+                    return Err(HostHelloReadError::Protocol);
+                }
+                return Ok(hello);
+            }
+            Message::Binary(_) => return Err(HostHelloReadError::Protocol),
+            Message::Ping(_) | Message::Pong(_) => continue,
+            Message::Close(_) => return Err(HostHelloReadError::Protocol),
+        }
+    }
+}
+
+async fn handle_rotate_host_token(state: &AppState, env: &WsEnvelope) -> WsEnvelope {
+    let rpc_type = env.r#type.clone();
+    let request_id = env
+        .data
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let outcome: anyhow::Result<JsonValue> = async {
+        if request_id.is_empty() {
+            anyhow::bail!("missing request_id");
+        }
+        let host_id = env
+            .data
+            .get("host_id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("missing host_id"))?;
+        if !is_valid_identifier(host_id) {
+            anyhow::bail!("invalid host_id");
+        }
+        let new_token = env
+            .data
+            .get("new_token")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .ok_or_else(|| anyhow::anyhow!("missing new_token"))?;
+        if new_token.is_empty() {
+            anyhow::bail!("new_token must not be empty");
+        }
+        if new_token.len() > 512 {
+            anyhow::bail!("new_token is too long");
+        }
+        let new_hash = sha256_hex(new_token);
+        let now = Utc::now();
+        let grace_until = (now + RELAY_LIMITS.token_grace()).to_rfc3339();
+        let Some(()) = db::rotate_host_token(&state.db, host_id, &new_hash, &grace_until).await?
+        else {
+            anyhow::bail!("unknown host_id");
+        };
+        Ok(serde_json::json!({
+            "host_id": host_id,
+            "rotated_at": now.to_rfc3339(),
+            "grace_until": grace_until,
+        }))
+    }
+    .await;
+    match outcome {
+        Ok(result) => WsEnvelope::new(
+            "rpc.response",
+            serde_json::json!({
+                "request_id": request_id,
+                "ok": true,
+                "rpc_type": rpc_type,
+                "result": result,
+            }),
+        ),
+        Err(err) => WsEnvelope::new(
+            "rpc.response",
+            serde_json::json!({
+                "request_id": request_id,
+                "ok": false,
+                "rpc_type": rpc_type,
+                "error": format!("{err:#}"),
+            }),
+        ),
+    }
+}
+
+async fn broadcast_host_offline(state: &AppState, host_id: &str) {
+    let run_ids = match db::list_active_run_ids_for_host(&state.db, host_id).await {
+        Ok(ids) => ids,
+        Err(err) => {
+            tracing::warn!(host_id = %host_id, error = %format!("{err:#}"), "list active runs for host offline failed");
+            return;
+        }
+    };
+    for run_id in run_ids {
+        let mut env = WsEnvelope::new(
+            "run.host_offline",
+            serde_json::json!({
+                "host_id": host_id,
+                "reason": "host_disconnected",
+                "close_code": relay_protocol::close_codes::WS_CLOSE_HOST_OFFLINE,
+                "host_close_reason": HostCloseReason::HostOffline.as_str(),
+            }),
+        );
+        env.host_id = Some(host_id.to_string());
+        env.run_id = Some(run_id);
+        if state.app_tx.send(env).is_ok() {
+            state.metrics.inc_host_offline_event();
+        }
+    }
+}
+
+async fn handle_app_socket(state: AppState, socket: WebSocket, token_exp: usize) {
+    let limits = state.limits;
+    let (ws_sender, mut ws_receiver) = socket.split();
+    let (out_tx, out_rx) = mpsc::channel::<Message>(limits.max_app_send_queue.max(1));
+    let (mut close, close_rx) = transport::CloseSignal::new();
+    let mut writer = tokio::spawn(transport::run_ws_writer(ws_sender, out_rx, close_rx));
+    // Immediate Ping gives browsers/tungstenite clients an automatic Pong that
+    // satisfies the first-frame deadline for /ws/app.
+    let _ = out_tx.try_send(Message::Ping(Vec::new()));
+
     let mut rx = state.app_tx.subscribe();
     let mut subscribed_runs: HashMap<String, bool> = HashMap::new();
     // Phase B: per-connection leading-edge output coalescer. Raw chunks are
@@ -1111,16 +1324,67 @@ async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
     let mut coalescer = coalescer::OutputCoalescer::from_env();
     let coalesce_delay = coalescer.delay();
     let mut flush_tick = tokio::time::interval(coalesce_delay);
-    flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    flush_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
-    loop {
+    let mut ping_tick = interval_at(
+        tokio::time::Instant::now() + limits.ping_interval(),
+        limits.ping_interval(),
+    );
+    ping_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let idle = sleep(limits.idle_timeout());
+    tokio::pin!(idle);
+    let first_frame = sleep(limits.first_frame_deadline());
+    tokio::pin!(first_frame);
+    let now_ts = Utc::now().timestamp().max(0) as u64;
+    let auth_deadline = sleep(StdDuration::from_secs(
+        (token_exp as u64).saturating_sub(now_ts),
+    ));
+    tokio::pin!(auth_deadline);
+    let mut first_frame_received = false;
+
+    macro_rules! try_send_msg {
+        ($msg:expr) => {{
+            match out_tx.try_send($msg) {
+                Ok(()) => true,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    state.metrics.inc_slow_client();
+                    close.send_reason(HostCloseReason::SlowClient);
+                    false
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => false,
+            }
+        }};
+    }
+
+    'main: loop {
         tokio::select! {
+            biased;
+            _ = &mut auth_deadline => {
+                close.send_reason(HostCloseReason::AuthExpired);
+                break 'main;
+            }
+            _ = &mut first_frame, if !first_frame_received => {
+                state.metrics.inc_first_frame_timeout();
+                close.send_reason(HostCloseReason::FirstFrameTimeout);
+                break 'main;
+            }
+            _ = &mut idle => {
+                state.metrics.inc_idle_timeout();
+                close.send_reason(HostCloseReason::IdleTimeout);
+                break 'main;
+            }
+            _ = ping_tick.tick() => {
+                if !try_send_msg!(Message::Ping(Vec::new())) {
+                    break 'main;
+                }
+            }
             _ = flush_tick.tick() => {
-                for env in coalescer.collect_due(Instant::now()) {
+                for mut env in coalescer.collect_due(Instant::now()) {
                     if output_visible(&subscribed_runs, &env) {
+                        let _ = bound_envelope_payload(&mut env.data, &env.r#type);
                         let Ok(text) = serde_json::to_string(&env) else { continue; };
-                        if socket.send(Message::Text(text)).await.is_err() {
-                            return;
+                        if !try_send_msg!(Message::Text(text)) {
+                            break 'main;
                         }
                     }
                 }
@@ -1130,11 +1394,12 @@ async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
                     Ok(env) => {
                         if coalescer::OutputCoalescer::should_coalesce(&env) {
                             match coalescer.push(env, Instant::now()) {
-                                coalescer::PushOutcome::EmitNow { envelope } => {
+                                coalescer::PushOutcome::EmitNow { mut envelope } => {
                                     if output_visible(&subscribed_runs, &envelope) {
+                                        let _ = bound_envelope_payload(&mut envelope.data, &envelope.r#type);
                                         let Ok(text) = serde_json::to_string(&envelope) else { continue; };
-                                        if socket.send(Message::Text(text)).await.is_err() {
-                                            break;
+                                        if !try_send_msg!(Message::Text(text)) {
+                                            break 'main;
                                         }
                                     }
                                 }
@@ -1143,12 +1408,8 @@ async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
                             continue;
                         }
                         if env.r#type == "run.output" {
-                            let Some(run_id) = env.run_id.as_deref() else {
-                                continue;
-                            };
-                            let Some(include_output) = subscribed_runs.get(run_id) else {
-                                continue;
-                            };
+                            let Some(run_id) = env.run_id.as_deref() else { continue; };
+                            let Some(include_output) = subscribed_runs.get(run_id) else { continue; };
                             if !*include_output {
                                 continue;
                             }
@@ -1156,25 +1417,37 @@ async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
                             let is_high_volume = env.r#type == "tool.call" || env.r#type == "tool.result";
                             if is_high_volume {
                                 let Some(run_id) = env.run_id.as_deref() else { continue; };
-                                let Some(_) = subscribed_runs.get(run_id) else {
-                                    continue;
-                                };
+                                let Some(_) = subscribed_runs.get(run_id) else { continue; };
                             }
                         }
                         let Ok(text) = serde_json::to_string(&env) else { continue; };
-                        if socket.send(Message::Text(text)).await.is_err() {
-                            break;
+                        if !try_send_msg!(Message::Text(text)) {
+                            break 'main;
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(_) => break,
+                    Err(_) => break 'main,
                 }
             }
-            incoming = socket.recv() => {
-                let Some(Ok(incoming)) = incoming else { break; };
+            incoming = ws_receiver.next() => {
+                let Some(Ok(incoming)) = incoming else { break 'main; };
+                first_frame_received = true;
+                idle.as_mut().reset(tokio::time::Instant::now() + limits.idle_timeout());
                 match incoming {
                     Message::Text(text) => {
+                        if text.len() > limits.max_frame_bytes {
+                            state.metrics.inc_frame_too_large();
+                            close.send_command(transport::CloseCommand {
+                                code: relay_protocol::close_codes::WS_CLOSE_MESSAGE_TOO_BIG,
+                                reason: HostCloseReason::FrameTooLarge.as_str(),
+                            });
+                            break 'main;
+                        }
                         let Ok(env) = serde_json::from_str::<WsEnvelope>(&text) else { continue; };
+                        if validate_envelope_identifiers(&env).is_err() {
+                            state.metrics.inc_invalid_identifier_frame();
+                            continue;
+                        }
                         let is_rpc = env.r#type.starts_with("rpc.");
                         if env.r#type != "run.send_input"
                             && env.r#type != "run.send_stdin"
@@ -1192,14 +1465,10 @@ async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
                             let run_id = env
                                 .run_id
                                 .clone()
-                                .or_else(|| env.data.get("run_id").and_then(|v| v.as_str()).map(|s| s.to_string()));
+                                .or_else(|| env.data.get("run_id").and_then(|v| v.as_str()).map(str::to_string));
                             if let Some(run_id) = run_id {
                                 let replace = env.data.get("replace").and_then(|v| v.as_bool()).unwrap_or(false);
-                                let include_output = env
-                                    .data
-                                    .get("include_output")
-                                    .and_then(|v| v.as_bool())
-                                    .unwrap_or(true);
+                                let include_output = env.data.get("include_output").and_then(|v| v.as_bool()).unwrap_or(true);
                                 if replace {
                                     subscribed_runs.clear();
                                 }
@@ -1211,7 +1480,7 @@ async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
                             let run_id = env
                                 .run_id
                                 .clone()
-                                .or_else(|| env.data.get("run_id").and_then(|v| v.as_str()).map(|s| s.to_string()));
+                                .or_else(|| env.data.get("run_id").and_then(|v| v.as_str()).map(str::to_string));
                             if let Some(run_id) = run_id {
                                 subscribed_runs.remove(&run_id);
                             } else {
@@ -1219,11 +1488,22 @@ async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
                             }
                             continue;
                         }
-                        if env.r#type == "rpc.projects.rename"
-                            || env.r#type == "rpc.projects.archive"
-                        {
+                        if env.r#type == "rpc.projects.rename" || env.r#type == "rpc.projects.archive" {
                             let resp = handle_server_project_rpc(&state, &env).await;
-                            send_envelope(&mut socket, &resp).await;
+                            if let Ok(text) = serde_json::to_string(&resp) {
+                                if !try_send_msg!(Message::Text(text)) {
+                                    break 'main;
+                                }
+                            }
+                            continue;
+                        }
+                        if env.r#type == "rpc.host.rotate_token" {
+                            let resp = handle_rotate_host_token(&state, &env).await;
+                            if let Ok(text) = serde_json::to_string(&resp) {
+                                if !try_send_msg!(Message::Text(text)) {
+                                    break 'main;
+                                }
+                            }
                             continue;
                         }
 
@@ -1247,34 +1527,30 @@ async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
                                 .to_string();
                             let raw_host_id = env.data.get("host_id").and_then(|v| v.as_str());
                             let connected = match raw_host_id.map(str::trim).filter(|s| !s.is_empty()) {
-                                Some(h) => state.hosts_tx.read().await.contains_key(h),
+                                Some(h) => state.hosts_tx.read().await.is_online(h),
                                 None => false,
                             };
                             let host_id = match check_host_rpc_target(raw_host_id, connected) {
                                 Ok(h) => h,
                                 Err(err) => {
-                                    send_direct_rpc_error(
-                                        &mut socket,
-                                        &request_id,
-                                        &env.r#type,
-                                        &err,
-                                    )
-                                    .await;
+                                    let resp = direct_rpc_error(&request_id, &env.r#type, &err);
+                                    if let Ok(text) = serde_json::to_string(&resp) {
+                                        if !try_send_msg!(Message::Text(text)) {
+                                            break 'main;
+                                        }
+                                    }
                                     continue;
                                 }
                             };
                             let mut data = env.data.clone();
                             if env.r#type == "rpc.run.start" {
-                                if let Err(err) =
-                                    prepare_run_start_data(&state.db, &host_id, &mut data).await
-                                {
-                                    send_direct_rpc_error(
-                                        &mut socket,
-                                        &request_id,
-                                        &env.r#type,
-                                        &format!("{err:#}"),
-                                    )
-                                    .await;
+                                if let Err(err) = prepare_run_start_data(&state.db, &host_id, &mut data).await {
+                                    let resp = direct_rpc_error(&request_id, &env.r#type, &format!("{err:#}"));
+                                    if let Ok(text) = serde_json::to_string(&resp) {
+                                        if !try_send_msg!(Message::Text(text)) {
+                                            break 'main;
+                                        }
+                                    }
                                     continue;
                                 }
                             }
@@ -1286,115 +1562,169 @@ async fn handle_app_socket(state: AppState, mut socket: WebSocket) {
                             (host_id, Some(run_id), env.data.clone())
                         };
 
-                            let mut cmd = WsEnvelope::new(env.r#type.clone(), routed_data);
-                            cmd.host_id = Some(host_id.clone());
-                            cmd.run_id = run_id;
+                        let mut cmd = WsEnvelope::new(env.r#type.clone(), routed_data);
+                        cmd.host_id = Some(host_id.clone());
+                        cmd.run_id = run_id;
 
-                            // Persist permission decisions for replay (SRV-020).
-                            if cmd.r#type == "run.permission.approve" || cmd.r#type == "run.permission.deny" {
-                                if let Some(run_id) = cmd.run_id.as_deref() {
-                                    let mut data = cmd.data.clone();
-                                    // Ensure there is an explicit decision field.
-                                    if data.get("decision").is_none() {
-                                        let decision = if cmd.r#type == "run.permission.approve" {
-                                            "approve"
-                                        } else {
-                                            "deny"
-                                        };
-                                        if let serde_json::Value::Object(map) = &mut data {
-                                            map.insert("decision".to_string(), serde_json::Value::String(decision.to_string()));
-                                        }
+                        // Persist permission decisions for replay (SRV-020).
+                        if cmd.r#type == "run.permission.approve" || cmd.r#type == "run.permission.deny" {
+                            if let Some(run_id) = cmd.run_id.as_deref() {
+                                let mut data = cmd.data.clone();
+                                if data.get("decision").is_none() {
+                                    let decision = if cmd.r#type == "run.permission.approve" {
+                                        "approve"
+                                    } else {
+                                        "deny"
+                                    };
+                                    if let JsonValue::Object(map) = &mut data {
+                                        map.insert(
+                                            "decision".to_string(),
+                                            JsonValue::String(decision.to_string()),
+                                        );
                                     }
-                                    // Redact any free-text answers before persistence.
-                                    if let serde_json::Value::Object(map) = &mut data {
-                                        if let Some(ans) = map.get("answers").cloned() {
-                                            map.insert("answers".to_string(), redact_json_strings(&state.redactor, &ans));
-                                        }
-                                    }
-                                    let actor = data.get("actor").and_then(|v| v.as_str());
-                                    let data_json = serde_json::to_string(&data).ok();
-                                    let _ = db::insert_event(
-                                        &state.db,
-                                        run_id,
-                                        None,
-                                        cmd.ts,
-                                        "run.permission_decided",
-                                        None,
-                                        actor,
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                        data_json.as_deref(),
-                                    )
-                                    .await;
                                 }
+                                if let JsonValue::Object(map) = &mut data {
+                                    if let Some(ans) = map.get("answers").cloned() {
+                                        map.insert(
+                                            "answers".to_string(),
+                                            redact_json_strings(&state.redactor, &ans),
+                                        );
+                                    }
+                                }
+                                let actor = data
+                                    .get("actor")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::to_string);
+                                let _ = bound_envelope_payload(&mut data, "run.permission_decided");
+                                let data_json = serde_json::to_string(&data).ok();
+                                let _ = db::insert_event(
+                                    &state.db,
+                                    run_id,
+                                    None,
+                                    cmd.ts,
+                                    "run.permission_decided",
+                                    None,
+                                    actor.as_deref(),
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    data_json.as_deref(),
+                                )
+                                .await;
                             }
+                        }
 
                         let payload = match serde_json::to_string(&cmd) {
                             Ok(p) => p,
                             Err(_) => continue,
                         };
-
                         let tx = {
                             let hosts = state.hosts_tx.read().await;
-                            hosts.get(&host_id).cloned()
+                            hosts.primary_tx(&host_id)
                         };
                         if let Some(tx) = tx {
                             let _ = tx.send(Message::Text(payload)).await;
                         }
                     }
-                    Message::Close(_) => break,
+                    Message::Binary(_) => {}
                     Message::Ping(p) => {
-                        let _ = socket.send(Message::Pong(p)).await;
+                        if !try_send_msg!(Message::Pong(p)) {
+                            break 'main;
+                        }
                     }
-                    _ => {}
+                    Message::Pong(_) => {}
+                    Message::Close(_) => break 'main,
                 }
             }
         }
     }
+
+    drop(out_tx);
+    drop(close);
+    if timeout(StdDuration::from_secs(1), &mut writer)
+        .await
+        .is_err()
+    {
+        writer.abort();
+    }
 }
 
-async fn handle_host_socket(
-    state: AppState,
-    socket: WebSocket,
-    host_id: String,
-    host_token: String,
-) {
+async fn handle_host_socket(state: AppState, socket: WebSocket, host_id: String) {
+    let limits = state.limits;
     let (mut ws_sender, mut ws_receiver) = socket.split();
-    let (tx, mut rx) = mpsc::channel::<Message>(256);
-    let tx_for_internal = tx.clone();
 
+    // P2 first-frame handshake: host.hello MUST arrive within the deadline and
+    // before any spool replay, heartbeat, or event. Invalid hosts are never
+    // registered or written to the host registry.
+    let hello = match timeout(
+        limits.first_frame_deadline(),
+        read_host_hello(&mut ws_receiver),
+    )
+    .await
     {
-        let mut hosts = state.hosts_tx.write().await;
-        hosts.insert(host_id.clone(), tx);
-    }
+        Err(_) => {
+            state.metrics.inc_first_frame_timeout();
+            transport::send_close_direct(&mut ws_sender, HostCloseReason::FirstFrameTimeout).await;
+            return;
+        }
+        Ok(Err(HostHelloReadError::InvalidIdentifier)) => {
+            state.metrics.inc_invalid_identifier_frame();
+            transport::send_close_direct(&mut ws_sender, HostCloseReason::InvalidIdentifier).await;
+            return;
+        }
+        Ok(Err(HostHelloReadError::Protocol)) => {
+            transport::send_close_direct(&mut ws_sender, HostCloseReason::ProtocolError).await;
+            return;
+        }
+        Ok(Ok(hello)) => hello,
+    };
+    let caps_json = match serde_json::to_string(&hello.capabilities) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
 
-    let send_task = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
-            if ws_sender.send(msg).await.is_err() {
-                break;
+    let (out_tx, out_rx) = mpsc::channel::<Message>(limits.max_app_send_queue.max(1));
+    let (mut close, close_rx) = transport::CloseSignal::new();
+    let mut writer = tokio::spawn(transport::run_ws_writer(ws_sender, out_rx, close_rx));
+
+    let conn_id = {
+        let mut hosts = state.hosts_tx.write().await;
+        match hosts.register(&host_id, out_tx.clone(), limits.max_connections_per_host) {
+            Ok(id) => id,
+            Err(_) => {
+                state.metrics.inc_host_connection_limit();
+                close.send_reason(HostCloseReason::ConnectionLimit);
+                drop(out_tx);
+                drop(close);
+                if timeout(StdDuration::from_secs(1), &mut writer)
+                    .await
+                    .is_err()
+                {
+                    writer.abort();
+                }
+                return;
             }
         }
-    });
+    };
 
-    // Basic last_seen update loop.
-    let update_seen = async {
-        let now = Utc::now().to_rfc3339();
-        let token_hash = { sha256_hex(&host_token) };
-        let _ = sqlx::query(
-            r#"
-INSERT INTO hosts (id, token_hash, last_seen_at) VALUES (?1, ?2, ?3)
-ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at
-"#,
-        )
+    if let Err(err) = db::store_host_hello(
+        &state.db,
+        &host_id,
+        hello.protocol_version as i64,
+        &caps_json,
+        &Utc::now().to_rfc3339(),
+    )
+    .await
+    {
+        tracing::error!(%host_id, error = %format!("{err:#}"), "host hello persist failed");
+    }
+
+    let _ = sqlx::query("UPDATE hosts SET last_seen_at=?2 WHERE id=?1")
         .bind(&host_id)
-        .bind(&token_hash)
-        .bind(&now)
+        .bind(Utc::now().to_rfc3339())
         .execute(&state.db)
         .await;
-    };
-    update_seen.await;
     let _ = db::unstale_runs_for_host(&state.db, &host_id).await;
 
     let seen_update_interval = StdDuration::from_secs(5);
@@ -1402,259 +1732,329 @@ ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at
     let mut last_seen_written_at = Instant::now();
     let mut last_active_written_by_run: HashMap<String, Instant> = HashMap::new();
 
-    while let Some(Ok(msg)) = ws_receiver.next().await {
-        match msg {
-            Message::Text(text) => {
-                let Ok(mut env) = serde_json::from_str::<WsEnvelope>(&text) else {
-                    continue;
-                };
-                if env.r#type == "run.send_input" {
-                    tracing::debug!("WS run.send_input: data={:?}", env.data);
-                }
-                let now_inst = Instant::now();
-                if now_inst.duration_since(last_seen_written_at) >= seen_update_interval {
-                    let _ = sqlx::query("UPDATE hosts SET last_seen_at=?2 WHERE id=?1")
-                        .bind(&host_id)
-                        .bind(Utc::now().to_rfc3339())
-                        .execute(&state.db)
-                        .await;
-                    last_seen_written_at = now_inst;
-                }
-                let run_id = env.run_id.clone().unwrap_or_else(|| "unknown".into());
-                let seq = env.seq;
+    let mut ping_tick = interval_at(
+        tokio::time::Instant::now() + limits.ping_interval(),
+        limits.ping_interval(),
+    );
+    ping_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let idle = sleep(limits.idle_timeout());
+    tokio::pin!(idle);
 
-                if env.r#type == "rpc.response" {
-                    if let Err(err) =
-                        attach_project_to_ensure_response(&state, &host_id, &mut env).await
-                    {
-                        if env.data.get("rpc_type").and_then(|v| v.as_str())
-                            == Some("rpc.projects.ensure")
-                        {
-                            let request_id = env
+    macro_rules! try_send_msg {
+        ($msg:expr) => {{
+            match out_tx.try_send($msg) {
+                Ok(()) => true,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    state.metrics.inc_slow_client();
+                    close.send_reason(HostCloseReason::SlowClient);
+                    false
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => false,
+            }
+        }};
+    }
+
+    'main: loop {
+        tokio::select! {
+            biased;
+            _ = &mut idle => {
+                state.metrics.inc_idle_timeout();
+                close.send_reason(HostCloseReason::IdleTimeout);
+                break 'main;
+            }
+            _ = ping_tick.tick() => {
+                if !try_send_msg!(Message::Ping(Vec::new())) {
+                    break 'main;
+                }
+            }
+            incoming = ws_receiver.next() => {
+                let Some(Ok(msg)) = incoming else { break 'main; };
+                idle.as_mut().reset(tokio::time::Instant::now() + limits.idle_timeout());
+                match msg {
+                    Message::Text(text) => {
+                        if text.len() > limits.max_frame_bytes {
+                            state.metrics.inc_frame_too_large();
+                            close.send_command(transport::CloseCommand {
+                                code: relay_protocol::close_codes::WS_CLOSE_MESSAGE_TOO_BIG,
+                                reason: HostCloseReason::FrameTooLarge.as_str(),
+                            });
+                            break 'main;
+                        }
+                        let Ok(mut env) = serde_json::from_str::<WsEnvelope>(&text) else {
+                            continue;
+                        };
+                        if validate_envelope_identifiers(&env).is_err() {
+                            state.metrics.inc_invalid_identifier_frame();
+                            continue;
+                        }
+                        let now_inst = Instant::now();
+                        if now_inst.duration_since(last_seen_written_at) >= seen_update_interval {
+                            let _ = sqlx::query("UPDATE hosts SET last_seen_at=?2 WHERE id=?1")
+                                .bind(&host_id)
+                                .bind(Utc::now().to_rfc3339())
+                                .execute(&state.db)
+                                .await;
+                            last_seen_written_at = now_inst;
+                        }
+                        // Control frames are never persisted or broadcast to apps.
+                        if env.r#type == "host.hello" || env.r#type == "host.heartbeat" {
+                            continue;
+                        }
+                        let run_id = env.run_id.clone().unwrap_or_else(|| "unknown".into());
+                        let seq = env.seq;
+
+                        if env.r#type == "rpc.response" {
+                            if let Err(err) =
+                                attach_project_to_ensure_response(&state, &host_id, &mut env).await
+                            {
+                                if env.data.get("rpc_type").and_then(|v| v.as_str())
+                                    == Some("rpc.projects.ensure")
+                                {
+                                    let request_id = env
+                                        .data
+                                        .get("request_id")
+                                        .cloned()
+                                        .unwrap_or(JsonValue::Null);
+                                    env.data = serde_json::json!({
+                                        "request_id": request_id,
+                                        "ok": false,
+                                        "rpc_type": "rpc.projects.ensure",
+                                        "error": format!("{err:#}"),
+                                    });
+                                } else {
+                                    tracing::warn!(
+                                        error = %format!("{err:#}"),
+                                        "project ensure response handling failed"
+                                    );
+                                }
+                            }
+                        }
+
+                        // Keep an always-fresh run_id -> host_id mapping so app-side inputs can be routed
+                        // even after a relay-server restart (mapping is in-memory only).
+                        if run_id != "unknown" {
+                            let mut map = state.run_to_host.write().await;
+                            map.insert(run_id.clone(), host_id.clone());
+                        }
+
+                        if env.r#type == "run.started" {
+                            let tool = env
+                                .data
+                                .get("tool")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("unknown")
+                                .to_string();
+                            let opencode_session_id = env
+                                .data
+                                .get("opencode_session_id")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string);
+                            let cwd = env
+                                .data
+                                .get("cwd")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(".")
+                                .to_string();
+                            match resolve_run_project_id(&state, &host_id, &env.data, env.ts).await {
+                                Ok(project_id) => {
+                                    if let Some(map) = env.data.as_object_mut() {
+                                        map.insert(
+                                            "project_id".to_string(),
+                                            JsonValue::String(project_id.clone()),
+                                        );
+                                    }
+                                    let _ = db::upsert_run_started(
+                                        &state.db,
+                                        &run_id,
+                                        &project_id,
+                                        &host_id,
+                                        &tool,
+                                        opencode_session_id.as_deref(),
+                                        &cwd,
+                                        env.ts,
+                                    )
+                                    .await;
+                                }
+                                Err(err) => {
+                                    tracing::error!(
+                                        run_id = %run_id,
+                                        host_id = %host_id,
+                                        error = %format!("{err:#}"),
+                                        "run.started missing valid project binding; run not persisted"
+                                    );
+                                }
+                            }
+                        } else if env.r#type == "run.awaiting_input" {
+                            let has_request_id = env
                                 .data
                                 .get("request_id")
-                                .cloned()
-                                .unwrap_or(JsonValue::Null);
-                            env.data = serde_json::json!({
-                                "request_id": request_id,
-                                "ok": false,
-                                "rpc_type": "rpc.projects.ensure",
-                                "error": format!("{err:#}"),
-                            });
-                        } else {
-                            tracing::warn!(
-                                error = %format!("{err:#}"),
-                                "project ensure response handling failed"
-                            );
-                        }
-                    }
-                }
-
-                // Keep an always-fresh run_id -> host_id mapping so app-side inputs can be routed
-                // even after a relay-server restart (mapping is in-memory only).
-                if run_id != "unknown" {
-                    let mut map = state.run_to_host.write().await;
-                    map.insert(run_id.clone(), host_id.clone());
-                }
-
-                if env.r#type == "run.started" {
-                    let tool = env
-                        .data
-                        .get("tool")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("unknown")
-                        .to_string();
-                    let opencode_session_id = env
-                        .data
-                        .get("opencode_session_id")
-                        .and_then(|v| v.as_str())
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string);
-                    let cwd = env
-                        .data
-                        .get("cwd")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(".")
-                        .to_string();
-                    match resolve_run_project_id(&state, &host_id, &env.data, env.ts).await {
-                        Ok(project_id) => {
-                            if let Some(map) = env.data.as_object_mut() {
-                                map.insert(
-                                    "project_id".to_string(),
-                                    JsonValue::String(project_id.clone()),
-                                );
+                                .and_then(|v| v.as_str())
+                                .is_some();
+                            if has_request_id {
+                                let _ = db::mark_run_awaiting_approval(&state.db, &run_id, env.ts).await;
+                            } else {
+                                let _ = db::mark_run_awaiting_input(&state.db, &run_id, env.ts).await;
                             }
-                            let _ = db::upsert_run_started(
+                        } else if env.r#type == "run.permission_requested" {
+                            let request_id = env.data.get("request_id").and_then(|v| v.as_str());
+                            if let Some(request_id) = request_id {
+                                let reason = env.data.get("reason").and_then(|v| v.as_str());
+                                let prompt = env.data.get("prompt").and_then(|v| v.as_str());
+                                let op_tool = env.data.get("op_tool").and_then(|v| v.as_str());
+                                let mut op_args_summary = env
+                                    .data
+                                    .get("op_args_summary")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string());
+                                if op_args_summary.is_none() {
+                                    if let Some(op_args) = env.data.get("op_args") {
+                                        if !op_args.is_null() {
+                                            let s = truncate_text(&json_compact(op_args), 80);
+                                            if s != "null" && !s.is_empty() {
+                                                op_args_summary = Some(s);
+                                            }
+                                        }
+                                    }
+                                }
+                                let _ = db::set_run_pending_permission(
+                                    &state.db,
+                                    &run_id,
+                                    env.ts,
+                                    request_id,
+                                    reason,
+                                    prompt,
+                                    op_tool,
+                                    op_args_summary.as_deref(),
+                                )
+                                .await;
+                            }
+                        } else if env.r#type == "run.exited" {
+                            let exit_code = env
+                                .data
+                                .get("exit_code")
+                                .and_then(|v| v.as_i64())
+                                .unwrap_or(-1);
+                            let _ = db::finish_run(&state.db, &run_id, env.ts, exit_code).await;
+                        } else if env.r#type == "run.input" {
+                            let _ = db::mark_run_running(&state.db, &run_id, env.ts).await;
+                        } else if env.r#type == "tool.result" {
+                            if let Some(request_id) = env.data.get("request_id").and_then(|v| v.as_str()) {
+                                let _ = db::clear_run_pending_permission_by_request_id(
+                                    &state.db, &run_id, env.ts, request_id,
+                                )
+                                .await;
+                            }
+                        } else if env.r#type == "rpc.response" && run_id != "unknown" {
+                            let mut map = state.run_to_host.write().await;
+                            map.insert(run_id.clone(), host_id.clone());
+                        }
+
+                        if let Some(opencode_session_id) = env
+                            .data
+                            .get("opencode_session_id")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            let _ = db::set_run_opencode_session_id(
                                 &state.db,
                                 &run_id,
-                                &project_id,
-                                &host_id,
-                                &tool,
-                                opencode_session_id.as_deref(),
-                                &cwd,
+                                opencode_session_id,
                                 env.ts,
                             )
                             .await;
                         }
-                        Err(err) => {
-                            tracing::error!(
-                                run_id = %run_id,
-                                host_id = %host_id,
-                                error = %format!("{err:#}"),
-                                "run.started missing valid project binding; run not persisted"
-                            );
+
+                        if run_id != "unknown" {
+                            let should_touch = match last_active_written_by_run.get(&run_id) {
+                                Some(last) => now_inst.duration_since(*last) >= run_touch_interval,
+                                None => true,
+                            };
+                            if should_touch {
+                                let _ = db::touch_run_last_active(&state.db, &run_id, env.ts).await;
+                                last_active_written_by_run.insert(run_id.clone(), now_inst);
+                            }
                         }
-                    }
-                } else if env.r#type == "run.awaiting_input" {
-                    let has_request_id = env
-                        .data
-                        .get("request_id")
-                        .and_then(|v| v.as_str())
-                        .is_some();
-                    if has_request_id {
-                        let _ = db::mark_run_awaiting_approval(&state.db, &run_id, env.ts).await;
-                    } else {
-                        let _ = db::mark_run_awaiting_input(&state.db, &run_id, env.ts).await;
-                    }
-                } else if env.r#type == "run.permission_requested" {
-                    let request_id = env.data.get("request_id").and_then(|v| v.as_str());
-                    if let Some(request_id) = request_id {
-                        let reason = env.data.get("reason").and_then(|v| v.as_str());
-                        let prompt = env.data.get("prompt").and_then(|v| v.as_str());
-                        let op_tool = env.data.get("op_tool").and_then(|v| v.as_str());
-                        let mut op_args_summary = env
-                            .data
-                            .get("op_args_summary")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string());
-                        if op_args_summary.is_none() {
-                            if let Some(op_args) = env.data.get("op_args") {
-                                if !op_args.is_null() {
-                                    let s = truncate_text(&json_compact(op_args), 80);
-                                    if s != "null" && !s.is_empty() {
-                                        op_args_summary = Some(s);
+
+                        // Enforce the single payload budget at the server boundary
+                        // before persistence, ack, and broadcast.
+                        let _ = bound_envelope_payload(&mut env.data, &env.r#type);
+
+                        // Persist minimal event. Skip RPC responses that don't belong to any run to avoid polluting
+                        // the DB with an "unknown" run_id.
+                        let should_persist = !(env.run_id.is_none() && env.r#type == "rpc.response");
+                        if should_persist {
+                            let data_json = serde_json::to_string(&env.data).ok();
+                            let _ = db::insert_event(
+                                &state.db,
+                                &run_id,
+                                seq,
+                                env.ts,
+                                &env.r#type,
+                                env.data.get("stream").and_then(|v| v.as_str()),
+                                env.data.get("actor").and_then(|v| v.as_str()),
+                                env.data.get("input_id").and_then(|v| v.as_str()),
+                                env.data.get("text").and_then(|v| v.as_str()),
+                                env.data.get("text_redacted").and_then(|v| v.as_str()),
+                                env.data.get("text_sha256").and_then(|v| v.as_str()),
+                                data_json.as_deref(),
+                            )
+                            .await;
+                        }
+
+                        // Ack to host for spool replay.
+                        if should_persist {
+                            if let Some(last_seq) = seq {
+                                let ack = WsEnvelope::new(
+                                    "run.ack",
+                                    serde_json::json!({
+                                        "run_id": run_id,
+                                        "last_seq": last_seq
+                                    }),
+                                );
+                                if let Ok(payload) = serde_json::to_string(&ack) {
+                                    if !try_send_msg!(Message::Text(payload)) {
+                                        break 'main;
                                     }
                                 }
                             }
                         }
-                        let _ = db::set_run_pending_permission(
-                            &state.db,
-                            &run_id,
-                            env.ts,
-                            request_id,
-                            reason,
-                            prompt,
-                            op_tool,
-                            op_args_summary.as_deref(),
-                        )
-                        .await;
+
+                        // Fan-out to apps.
+                        let mut broadcast_env = env;
+                        broadcast_env.host_id = Some(host_id.clone());
+                        let _ = state.app_tx.send(broadcast_env);
                     }
-                } else if env.r#type == "run.exited" {
-                    let exit_code = env
-                        .data
-                        .get("exit_code")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(-1);
-                    let _ = db::finish_run(&state.db, &run_id, env.ts, exit_code).await;
-                } else if env.r#type == "run.input" {
-                    let _ = db::mark_run_running(&state.db, &run_id, env.ts).await;
-                } else if env.r#type == "tool.result" {
-                    if let Some(request_id) = env.data.get("request_id").and_then(|v| v.as_str()) {
-                        let _ = db::clear_run_pending_permission_by_request_id(
-                            &state.db, &run_id, env.ts, request_id,
-                        )
-                        .await;
-                    }
-                } else if env.r#type == "rpc.response" && run_id != "unknown" {
-                    let mut map = state.run_to_host.write().await;
-                    map.insert(run_id.clone(), host_id.clone());
-                }
-
-                if let Some(opencode_session_id) = env
-                    .data
-                    .get("opencode_session_id")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let _ = db::set_run_opencode_session_id(
-                        &state.db,
-                        &run_id,
-                        opencode_session_id,
-                        env.ts,
-                    )
-                    .await;
-                }
-
-                if run_id != "unknown" {
-                    let should_touch = match last_active_written_by_run.get(&run_id) {
-                        Some(last) => now_inst.duration_since(*last) >= run_touch_interval,
-                        None => true,
-                    };
-                    if should_touch {
-                        let _ = db::touch_run_last_active(&state.db, &run_id, env.ts).await;
-                        last_active_written_by_run.insert(run_id.clone(), now_inst);
-                    }
-                }
-
-                // Persist minimal event. Skip RPC responses that don't belong to any run to avoid polluting
-                // the DB with an "unknown" run_id.
-                let should_persist = !(env.run_id.is_none() && env.r#type == "rpc.response");
-                if should_persist {
-                    let data_json = serde_json::to_string(&env.data).ok();
-                    let _ = db::insert_event(
-                        &state.db,
-                        &run_id,
-                        seq,
-                        env.ts,
-                        &env.r#type,
-                        env.data.get("stream").and_then(|v| v.as_str()),
-                        env.data.get("actor").and_then(|v| v.as_str()),
-                        env.data.get("input_id").and_then(|v| v.as_str()),
-                        env.data.get("text").and_then(|v| v.as_str()),
-                        env.data.get("text_redacted").and_then(|v| v.as_str()),
-                        env.data.get("text_sha256").and_then(|v| v.as_str()),
-                        data_json.as_deref(),
-                    )
-                    .await;
-                }
-
-                // Ack to host for spool replay.
-                if should_persist {
-                    if let Some(last_seq) = seq {
-                        let ack = WsEnvelope::new(
-                            "run.ack",
-                            serde_json::json!({
-                                "run_id": run_id,
-                                "last_seq": last_seq
-                            }),
-                        );
-                        if let Ok(payload) = serde_json::to_string(&ack) {
-                            let _ = tx_for_internal.send(Message::Text(payload)).await;
+                    Message::Binary(_) => {}
+                    Message::Ping(p) => {
+                        if !try_send_msg!(Message::Pong(p)) {
+                            break 'main;
                         }
                     }
+                    Message::Pong(_) => {}
+                    Message::Close(_) => break 'main,
                 }
-
-                // Fan-out to apps.
-                let mut broadcast_env = env;
-                broadcast_env.host_id = Some(host_id.clone());
-                let _ = state.app_tx.send(broadcast_env);
             }
-            Message::Binary(_) => {}
-            Message::Ping(p) => {
-                let _ = tx_for_internal.send(Message::Pong(p)).await;
-            }
-            Message::Close(_) => break,
-            _ => {}
         }
     }
 
-    {
+    let became_offline = {
         let mut hosts = state.hosts_tx.write().await;
-        hosts.remove(&host_id);
+        hosts.remove(&host_id, conn_id)
+    };
+    if became_offline {
+        broadcast_host_offline(&state, &host_id).await;
     }
-    send_task.abort();
+    drop(out_tx);
+    drop(close);
+    if timeout(StdDuration::from_secs(1), &mut writer)
+        .await
+        .is_err()
+    {
+        writer.abort();
+    }
 }
 
 async fn http_static_fallback(
@@ -1874,10 +2274,13 @@ async fn main() -> anyhow::Result<()> {
         db,
         app_tx,
         redactor,
-        hosts_tx: Arc::new(RwLock::new(HashMap::new())),
+        hosts_tx: Arc::new(RwLock::new(transport::HostRegistry::default())),
         run_to_host: Arc::new(RwLock::new(HashMap::new())),
         web_dist_dir: None,
         server_log_path,
+        pre_auth: Arc::new(transport::PreAuthLimiter::new(RELAY_LIMITS)),
+        metrics: Arc::new(transport::RelayMetrics::default()),
+        limits: RELAY_LIMITS,
     };
 
     let mut state = state;
@@ -1900,7 +2303,7 @@ async fn main() -> anyhow::Result<()> {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
         loop {
             interval.tick().await;
-            let cutoff = (Utc::now() - Duration::days(3)).to_rfc3339();
+            let cutoff = (Utc::now() - RELAY_LIMITS.spool_ttl()).to_rfc3339();
             let _ = sqlx::query("DELETE FROM events WHERE ts < ?1")
                 .bind(&cutoff)
                 .execute(&cleanup_db)
@@ -1925,12 +2328,7 @@ async fn main() -> anyhow::Result<()> {
                 Ok(rows) => rows,
                 Err(_) => continue,
             };
-            let online = watchdog_hosts
-                .read()
-                .await
-                .keys()
-                .cloned()
-                .collect::<std::collections::HashSet<_>>();
+            let online = watchdog_hosts.read().await.online_ids();
             let now = Utc::now();
             for h in rows {
                 let Some(last_seen) = h.last_seen_at.as_deref() else {
@@ -1959,7 +2357,21 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    let app = Router::new()
+    let app = build_app(state);
+
+    let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
+    tracing::info!("listening on {}", listener.local_addr()?);
+
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
+    Ok(())
+}
+
+fn build_app(state: AppState) -> Router {
+    Router::new()
         .route("/health", get(health))
         .route("/auth/login", post(login))
         .route("/runs", get(http_list_runs))
@@ -1978,13 +2390,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/ws/app", get(ws_app))
         .route("/ws/host", get(ws_host))
         .fallback(http_static_fallback)
-        .with_state(state);
-
-    let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
-    tracing::info!("listening on {}", listener.local_addr()?);
-
-    axum::serve(listener, app).await?;
-    Ok(())
+        .with_state(state)
 }
 
 #[cfg(test)]
@@ -2370,5 +2776,780 @@ mod tests {
         assert_eq!(ok.kind, "git");
         assert!(ok.git_remote.is_none());
         assert_eq!(ok.default_branch.as_deref(), Some("main"));
+    }
+
+    use futures_util::{SinkExt, StreamExt};
+    use std::sync::atomic::Ordering;
+    use tokio_tungstenite::tungstenite::Message as TMessage;
+
+    type TestWs = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    fn test_cfg() -> config::Config {
+        config::Config {
+            bind_addr: "127.0.0.1:0".to_string(),
+            database_url: "sqlite::memory:".to_string(),
+            jwt_secret: "test-jwt-secret".to_string(),
+            admin_username: "admin".to_string(),
+            admin_password_hash: "unused".to_string(),
+            store_raw_input: false,
+            redaction_extra_regex: Vec::new(),
+            host_offline_stale_secs: 60,
+        }
+    }
+
+    fn fast_limits() -> RelayLimits {
+        let mut l = RELAY_LIMITS;
+        l.first_frame_deadline_ms = 200;
+        l.ping_interval_ms = 50;
+        l.idle_timeout_ms = 2_000;
+        l.pre_auth_attempts_per_source_per_window = 30;
+        l.pre_auth_window_ms = 60_000;
+        l
+    }
+
+    async fn spawn_test_server(
+        limits: RelayLimits,
+    ) -> (AppState, String, SocketAddr, tokio::task::JoinHandle<()>) {
+        let db = db::connect("sqlite::memory:").await.unwrap();
+        db::init(&db).await.unwrap();
+        let cfg = test_cfg();
+        let (app_tx, _) = broadcast::channel(1024);
+        let redactor = Arc::new(Redactor::new(&cfg.redaction_extra_regex).unwrap());
+        let state = AppState {
+            jwt_encoding: EncodingKey::from_secret(cfg.jwt_secret.as_bytes()),
+            jwt_decoding: DecodingKey::from_secret(cfg.jwt_secret.as_bytes()),
+            cfg,
+            db,
+            app_tx,
+            redactor,
+            hosts_tx: Arc::new(RwLock::new(transport::HostRegistry::default())),
+            run_to_host: Arc::new(RwLock::new(HashMap::new())),
+            web_dist_dir: None,
+            server_log_path: None,
+            pre_auth: Arc::new(transport::PreAuthLimiter::new(limits)),
+            metrics: Arc::new(transport::RelayMetrics::default()),
+            limits,
+        };
+        let token = jsonwebtoken::encode(
+            &Header::default(),
+            &Claims {
+                sub: "admin".into(),
+                exp: (Utc::now() + Duration::hours(1)).timestamp() as usize,
+            },
+            &state.jwt_encoding,
+        )
+        .unwrap();
+        let app = build_app(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+        (state, token, addr, handle)
+    }
+
+    async fn connect_ws(
+        addr: SocketAddr,
+        path: &str,
+    ) -> Result<TestWs, tokio_tungstenite::tungstenite::Error> {
+        tokio_tungstenite::connect_async(format!("ws://{addr}{path}"))
+            .await
+            .map(|(ws, _)| ws)
+    }
+
+    async fn send_json(ws: &mut TestWs, v: serde_json::Value) {
+        ws.send(TMessage::Text(serde_json::to_string(&v).unwrap().into()))
+            .await
+            .unwrap();
+    }
+
+    async fn read_until_close(ws: &mut TestWs) -> (u16, String) {
+        let fut = async {
+            loop {
+                match ws.next().await {
+                    Some(Ok(TMessage::Close(Some(frame)))) => {
+                        return (u16::from(frame.code), frame.reason.to_string());
+                    }
+                    Some(Ok(TMessage::Close(None))) => return (0, String::new()),
+                    Some(Ok(_)) => continue,
+                    Some(Err(err)) => return (0, format!("error:{err}")),
+                    None => return (0, "eof".to_string()),
+                }
+            }
+        };
+        timeout(StdDuration::from_secs(3), fut)
+            .await
+            .expect("timed out waiting for close frame")
+    }
+
+    #[tokio::test]
+    async fn tofu_grace_window_is_accepted_then_expired_and_cleared() {
+        let db = db::connect("sqlite::memory:").await.unwrap();
+        db::init(&db).await.unwrap();
+        let t0 = Utc::now();
+        assert!(
+            tofu_register_or_verify_host_at(&db, "host-1", "old-token", t0)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !tofu_register_or_verify_host_at(&db, "host-1", "old-token", t0 + Duration::seconds(1))
+                .await
+                .unwrap()
+        );
+        let grace_until = (t0 + Duration::hours(24)).to_rfc3339();
+        db::rotate_host_token(&db, "host-1", &sha256_hex("new-token"), &grace_until)
+            .await
+            .unwrap()
+            .unwrap();
+        // Old token accepted inside the grace window.
+        assert!(
+            !tofu_register_or_verify_host_at(&db, "host-1", "old-token", t0 + Duration::hours(1))
+                .await
+                .unwrap()
+        );
+        // At/after grace_until it is rejected and the prev slot is cleared.
+        let err =
+            tofu_register_or_verify_host_at(&db, "host-1", "old-token", t0 + Duration::hours(24))
+                .await
+                .unwrap_err();
+        assert!(err.to_string().contains("mismatch") || err.to_string().contains("grace"));
+        let auth = db::get_host_auth(&db, "host-1").await.unwrap().unwrap();
+        assert!(auth.token_hash_prev.is_none());
+        assert!(auth.grace_until.is_none());
+        assert!(
+            !tofu_register_or_verify_host_at(&db, "host-1", "new-token", t0 + Duration::hours(25))
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn rotate_token_rpc_updates_both_slots_without_echoing_secret() {
+        let (state, _token, _addr, handle) = spawn_test_server(fast_limits()).await;
+        tofu_register_or_verify_host(&state.db, "host-1", "old-token")
+            .await
+            .unwrap();
+        let env = WsEnvelope::new(
+            "rpc.host.rotate_token",
+            serde_json::json!({
+                "request_id": "req-1",
+                "host_id": "host-1",
+                "new_token": "new-secret-token"
+            }),
+        );
+        let resp = handle_rotate_host_token(&state, &env).await;
+        assert_eq!(resp.data["ok"], true);
+        let text = serde_json::to_string(&resp.data).unwrap();
+        assert!(!text.contains("new-secret-token"));
+        assert!(resp.data["result"].get("token").is_none());
+        assert!(resp.data["result"].get("new_token").is_none());
+        assert!(resp.data["result"].get("grace_until").is_some());
+
+        let auth = db::get_host_auth(&state.db, "host-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(auth.token_hash, sha256_hex("new-secret-token"));
+        assert_eq!(
+            auth.token_hash_prev.as_deref(),
+            Some(sha256_hex("old-token").as_str())
+        );
+        assert!(auth.grace_until.is_some());
+
+        let same = WsEnvelope::new(
+            "rpc.host.rotate_token",
+            serde_json::json!({
+                "request_id": "req-2",
+                "host_id": "host-1",
+                "new_token": "new-secret-token"
+            }),
+        );
+        let same_resp = handle_rotate_host_token(&state, &same).await;
+        assert_eq!(same_resp.data["ok"], false);
+        assert!(
+            !serde_json::to_string(&same_resp.data)
+                .unwrap()
+                .contains("new-secret-token")
+        );
+
+        let unknown = WsEnvelope::new(
+            "rpc.host.rotate_token",
+            serde_json::json!({
+                "request_id": "req-3",
+                "host_id": "host-missing",
+                "new_token": "another-secret"
+            }),
+        );
+        let unknown_resp = handle_rotate_host_token(&state, &unknown).await;
+        assert_eq!(unknown_resp.data["ok"], false);
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn pre_auth_rate_limit_returns_429_after_threshold() {
+        let mut limits = fast_limits();
+        limits.pre_auth_attempts_per_source_per_window = 2;
+        let (state, _token, addr, handle) = spawn_test_server(limits).await;
+        let url = format!("ws://{addr}/ws/app?token=invalid-token");
+        for expected in [401u16, 401, 429] {
+            let err = tokio_tungstenite::connect_async(&url).await.unwrap_err();
+            match err {
+                tokio_tungstenite::tungstenite::Error::Http(resp) => {
+                    assert_eq!(resp.status().as_u16(), expected);
+                }
+                other => panic!("unexpected ws error: {other:?}"),
+            }
+        }
+        assert_eq!(
+            state.metrics.pre_auth_rate_limited.load(Ordering::Relaxed),
+            1
+        );
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn invalid_host_id_query_is_rejected_before_db_or_online() {
+        let (state, _token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let err = connect_ws(addr, "/ws/host?host_id=bad.id&host_token=tok")
+            .await
+            .unwrap_err();
+        match err {
+            tokio_tungstenite::tungstenite::Error::Http(resp) => {
+                assert_eq!(resp.status().as_u16(), 401);
+            }
+            other => panic!("unexpected ws error: {other:?}"),
+        }
+        assert!(db::list_hosts(&state.db).await.unwrap().is_empty());
+        assert_eq!(
+            state
+                .metrics
+                .invalid_identifier_frames
+                .load(Ordering::Relaxed),
+            1
+        );
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn invalid_frame_identifier_is_dropped_without_persisting() {
+        let (state, token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let mut ws = connect_ws(addr, &format!("/ws/app?token={token}"))
+            .await
+            .unwrap();
+        send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "run.send_input",
+                "ts": Utc::now().to_rfc3339(),
+                "run_id": "bad.id",
+                "data": {"input_id": "inp-1", "text": "x"}
+            }),
+        )
+        .await;
+        let mut seen = false;
+        for _ in 0..40 {
+            if state
+                .metrics
+                .invalid_identifier_frames
+                .load(Ordering::Relaxed)
+                >= 1
+            {
+                seen = true;
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        assert!(seen, "invalid identifier frame was not rejected");
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM events")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn host_hello_must_be_valid_and_is_persisted() {
+        let (state, _token, addr, handle) = spawn_test_server(fast_limits()).await;
+
+        // Invalid protocol_version -> 1008 protocol_error, not online.
+        let mut bad = connect_ws(addr, "/ws/host?host_id=host-bad&host_token=tok")
+            .await
+            .unwrap();
+        send_json(
+            &mut bad,
+            serde_json::json!({
+                "type": "host.hello",
+                "ts": Utc::now().to_rfc3339(),
+                "data": {"protocol_version": 999, "capabilities": []}
+            }),
+        )
+        .await;
+        let (code, reason) = read_until_close(&mut bad).await;
+        assert_eq!(code, 1008);
+        assert_eq!(reason, "protocol_error");
+        assert!(!state.hosts_tx.read().await.is_online("host-bad"));
+
+        // Valid hello is stored and host becomes online.
+        let mut good = connect_ws(addr, "/ws/host?host_id=host-good&host_token=tok2")
+            .await
+            .unwrap();
+        send_json(
+            &mut good,
+            serde_json::json!({
+                "type": "host.hello",
+                "ts": Utc::now().to_rfc3339(),
+                "data": {
+                    "protocol_version": relay_protocol::PROTOCOL_VERSION,
+                    "capabilities": ["rpc.run.start", "rpc.projects.ensure"]
+                }
+            }),
+        )
+        .await;
+        let mut online = false;
+        for _ in 0..40 {
+            if state.hosts_tx.read().await.is_online("host-good") {
+                online = true;
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        assert!(online, "valid host hello did not register connection");
+        let hosts = db::list_hosts(&state.db).await.unwrap();
+        let h = hosts.iter().find(|h| h.id == "host-good").unwrap();
+        assert_eq!(h.protocol_version, Some(1));
+        assert_eq!(
+            h.capabilities_json.as_deref(),
+            Some(r#"["rpc.run.start","rpc.projects.ensure"]"#)
+        );
+        let _ = good.close(None).await;
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn host_first_frame_timeout_and_connection_limit_close_with_expected_codes() {
+        let limits = fast_limits();
+        let (state, _token, addr, handle) = spawn_test_server(limits).await;
+
+        // No hello within deadline -> 4408 first_frame_timeout.
+        let mut silent = connect_ws(addr, "/ws/host?host_id=host-silent&host_token=tok")
+            .await
+            .unwrap();
+        let (code, reason) = read_until_close(&mut silent).await;
+        assert_eq!(code, 4408);
+        assert_eq!(reason, "first_frame_timeout");
+        assert_eq!(
+            state.metrics.first_frame_timeouts.load(Ordering::Relaxed),
+            1
+        );
+
+        // Fill all 8 slots for one host_id.
+        let mut conns = Vec::new();
+        for _ in 0..RELAY_LIMITS.max_connections_per_host {
+            let mut ws = connect_ws(addr, "/ws/host?host_id=host-cap&host_token=cap-token")
+                .await
+                .unwrap();
+            send_json(
+                &mut ws,
+                serde_json::json!({
+                    "type": "host.hello",
+                    "ts": Utc::now().to_rfc3339(),
+                    "data": {
+                        "protocol_version": relay_protocol::PROTOCOL_VERSION,
+                        "capabilities": ["rpc.run.start"]
+                    }
+                }),
+            )
+            .await;
+            conns.push(ws);
+        }
+        let mut full = false;
+        for _ in 0..80 {
+            if state.hosts_tx.read().await.connection_count("host-cap")
+                >= RELAY_LIMITS.max_connections_per_host
+            {
+                full = true;
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        assert!(full, "host connection slots did not fill");
+
+        let mut ninth = connect_ws(addr, "/ws/host?host_id=host-cap&host_token=cap-token")
+            .await
+            .unwrap();
+        send_json(
+            &mut ninth,
+            serde_json::json!({
+                "type": "host.hello",
+                "ts": Utc::now().to_rfc3339(),
+                "data": {
+                    "protocol_version": relay_protocol::PROTOCOL_VERSION,
+                    "capabilities": ["rpc.run.start"]
+                }
+            }),
+        )
+        .await;
+        let (code, reason) = read_until_close(&mut ninth).await;
+        assert_eq!(code, 4429);
+        assert_eq!(reason, "connection_limit");
+        assert_eq!(
+            state.metrics.host_connection_limits.load(Ordering::Relaxed),
+            1
+        );
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn host_last_disconnect_emits_run_host_offline_to_app() {
+        let (state, token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let now = Utc::now();
+        let project = db::upsert_project_from_resolved(
+            &state.db, "host-1", "/work", "work", "folder", None, None, now,
+        )
+        .await
+        .unwrap();
+        db::upsert_run_started(
+            &state.db,
+            "run-1",
+            &project.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work",
+            now,
+        )
+        .await
+        .unwrap();
+
+        let mut app = connect_ws(addr, &format!("/ws/app?token={token}"))
+            .await
+            .unwrap();
+        send_json(
+            &mut app,
+            serde_json::json!({
+                "type": "run.subscribe",
+                "ts": Utc::now().to_rfc3339(),
+                "run_id": "run-1",
+                "data": {}
+            }),
+        )
+        .await;
+
+        let mut host = connect_ws(addr, "/ws/host?host_id=host-1&host_token=host-token")
+            .await
+            .unwrap();
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "host.hello",
+                "ts": Utc::now().to_rfc3339(),
+                "data": {
+                    "protocol_version": relay_protocol::PROTOCOL_VERSION,
+                    "capabilities": ["rpc.run.start"]
+                }
+            }),
+        )
+        .await;
+        for _ in 0..80 {
+            if state.hosts_tx.read().await.is_online("host-1") {
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        let _ = host.close(None).await;
+
+        let found = timeout(StdDuration::from_secs(3), async {
+            loop {
+                match app.next().await {
+                    Some(Ok(TMessage::Text(text))) => {
+                        let env: WsEnvelope = serde_json::from_str(&text).unwrap();
+                        if env.r#type == "run.host_offline" {
+                            return env;
+                        }
+                    }
+                    Some(Ok(_)) => continue,
+                    _ => panic!("app socket closed before run.host_offline"),
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for run.host_offline");
+        assert_eq!(found.run_id.as_deref(), Some("run-1"));
+        assert_eq!(found.data["host_id"], "host-1");
+        assert_eq!(found.data["close_code"], 4404);
+        assert_eq!(found.data["host_close_reason"], "host_offline");
+        assert!(!state.hosts_tx.read().await.is_online("host-1"));
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn app_idle_timeout_closes_with_4408() {
+        let mut limits = fast_limits();
+        limits.ping_interval_ms = 10_000;
+        limits.idle_timeout_ms = 150;
+        let (_state, token, addr, handle) = spawn_test_server(limits).await;
+        let mut app = connect_ws(addr, &format!("/ws/app?token={token}"))
+            .await
+            .unwrap();
+        send_json(
+            &mut app,
+            serde_json::json!({
+                "type": "run.subscribe",
+                "ts": Utc::now().to_rfc3339(),
+                "run_id": "run-1",
+                "data": {}
+            }),
+        )
+        .await;
+        tokio::time::sleep(StdDuration::from_millis(350)).await;
+        let (code, reason) = read_until_close(&mut app).await;
+        assert_eq!(code, 4408, "reason={reason:?}");
+        assert_eq!(reason, "idle_timeout");
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn slow_app_client_is_disconnected_with_4408_and_aggregate_counter() {
+        let mut limits = fast_limits();
+        limits.max_app_send_queue = 1;
+        limits.idle_timeout_ms = 5_000;
+        limits.ping_interval_ms = 1_000;
+        let (state, token, addr, handle) = spawn_test_server(limits).await;
+        let mut app = connect_ws(addr, &format!("/ws/app?token={token}"))
+            .await
+            .unwrap();
+        send_json(
+            &mut app,
+            serde_json::json!({
+                "type": "run.subscribe",
+                "ts": Utc::now().to_rfc3339(),
+                "run_id": "run-1",
+                "data": {}
+            }),
+        )
+        .await;
+        tokio::time::sleep(StdDuration::from_millis(50)).await;
+
+        let blob = "x".repeat(60_000);
+        for i in 0..220 {
+            let mut env = WsEnvelope::new(
+                "tool.result",
+                serde_json::json!({
+                    "request_id": format!("r-{i}"),
+                    "tool": "rpc.fs.read",
+                    "ok": true,
+                    "duration_ms": 1,
+                    "result": {"blob": blob}
+                }),
+            );
+            env.host_id = Some("host-1".to_string());
+            env.run_id = Some("run-1".to_string());
+            let _ = state.app_tx.send(env);
+        }
+        let mut overflowed = false;
+        for _ in 0..200 {
+            if state
+                .metrics
+                .slow_client_disconnects
+                .load(Ordering::Relaxed)
+                >= 1
+            {
+                overflowed = true;
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        assert!(overflowed, "slow client queue never overflowed");
+        let (code, reason) = read_until_close(&mut app).await;
+        assert_eq!(code, 4408);
+        assert_eq!(reason, "slow_client");
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn app_receives_immediate_server_ping() {
+        let (_state, token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let mut app = connect_ws(addr, &format!("/ws/app?token={token}"))
+            .await
+            .unwrap();
+        let next = timeout(StdDuration::from_secs(2), app.next())
+            .await
+            .expect("timed out waiting for server ping")
+            .expect("stream ended")
+            .expect("ws error");
+        assert!(
+            matches!(next, TMessage::Ping(_)),
+            "expected immediate Ping, got {next:?}"
+        );
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn oversized_frame_is_rejected_at_ws_layer() {
+        let mut limits = fast_limits();
+        limits.max_frame_bytes = 256;
+        let (_state, token, addr, handle) = spawn_test_server(limits).await;
+        let mut app = connect_ws(addr, &format!("/ws/app?token={token}"))
+            .await
+            .unwrap();
+        let huge = format!(
+            "{{\"type\":\"run.send_input\",\"ts\":\"{}\",\"data\":{{\"text\":\"{}\"}}}}",
+            Utc::now().to_rfc3339(),
+            "x".repeat(1_000)
+        );
+        let _ = app.send(TMessage::Text(huge.into())).await;
+        let code = timeout(StdDuration::from_secs(2), async {
+            loop {
+                match app.next().await {
+                    Some(Ok(TMessage::Close(Some(frame)))) => return Some(u16::from(frame.code)),
+                    Some(Ok(TMessage::Close(None))) => return Some(0),
+                    Some(Ok(_)) => continue,
+                    _ => return None,
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for oversized-frame close");
+        assert!(
+            code.is_none() || code == Some(1009) || code == Some(4408),
+            "unexpected close code for oversized frame: {code:?}"
+        );
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn host_events_are_budgeted_before_persist() {
+        let (state, _token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let mut host = connect_ws(addr, "/ws/host?host_id=host-budget&host_token=budget-token")
+            .await
+            .unwrap();
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "host.hello",
+                "ts": Utc::now().to_rfc3339(),
+                "data": {
+                    "protocol_version": relay_protocol::PROTOCOL_VERSION,
+                    "capabilities": ["rpc.run.start"]
+                }
+            }),
+        )
+        .await;
+        for _ in 0..80 {
+            if state.hosts_tx.read().await.is_online("host-budget") {
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.started",
+                "ts": Utc::now().to_rfc3339(),
+                "host_id": "host-budget",
+                "run_id": "run-budget",
+                "seq": 1,
+                "data": {
+                    "tool": "opencode",
+                    "cwd": "/work",
+                    "project": {
+                        "root_path": "/work",
+                        "name": "work",
+                        "kind": "folder",
+                        "git_remote": null,
+                        "default_branch": null
+                    }
+                }
+            }),
+        )
+        .await;
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.output",
+                "ts": Utc::now().to_rfc3339(),
+                "host_id": "host-budget",
+                "run_id": "run-budget",
+                "seq": 2,
+                "data": {"stream": "stdout", "text": "x".repeat(70_000)}
+            }),
+        )
+        .await;
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "tool.result",
+                "ts": Utc::now().to_rfc3339(),
+                "host_id": "host-budget",
+                "run_id": "run-budget",
+                "seq": 3,
+                "data": {
+                    "request_id": "req-budget-tool",
+                    "tool": "rpc.fs.read",
+                    "actor": "hostd",
+                    "ok": true,
+                    "duration_ms": 3,
+                    "result": {"blob": "y".repeat(20_000)}
+                }
+            }),
+        )
+        .await;
+
+        let mut output_row: Option<(String, String)> = None;
+        for _ in 0..100 {
+            if let Ok(Some(row)) = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+                "SELECT text, data_json FROM events WHERE run_id='run-budget' AND type='run.output' ORDER BY id DESC LIMIT 1",
+            )
+            .fetch_optional(&state.db)
+            .await
+            {
+                if let (Some(text), Some(data_json)) = row {
+                    output_row = Some((text, data_json));
+                    break;
+                }
+            }
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        let (text, data_json) = output_row.expect("run.output was not persisted");
+        assert_eq!(
+            text.len(),
+            relay_protocol::limits::RELAY_LIMITS.run_output_max_bytes
+        );
+        let parsed: JsonValue = serde_json::from_str(&data_json).unwrap();
+        assert!(parsed["truncated_bytes"].as_u64().unwrap() > 0);
+
+        let mut tool_json: Option<String> = None;
+        for _ in 0..100 {
+            if let Ok(Some(row)) = sqlx::query_scalar::<_, Option<String>>(
+                "SELECT data_json FROM events WHERE run_id='run-budget' AND type='tool.result' ORDER BY id DESC LIMIT 1",
+            )
+            .fetch_optional(&state.db)
+            .await
+            {
+                if let Some(data_json) = row {
+                    tool_json = Some(data_json);
+                    break;
+                }
+            }
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        let tool_json = tool_json.expect("tool.result was not persisted");
+        let parsed_tool: JsonValue = serde_json::from_str(&tool_json).unwrap();
+        assert!(
+            tool_json.len() <= relay_protocol::limits::RELAY_LIMITS.structured_payload_max_bytes,
+            "structured data_json length was {}",
+            tool_json.len()
+        );
+        assert!(parsed_tool["truncated_bytes"].as_u64().unwrap() > 0);
+        let _ = host.close(None).await;
+        handle.abort();
     }
 }

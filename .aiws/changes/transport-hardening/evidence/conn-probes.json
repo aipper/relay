@@ -1,0 +1,590 @@
+{
+  "1440_auth": {
+    "doc": {
+      "w": 1440,
+      "h": 960,
+      "iw": 1440,
+      "ih": 960
+    },
+    "badge": {
+      "text": "认证失效，请重新登录",
+      "issue": "auth",
+      "status": "disconnected",
+      "rect": {
+        "x": 1285,
+        "y": 13,
+        "w": 143,
+        "h": 23,
+        "bottom": 36,
+        "right": 1428
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": null,
+    "hostDot": null,
+    "sidebar": {
+      "x": 16,
+      "y": 61,
+      "w": 400,
+      "h": 887,
+      "bottom": 948,
+      "right": 416
+    },
+    "main": {
+      "x": 428,
+      "y": 61,
+      "w": 996,
+      "h": 887,
+      "bottom": 948,
+      "right": 1424
+    },
+    "contrast": {
+      "auth_light": 6.988089701989472,
+      "auth_dark": 5.921854719388028
+    }
+  },
+  "1440_limited": {
+    "doc": {
+      "w": 1440,
+      "h": 960,
+      "iw": 1440,
+      "ih": 960
+    },
+    "badge": {
+      "text": "连接受限，稍后重试",
+      "issue": "limited",
+      "status": "disconnected",
+      "rect": {
+        "x": 1296,
+        "y": 13,
+        "w": 132,
+        "h": 23,
+        "bottom": 36,
+        "right": 1428
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": null,
+    "hostDot": null,
+    "sidebar": {
+      "x": 16,
+      "y": 61,
+      "w": 400,
+      "h": 887,
+      "bottom": 948,
+      "right": 416
+    },
+    "main": {
+      "x": 428,
+      "y": 61,
+      "w": 996,
+      "h": 887,
+      "bottom": 948,
+      "right": 1424
+    },
+    "contrast": {
+      "limited_light": 9.583435552997505,
+      "limited_dark": 6.880948405545096
+    }
+  },
+  "1440_host_offline": {
+    "doc": {
+      "w": 1440,
+      "h": 960,
+      "iw": 1440,
+      "ih": 960
+    },
+    "badge": {
+      "text": "已连接",
+      "issue": null,
+      "status": "connected",
+      "rect": {
+        "x": 1362,
+        "y": 13,
+        "w": 66,
+        "h": 23,
+        "bottom": 36,
+        "right": 1428
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": {
+      "text": "主机离线",
+      "rect": {
+        "x": 131,
+        "y": 314,
+        "w": 72,
+        "h": 20,
+        "bottom": 334,
+        "right": 203
+      }
+    },
+    "hostDot": null,
+    "sidebar": {
+      "x": 16,
+      "y": 61,
+      "w": 400,
+      "h": 887,
+      "bottom": 948,
+      "right": 416
+    },
+    "main": {
+      "x": 428,
+      "y": 61,
+      "w": 996,
+      "h": 887,
+      "bottom": 948,
+      "right": 1424
+    }
+  },
+  "1440_host_offline_detail": {
+    "doc": {
+      "w": 1440,
+      "h": 960,
+      "iw": 1440,
+      "ih": 960
+    },
+    "badge": {
+      "text": "已连接",
+      "issue": null,
+      "status": "connected",
+      "rect": {
+        "x": 1362,
+        "y": 13,
+        "w": 66,
+        "h": 23,
+        "bottom": 36,
+        "right": 1428
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": {
+      "text": "主机离线",
+      "rect": {
+        "x": 131,
+        "y": 314,
+        "w": 72,
+        "h": 20,
+        "bottom": 334,
+        "right": 203
+      }
+    },
+    "hostDot": "0",
+    "sidebar": {
+      "x": 16,
+      "y": 61,
+      "w": 400,
+      "h": 887,
+      "bottom": 948,
+      "right": 416
+    },
+    "main": {
+      "x": 428,
+      "y": 61,
+      "w": 996,
+      "h": 887,
+      "bottom": 948,
+      "right": 1424
+    }
+  },
+  "768_auth": {
+    "doc": {
+      "w": 768,
+      "h": 1024,
+      "iw": 768,
+      "ih": 1024
+    },
+    "badge": {
+      "text": "认证失效，请重新登录",
+      "issue": "auth",
+      "status": "disconnected",
+      "rect": {
+        "x": 613,
+        "y": 12,
+        "w": 143,
+        "h": 23,
+        "bottom": 35,
+        "right": 756
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": null,
+    "hostDot": null,
+    "sidebar": {
+      "x": 12,
+      "y": 56,
+      "w": 280,
+      "h": 911,
+      "bottom": 967,
+      "right": 292
+    },
+    "main": {
+      "x": 304,
+      "y": 56,
+      "w": 452,
+      "h": 911,
+      "bottom": 967,
+      "right": 756
+    },
+    "contrast": {
+      "auth_light": 6.988089701989472,
+      "auth_dark": 5.921854719388028
+    }
+  },
+  "768_limited": {
+    "doc": {
+      "w": 768,
+      "h": 1024,
+      "iw": 768,
+      "ih": 1024
+    },
+    "badge": {
+      "text": "连接受限，稍后重试",
+      "issue": "limited",
+      "status": "disconnected",
+      "rect": {
+        "x": 624,
+        "y": 12,
+        "w": 132,
+        "h": 23,
+        "bottom": 35,
+        "right": 756
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": null,
+    "hostDot": null,
+    "sidebar": {
+      "x": 12,
+      "y": 56,
+      "w": 280,
+      "h": 911,
+      "bottom": 967,
+      "right": 292
+    },
+    "main": {
+      "x": 304,
+      "y": 56,
+      "w": 452,
+      "h": 911,
+      "bottom": 967,
+      "right": 756
+    },
+    "contrast": {
+      "limited_light": 9.583435552997505,
+      "limited_dark": 6.880948405545096
+    }
+  },
+  "768_host_offline": {
+    "doc": {
+      "w": 768,
+      "h": 1024,
+      "iw": 768,
+      "ih": 1024
+    },
+    "badge": {
+      "text": "已连接",
+      "issue": null,
+      "status": "connected",
+      "rect": {
+        "x": 690,
+        "y": 12,
+        "w": 66,
+        "h": 23,
+        "bottom": 35,
+        "right": 756
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": {
+      "text": "主机离线",
+      "rect": {
+        "x": 59,
+        "y": 309,
+        "w": 72,
+        "h": 20,
+        "bottom": 329,
+        "right": 131
+      }
+    },
+    "hostDot": null,
+    "sidebar": {
+      "x": 12,
+      "y": 56,
+      "w": 280,
+      "h": 911,
+      "bottom": 967,
+      "right": 292
+    },
+    "main": {
+      "x": 304,
+      "y": 56,
+      "w": 452,
+      "h": 911,
+      "bottom": 967,
+      "right": 756
+    }
+  },
+  "768_host_offline_detail": {
+    "doc": {
+      "w": 768,
+      "h": 1024,
+      "iw": 768,
+      "ih": 1024
+    },
+    "badge": {
+      "text": "已连接",
+      "issue": null,
+      "status": "connected",
+      "rect": {
+        "x": 690,
+        "y": 12,
+        "w": 66,
+        "h": 23,
+        "bottom": 35,
+        "right": 756
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": {
+      "text": "主机离线",
+      "rect": {
+        "x": 59,
+        "y": 309,
+        "w": 72,
+        "h": 20,
+        "bottom": 329,
+        "right": 131
+      }
+    },
+    "hostDot": "0",
+    "sidebar": {
+      "x": 12,
+      "y": 56,
+      "w": 280,
+      "h": 911,
+      "bottom": 967,
+      "right": 292
+    },
+    "main": {
+      "x": 304,
+      "y": 56,
+      "w": 452,
+      "h": 911,
+      "bottom": 967,
+      "right": 756
+    }
+  },
+  "390_auth": {
+    "doc": {
+      "w": 390,
+      "h": 844,
+      "iw": 390,
+      "ih": 844
+    },
+    "badge": {
+      "text": "认证失效，请重新登录",
+      "issue": "auth",
+      "status": "disconnected",
+      "rect": {
+        "x": 235,
+        "y": 12,
+        "w": 143,
+        "h": 23,
+        "bottom": 35,
+        "right": 378
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": null,
+    "hostDot": null,
+    "sidebar": {
+      "x": 12,
+      "y": 165,
+      "w": 366,
+      "h": 622,
+      "bottom": 787,
+      "right": 378
+    },
+    "main": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0,
+      "bottom": 0,
+      "right": 0
+    },
+    "contrast": {
+      "auth_light": 6.988089701989472,
+      "auth_dark": 5.921854719388028
+    }
+  },
+  "390_limited": {
+    "doc": {
+      "w": 390,
+      "h": 844,
+      "iw": 390,
+      "ih": 844
+    },
+    "badge": {
+      "text": "连接受限，稍后重试",
+      "issue": "limited",
+      "status": "disconnected",
+      "rect": {
+        "x": 246,
+        "y": 12,
+        "w": 132,
+        "h": 23,
+        "bottom": 35,
+        "right": 378
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": null,
+    "hostDot": null,
+    "sidebar": {
+      "x": 12,
+      "y": 165,
+      "w": 366,
+      "h": 622,
+      "bottom": 787,
+      "right": 378
+    },
+    "main": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0,
+      "bottom": 0,
+      "right": 0
+    },
+    "contrast": {
+      "limited_light": 9.583435552997505,
+      "limited_dark": 6.880948405545096
+    }
+  },
+  "390_host_offline": {
+    "doc": {
+      "w": 390,
+      "h": 844,
+      "iw": 390,
+      "ih": 844
+    },
+    "badge": {
+      "text": "已连接",
+      "issue": null,
+      "status": "connected",
+      "rect": {
+        "x": 312,
+        "y": 12,
+        "w": 66,
+        "h": 23,
+        "bottom": 35,
+        "right": 378
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": {
+      "text": "主机离线",
+      "rect": {
+        "x": 93,
+        "y": 450,
+        "w": 72,
+        "h": 20,
+        "bottom": 470,
+        "right": 165
+      }
+    },
+    "hostDot": null,
+    "sidebar": {
+      "x": 12,
+      "y": 165,
+      "w": 366,
+      "h": 622,
+      "bottom": 787,
+      "right": 378
+    },
+    "main": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0,
+      "bottom": 0,
+      "right": 0
+    }
+  },
+  "390_host_offline_detail": {
+    "doc": {
+      "w": 390,
+      "h": 844,
+      "iw": 390,
+      "ih": 844
+    },
+    "badge": {
+      "text": "已连接",
+      "issue": null,
+      "status": "connected",
+      "rect": {
+        "x": 312,
+        "y": 12,
+        "w": 66,
+        "h": 23,
+        "bottom": 35,
+        "right": 378
+      }
+    },
+    "visibleNavs": 1,
+    "brandCount": 1,
+    "searchboxes": 1,
+    "offlineRow": {
+      "text": "主机离线",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0,
+        "bottom": 0,
+        "right": 0
+      }
+    },
+    "hostDot": "0",
+    "sidebar": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0,
+      "bottom": 0,
+      "right": 0
+    },
+    "main": {
+      "x": 12,
+      "y": 56,
+      "w": 366,
+      "h": 731,
+      "bottom": 787,
+      "right": 378
+    }
+  }
+}

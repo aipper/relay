@@ -448,10 +448,6 @@
       gap: 2px;
       margin: 6px 0;
     }
-    .chat-meta {
-      gap: 6px;
-      min-height: 16px;
-    }
     .tool-card {
       padding: 6px 8px;
       border-radius: 10px;

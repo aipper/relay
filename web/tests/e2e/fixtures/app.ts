@@ -192,6 +192,9 @@ export const test = base.extend<TestFixtures>({
         constructor(url: string, _protocols?: string | string[]) {
           super();
           this.url = url;
+          const e2eWindow = window as unknown as Record<string, any>;
+          if (!Array.isArray(e2eWindow.__e2eWsSockets)) e2eWindow.__e2eWsSockets = [];
+          e2eWindow.__e2eWsSockets.push(this);
           const path = (() => { try { return new URL(url, "http://localhost").pathname; } catch { return url; } })();
           if (path.startsWith("/ws/")) {
             this.readyState = 1;
@@ -298,6 +301,24 @@ export const test = base.extend<TestFixtures>({
           this.dispatchEvent(new CloseEvent("close", { code: 1000, reason: "normal", wasClean: true }));
         }
       } as unknown as typeof WebSocket;
+      const e2eWin = window as unknown as Record<string, any>;
+      e2eWin.__e2eCloseAppSocket = (code: number, reason: string) => {
+        const sockets = (e2eWin.__e2eWsSockets ?? []) as any[];
+        for (const sock of sockets) {
+          try {
+            sock.readyState = 3;
+            sock.dispatchEvent(new CloseEvent("close", { code, reason, wasClean: false }));
+          } catch { /* ignore */ }
+        }
+      };
+      e2eWin.__e2eEmitAppMessage = (payload: unknown) => {
+        const sockets = (e2eWin.__e2eWsSockets ?? []) as any[];
+        for (const sock of sockets) {
+          try {
+            sock.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(payload) }));
+          } catch { /* ignore */ }
+        }
+      };
 
       window.fetch = async function(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;

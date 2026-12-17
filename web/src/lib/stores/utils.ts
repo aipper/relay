@@ -303,6 +303,7 @@ export function formatAbsTime(ts: string): string {
 }
 
 export function statusLabel(r: RunRow): { label: string; kind: "running" | "warning" | "error" | "done"; state: string } {
+  if (r.host_offline) return { label: "主机离线", kind: "done", state: "offline" };
   if (r.status === "stale") return { label: "已结束", kind: "done", state: "ended" };
   if (r.status === "awaiting_approval") {
     const reason = (r.pending_reason ?? "").trim().toLowerCase();
@@ -325,6 +326,34 @@ export function connLabel(s: string): string {
   if (s === "disconnected") return "未连接";
   if (s === "error") return "错误";
   return s;
+}
+
+export type ConnectionIssue = "auth" | "host_offline" | "limited";
+
+/** Map server WS close code + independent host_close_reason to three UI states. */
+export function connectionIssueFor(code: number, reason?: string): ConnectionIssue | null {
+  const r = (reason ?? "").trim().toLowerCase();
+  if (code === 4401 || r.startsWith("auth_")) return "auth";
+  if (code === 4404 || r === "host_offline") return "host_offline";
+  if (
+    code === 4408 ||
+    code === 4429 ||
+    r === "slow_client" ||
+    r === "rate_limited" ||
+    r === "first_frame_timeout" ||
+    r === "idle_timeout" ||
+    r === "connection_limit"
+  ) {
+    return "limited";
+  }
+  return null;
+}
+
+export function connectionIssueLabel(issue: ConnectionIssue | null): string {
+  if (issue === "auth") return "认证失效，请重新登录";
+  if (issue === "host_offline") return "主机离线，等待重连";
+  if (issue === "limited") return "连接受限，稍后重试";
+  return "未连接";
 }
 
 export function sessionTitle(r: RunRow): string {

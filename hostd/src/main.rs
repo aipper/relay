@@ -36,6 +36,61 @@ fn rpc_requires_permission(rpc_type: &str) -> bool {
     matches!(rpc_type, "rpc.fs.write" | "rpc.bash")
 }
 
+const SUPPORTED_RPC: [&str; 16] = [
+    "rpc.run.start",
+    "rpc.projects.ensure",
+    "rpc.fs.read",
+    "rpc.fs.search",
+    "rpc.fs.list",
+    "rpc.fs.write",
+    "rpc.git.status",
+    "rpc.git.diff",
+    "rpc.bash",
+    "rpc.run.stop",
+    "rpc.runs.list",
+    "rpc.host.info",
+    "rpc.host.doctor",
+    "rpc.host.capabilities",
+    "rpc.host.logs.tail",
+    "rpc.host.set_default_model",
+];
+
+fn supported_rpc_list() -> Vec<String> {
+    SUPPORTED_RPC.iter().map(|s| s.to_string()).collect()
+}
+
+fn build_host_hello() -> anyhow::Result<relay_protocol::HostHello> {
+    let hello = relay_protocol::HostHello {
+        protocol_version: relay_protocol::PROTOCOL_VERSION,
+        capabilities: supported_rpc_list(),
+    };
+    hello.validate().map_err(anyhow::Error::msg)?;
+    Ok(hello)
+}
+
+fn bound_outbound_message(
+    msg: tokio_tungstenite::tungstenite::Message,
+) -> tokio_tungstenite::tungstenite::Message {
+    use tokio_tungstenite::tungstenite::Message;
+    match msg {
+        Message::Text(text) => {
+            let Ok(mut env) = serde_json::from_str::<WsEnvelope>(&text) else {
+                return Message::Text(text);
+            };
+            let _ = relay_protocol::payload::bound_envelope_payload(&mut env.data, &env.r#type);
+            match serde_json::to_string(&env) {
+                Ok(serialized) => Message::Text(serialized.into()),
+                Err(_) => Message::Text(text),
+            }
+        }
+        other => other,
+    }
+}
+
+fn spool_prune_cutoff(now: chrono::DateTime<chrono::Utc>) -> String {
+    (now - relay_protocol::limits::RELAY_LIMITS.spool_ttl()).to_rfc3339()
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -75,7 +130,7 @@ async fn main() -> anyhow::Result<()> {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
             loop {
                 interval.tick().await;
-                let cutoff = (chrono::Utc::now() - chrono::Duration::days(3)).to_rfc3339();
+                let cutoff = spool_prune_cutoff(chrono::Utc::now());
                 let spool = spool.clone();
                 let _ =
                     tokio::task::spawn_blocking(move || spool.prune_older_than_rfc3339(&cutoff))
@@ -102,7 +157,11 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(async move {
             loop {
                 match rx.recv().await {
-                    Ok(env) => {
+                    Ok(mut env) => {
+                        let _ = relay_protocol::payload::bound_envelope_payload(
+                            &mut env.data,
+                            &env.r#type,
+                        );
                         if env.run_id.is_some() && env.seq.is_some() {
                             let spool = spool.clone();
                             let _ =
@@ -144,7 +203,7 @@ async fn main() -> anyhow::Result<()> {
         .append_pair("host_token", &cfg.host_token);
 
     loop {
-        if let Err(err) = connect_and_run(
+        match connect_and_run(
             ws_url.clone(),
             cfg.clone(),
             rm.clone(),
@@ -154,9 +213,10 @@ async fn main() -> anyhow::Result<()> {
         )
         .await
         {
-            tracing::warn!(error=%err, "server ws disconnected; retrying");
-            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            Ok(()) => tracing::warn!("server ws closed; retrying"),
+            Err(err) => tracing::warn!(error=%err, "server ws disconnected; retrying"),
         }
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     }
 }
 
@@ -198,6 +258,7 @@ async fn connect_and_run(
     let _send_task = tokio::spawn(async move {
         let mut ws_sender = ws_sender;
         while let Some(msg) = out_rx.recv().await {
+            let msg = bound_outbound_message(msg);
             if ws_sender.send(msg).await.is_err() {
                 break;
             }
@@ -224,6 +285,18 @@ async fn connect_and_run(
         }
         Ok(())
     }
+
+    // P2: host.hello MUST be the first frame on /ws/host, before spool replay,
+    // heartbeats or events. Validate locally before sending.
+    let hello = build_host_hello()?;
+    let mut hello_env = WsEnvelope::new("host.hello", serde_json::to_value(&hello)?);
+    hello_env.host_id = Some(cfg.host_id.clone());
+    out_tx
+        .send(tokio_tungstenite::tungstenite::Message::Text(
+            serde_json::to_string(&hello_env)?.into(),
+        ))
+        .await
+        .map_err(|_| anyhow::anyhow!("ws sender closed"))?;
 
     // Replay pending events first (best-effort).
     let _ = flush_spool(&out_tx, &spool, 10_000).await;
@@ -447,24 +520,7 @@ async fn connect_and_run(
                                 "local_unix_socket": cfg.local_unix_socket,
                                 "spool_db_path": cfg.spool_db_path,
                                 "log_path": cfg.log_path,
-                                "supported_rpc": [
-                                    "rpc.run.start",
-                                    "rpc.projects.ensure",
-                                    "rpc.fs.read",
-                                    "rpc.fs.search",
-                                    "rpc.fs.list",
-                                    "rpc.fs.write",
-                                    "rpc.git.status",
-                                    "rpc.git.diff",
-                                    "rpc.bash",
-                                    "rpc.run.stop",
-                                    "rpc.runs.list",
-                                    "rpc.host.info",
-                                    "rpc.host.doctor",
-                                    "rpc.host.capabilities",
-                                    "rpc.host.logs.tail",
-                                    "rpc.host.set_default_model"
-                                ],
+                                "supported_rpc": supported_rpc_list(),
                                 "tools": tools,
                                 "deps": [
                                     { "name": "rg", "ok": crate::fs_git::has_cmd("rg") },
@@ -1184,7 +1240,13 @@ async fn connect_and_run(
                     tokio_tungstenite::tungstenite::Message::Ping(p) => {
                         let _ = out_tx.send(tokio_tungstenite::tungstenite::Message::Pong(p)).await;
                     }
-                    tokio_tungstenite::tungstenite::Message::Close(_) => break,
+                    tokio_tungstenite::tungstenite::Message::Close(frame) => {
+                        let reason = frame
+                            .as_ref()
+                            .map(|f| format!("code={} reason={}", u16::from(f.code), f.reason))
+                            .unwrap_or_else(|| "no-frame".to_string());
+                        return Err(anyhow::anyhow!("server closed ws ({reason})"));
+                    }
                     _ => {}
                 }
             }
@@ -1192,4 +1254,75 @@ async fn connect_and_run(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use tokio_tungstenite::tungstenite::Message;
+
+    #[test]
+    fn host_hello_capabilities_match_limits() {
+        let hello = build_host_hello().unwrap();
+        assert_eq!(hello.protocol_version, relay_protocol::PROTOCOL_VERSION);
+        assert_eq!(hello.capabilities.len(), sub_supported_rpc());
+        assert!(
+            hello.capabilities.len() <= relay_protocol::limits::RELAY_LIMITS.max_host_capabilities
+        );
+        assert!(hello
+            .capabilities
+            .iter()
+            .all(|c| c.len() <= relay_protocol::limits::RELAY_LIMITS.max_capability_token_bytes));
+        assert!(hello.validate().is_ok());
+    }
+
+    fn sub_supported_rpc() -> usize {
+        SUPPORTED_RPC.len()
+    }
+
+    #[test]
+    fn outbound_budget_bounds_run_output_and_structured() {
+        let env = WsEnvelope::new(
+            "run.output",
+            json!({"stream": "stdout", "text": "x".repeat(70_000)}),
+        );
+        let text = serde_json::to_string(&env).unwrap();
+        let msg = bound_outbound_message(Message::Text(text.into()));
+        let Message::Text(out) = msg else {
+            panic!("expected text message");
+        };
+        let parsed: WsEnvelope = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            parsed.data["text"].as_str().unwrap().len(),
+            relay_protocol::limits::RELAY_LIMITS.run_output_max_bytes
+        );
+        assert!(parsed.data["truncated_bytes"].as_u64().unwrap() > 0);
+
+        let large_result = json!({"ok": true, "result": {"text": "y".repeat(20_000)}});
+        let resp = WsEnvelope::new("rpc.response", large_result);
+        let msg =
+            bound_outbound_message(Message::Text(serde_json::to_string(&resp).unwrap().into()));
+        let Message::Text(out) = msg else {
+            panic!("expected text message");
+        };
+        assert!(
+            out.len() <= relay_protocol::limits::RELAY_LIMITS.structured_payload_max_bytes + 512
+        );
+        let parsed: WsEnvelope = serde_json::from_str(&out).unwrap();
+        assert!(parsed.data["truncated_bytes"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn spool_ttl_uses_shared_limit() {
+        let now = chrono::Utc::now();
+        let cutoff = spool_prune_cutoff(now);
+        let cutoff_dt = chrono::DateTime::parse_from_rfc3339(&cutoff)
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let delta = now.signed_duration_since(cutoff_dt);
+        assert_eq!(
+            delta.num_seconds(),
+            relay_protocol::limits::RELAY_LIMITS.spool_ttl_secs as i64
+        );
+    }
 }
