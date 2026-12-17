@@ -1,0 +1,39 @@
+{
+  "ws_change_version": 2,
+  "id": "pwa-refresh",
+  "title": "pwa-refresh",
+  "phase": "in-progress",
+  "created_at": "2026-12-16T16:40:00Z",
+  "base_truth_files": {
+    "AI_PROJECT.md": {
+      "mtime": 1785393132,
+      "sha256": "394d09dd6af812711bddd7219d4eb25954d4fde452ff9e3ca978d760c21f9af6"
+    },
+    "AI_WORKSPACE.md": {
+      "mtime": 1789634275,
+      "sha256": "d27fb1bca53205ea6ab8cff4af4e7dfbc1d91a612b2f0d5995732faf367bfb4"
+    },
+    "REQUIREMENTS.md": {
+      "mtime": 1797473377,
+      "sha256": "be97935f41b421f94ad80765543ab602e23141d934bcd75ca6491526be7d9f09"
+    }
+  },
+  "base_branch": "main",
+  "base_branch_set_at": "2026-12-16T16:40:00Z",
+  "archived_at": "2026-12-17T06:49:31Z",
+  "archived_to": "/home/ab/code/relay/.aiws/changes/archive/2026-12-17-pwa-refresh",
+  "archived_truth_files": {
+    "AI_PROJECT.md": {
+      "mtime": 1785393132,
+      "sha256": "394d09dd6af812711bddd7219d4eb25954d4fde452ff9e3ca978d760c21f9af6"
+    },
+    "AI_WORKSPACE.md": {
+      "mtime": 1789634275,
+      "sha256": "d27fb1bca53205ea6ab8cff4af4e7dfbc1d91a612b2f0d5995732faf367bfb4"
+    },
+    "REQUIREMENTS.md": {
+      "mtime": 1797473377,
+      "sha256": "be97935f41b421f94ad80765543ab602e23141d934bcd75ca6491526be7d9f09"
+    }
+  }
+}
