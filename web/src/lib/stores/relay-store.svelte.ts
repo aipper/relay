@@ -3,6 +3,8 @@ import {
   type ChatMessage, type ChatMessageApi, type HostInfo,
   type HostToolStatus, type WsEnvelope, type TodoItem,
   type SearchMatch, type OutputMatch,
+  type AuthSessionResponse, type PairStartResponse, type PairCompleteResponse,
+  type PushConfigResponse, type PairingRouteState, type DeepLinkTarget,
 } from "./types";
 import {
   fetchWithTimeout, isRecord, dataString, dataBool, dataAny,
@@ -12,6 +14,8 @@ import {
   uid, compareTsDesc,
   buildProjectGroups,
   connectionIssueFor, connectionIssueLabel, type ConnectionIssue,
+  base64UrlToUint8Array, pushSubscriptionBody, isIosBrowserTab, isStandaloneDisplay,
+  type AppRoute,
 } from "./utils";
 import { reduceToBlocksIncremental, type ReduceCache } from "../blocks/reduce";
 import type { UiBlock } from "../blocks/types";
@@ -29,8 +33,11 @@ class RelayStore {
   customBaseUrl = $state("");
   username = $state("admin");
   password = $state("");
-  token = $state("");
-  keepSignedIn = $state(true);
+  authenticated = $state(false);
+  sessionExpiresAt = $state("");
+  sessionChecked = $state(false);
+  bootstrapBusy = $state(false);
+  runsLoaded = $state(false);
   rememberPassword = $state(false);
   status = $state("disconnected");
   loginBusy = $state(false);
@@ -77,6 +84,19 @@ class RelayStore {
   inputModalOpen = $state(false);
   inputModalText = $state("");
   stopConfirmOpen = $state(false);
+  pairingRoute = $state<PairingRouteState | null>(null);
+  pushConfig = $state<PushConfigResponse | null>(null);
+  pushConfigLoading = $state(false);
+  pushConfigError = $state("");
+  pushSupported = $state(false);
+  pushIosTab = $state(false);
+  pushStandalone = $state(false);
+  pushSubscribed = $state(false);
+  pushBusy = $state(false);
+  pushPermission = $state("default");
+  pushError = $state("");
+  pendingDeepLink = $state<DeepLinkTarget | null>(null);
+  approvalFocusRequest = $state("");
   // WEB-076 invariant: all HTTP 410 handling lives in postRunInput() only.
   deadSessionByRun = $state<Record<string, { reason: "unknown_run" | "stale_run"; hostId: string }>>({});
   staleConfirmOpen = $state(false);
@@ -242,6 +262,9 @@ class RelayStore {
   // Tracked by ID (seq), never by content matching.
   #maxSeqByRun: Record<string, number> = {};
   #backfillInFlightByRun: Record<string, boolean> = {};
+  #pushRegistration: ServiceWorkerRegistration | null = null;
+  #pushServerKey: Uint8Array | null = null;
+  #deepLinkTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     try {
@@ -252,11 +275,10 @@ class RelayStore {
 
       const parsed = this.#loadPersistedAuth();
       if (parsed) {
-        if (typeof parsed.keepSignedIn === "boolean") this.keepSignedIn = parsed.keepSignedIn;
         if (typeof parsed.rememberPassword === "boolean") this.rememberPassword = parsed.rememberPassword;
         if (typeof parsed.username === "string" && parsed.username.trim()) this.username = parsed.username;
-        if (typeof parsed.token === "string" && parsed.token.trim() && this.keepSignedIn) this.token = parsed.token;
         if (typeof parsed.password === "string" && this.rememberPassword) this.password = parsed.password;
+        if ("token" in parsed || "keepSignedIn" in parsed) this.persistAuthPrefs();
       }
 
       const hgc = localStorage.getItem("relay.hostGroupCollapsed.v1");
@@ -305,9 +327,8 @@ class RelayStore {
   persistAuthPrefs() {
     try {
       localStorage.setItem("relay.auth.v1", JSON.stringify({
-        username: this.username.trim(), keepSignedIn: this.keepSignedIn,
+        username: this.username.trim(),
         rememberPassword: this.rememberPassword,
-        ...(this.keepSignedIn && this.token ? { token: this.token } : {}),
         ...(this.rememberPassword && this.password ? { password: this.password } : {}),
       }));
     } catch {}
@@ -326,9 +347,9 @@ class RelayStore {
     if (this.#ws) { try { this.#ws.close(); } catch {} this.#ws = null; }
   }
 
-  #openAppWebSocket(nextToken: string) {
+  #openAppWebSocket() {
     this.status = "connecting";
-    const nextWs = new WebSocket(`${toWsBase(this.apiBaseUrl)}/ws/app?token=${encodeURIComponent(nextToken)}`);
+    const nextWs = new WebSocket(`${toWsBase(this.apiBaseUrl)}/ws/app`);
     this.#ws = nextWs;
     nextWs.onopen = () => {
       if (this.#ws === nextWs) {
@@ -343,9 +364,13 @@ class RelayStore {
     };
     nextWs.onclose = (ev) => {
       if (this.#ws !== nextWs) return;
-      this.status = "disconnected";
       const issue = connectionIssueFor(ev.code, ev.reason);
       this.connectionIssue = issue;
+      if (issue === "auth") {
+        this.#expireSession("登录已过期");
+        return;
+      }
+      this.status = "disconnected";
       if (issue) this.setToast(connectionIssueLabel(issue));
     };
     nextWs.onerror = () => { if (this.#ws === nextWs) this.status = "error"; };
@@ -543,10 +568,11 @@ class RelayStore {
     try {
       this.#resetWsState(); this.status = "checking";
       this.apiBaseUrl = (this.useCustomServer && this.customBaseUrl.trim()) ? this.customBaseUrl.trim() : this.defaultApiBaseUrl;
-      const h = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/health`, {}, 10_000);
+      const base = this.apiBaseUrl.replace(/\/$/, "");
+      const h = await fetchWithTimeout(`${base}/health`, {}, 10_000);
       if (!h.ok) { const b = await h.text().catch(() => ""); throw new Error(`health failed: ${h.status} ${b}`.trim()); }
       this.health = (await h.json()) as Health;
-      const l = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/auth/login`, {
+      const l = await fetchWithTimeout(`${base}/auth/login`, {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ username: this.username, password: this.password }),
       }, 15_000);
@@ -556,42 +582,353 @@ class RelayStore {
         throw new Error(`login failed: ${l.status} ${b} ${hint}`.trim());
       }
       const login = (await l.json()) as LoginResponse;
-      this.token = login.access_token; this.view = "sessions";
+      if (login.expires_at) this.sessionExpiresAt = login.expires_at;
       this.persistServerPrefs(); this.persistAuthPrefs();
-      this.#openAppWebSocket(this.token);
-      void Promise.all([this.refreshHosts(), this.refreshRuns(), this.refreshProjects()]);
+      this.#afterAuth();
     } catch (e) {
       this.lastError = `${e instanceof Error ? e.message : String(e)}\nserver=${this.apiBaseUrl}`.trim();
       this.status = "error";
     } finally { this.loginBusy = false; }
   }
 
-  async resumeFromStoredToken() {
-    if (!this.token) return; this.lastError = "";
-    const savedToken = this.token;
+  async bootstrap() {
+    if (this.bootstrapBusy) return;
+    this.bootstrapBusy = true; this.status = "checking"; this.lastError = "";
     try {
-      this.#resetWsState();
-      const h = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/health`, {}, 10_000);
+      this.apiBaseUrl = (this.useCustomServer && this.customBaseUrl.trim()) ? this.customBaseUrl.trim() : this.defaultApiBaseUrl;
+      const base = this.apiBaseUrl.replace(/\/$/, "");
+      const h = await fetchWithTimeout(`${base}/health`, {}, 10_000);
       if (!h.ok) { const b = await h.text().catch(() => ""); throw new Error(`health failed: ${h.status} ${b}`.trim()); }
-      this.health = (await h.json()) as Health; this.view = "sessions";
-      this.#openAppWebSocket(savedToken);
-      void Promise.all([this.refreshHosts(), this.refreshRuns(), this.refreshProjects()]);
+      this.health = (await h.json()) as Health;
+      const s = await fetchWithTimeout(`${base}/auth/session`, {}, 10_000);
+      if (this.pairingRoute) return;
+      if (s.status === 401) {
+        this.authenticated = false; this.sessionExpiresAt = ""; this.status = "disconnected";
+        return;
+      }
+      if (!s.ok) throw new Error(`session failed: ${s.status}`);
+      const session = (await s.json()) as AuthSessionResponse;
+      if (!session.authenticated) {
+        this.authenticated = false; this.sessionExpiresAt = ""; this.status = "disconnected";
+        return;
+      }
+      if (session.username) this.username = session.username;
+      if (session.expires_at) this.sessionExpiresAt = session.expires_at;
+      this.persistAuthPrefs();
+      this.#afterAuth();
     } catch (e) {
       this.lastError = `${e instanceof Error ? e.message : String(e)}\nserver=${this.apiBaseUrl}`.trim();
       this.status = "error";
+      this.authenticated = false;
+    } finally { this.bootstrapBusy = false; this.sessionChecked = true; }
+  }
+
+  #afterAuth() {
+    this.authenticated = true;
+    this.sessionChecked = true;
+    this.status = "connecting";
+    this.connectionIssue = null;
+    this.lastError = "";
+    this.view = "sessions";
+    this.#openAppWebSocket();
+    void this.initPush().then(() => this.bootstrapPushSubscription());
+    void Promise.all([this.refreshHosts(), this.refreshRuns(), this.refreshProjects()])
+      .then(() => { void this.applyPendingDeepLink(); });
+  }
+
+  #expireSession(message = "登录已过期") {
+    this.setToast(message);
+    this.lastError = message;
+    this.disconnect(true);
+  }
+
+  initPushEnvironment() {
+    if (typeof window === "undefined") return;
+    const nav = window.navigator as Navigator & { platform?: string };
+    this.pushStandalone = isStandaloneDisplay();
+    this.pushSupported =
+      typeof navigator !== "undefined" &&
+      "serviceWorker" in navigator &&
+      "PushManager" in window &&
+      "Notification" in window;
+    this.pushIosTab = isIosBrowserTab(
+      nav.userAgent || "",
+      this.pushStandalone,
+      nav.maxTouchPoints || 0,
+      nav.platform || "",
+    );
+    if (typeof Notification !== "undefined") this.pushPermission = Notification.permission;
+  }
+
+  async initPush() {
+    this.initPushEnvironment();
+    await this.loadPushConfig();
+  }
+
+  async loadPushConfig() {
+    if (this.pushConfigLoading) return;
+    this.pushConfigLoading = true; this.pushConfigError = "";
+    try {
+      const base = this.apiBaseUrl.replace(/\/$/, "");
+      const r = await fetchWithTimeout(`${base}/push/config`, {}, 10_000);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const cfg = (await r.json()) as PushConfigResponse;
+      this.pushConfig = cfg;
+      this.#pushServerKey = cfg.enabled && cfg.public_key ? base64UrlToUint8Array(cfg.public_key) : null;
+      if (this.pushSupported && cfg.enabled && !this.#pushRegistration) {
+        this.#pushRegistration = await this.#resolvePushRegistration();
+      }
+    } catch (e) {
+      this.pushConfigError = e instanceof Error ? e.message : String(e);
+    } finally {
+      this.pushConfigLoading = false;
     }
   }
 
-  disconnect() {
+  async #resolvePushRegistration(): Promise<ServiceWorkerRegistration | null> {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
+    try {
+      const existing = await navigator.serviceWorker.getRegistration();
+      if (existing) return existing;
+      const ready = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
+      return ready as ServiceWorkerRegistration | null;
+    } catch {
+      return null;
+    }
+  }
+
+  async bootstrapPushSubscription() {
+    if (!this.authenticated || !this.pushSupported || !this.pushConfig?.enabled) return;
+    const reg = this.#pushRegistration ?? await this.#resolvePushRegistration();
+    if (!reg) return;
+    this.#pushRegistration = reg;
+    if (typeof Notification !== "undefined") this.pushPermission = Notification.permission;
+    try {
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        this.pushSubscribed = true;
+        await this.#postPushSubscription(sub, true);
+      } else {
+        this.pushSubscribed = false;
+      }
+    } catch (e) {
+      if (this.authenticated) this.pushError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  async #postPushSubscription(sub: PushSubscription, silent = false) {
+    const base = this.apiBaseUrl.replace(/\/$/, "");
+    const body = pushSubscriptionBody(sub as unknown as { toJSON?: () => any; endpoint?: string; keys?: any });
+    if (!body.endpoint) throw new Error("无效的推送订阅");
+    const r = await fetchWithTimeout(`${base}/push/subscribe`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }, 15_000);
+    if (r.status === 401) {
+      this.#expireSession();
+      throw new Error("登录已过期");
+    }
+    if (!r.ok) {
+      if (!silent) this.pushError = `订阅失败（${r.status}）`;
+      throw new Error(`订阅失败（${r.status}）`);
+    }
+    this.pushSubscribed = true;
+    this.pushError = "";
+  }
+
+  async subscribePush(): Promise<boolean> {
+    this.initPushEnvironment();
+    if (!this.pushSupported) { this.pushError = "当前浏览器不支持 Web Push"; return false; }
+    if (!this.pushConfig) { this.pushError = "推送配置未就绪，请稍后重试"; return false; }
+    if (!this.pushConfig.enabled) { this.pushError = "服务端未启用推送"; return false; }
+    if (this.pushIosTab) { this.pushError = "请先添加到主屏幕后开启通知"; return false; }
+    if (typeof Notification !== "undefined" && Notification.permission === "denied") {
+      this.pushError = "通知权限被拒绝，请在系统设置中开启";
+      return false;
+    }
+    if (this.pushBusy) return false;
+    const reg = this.#pushRegistration;
+    const key = this.#pushServerKey;
+    if (!reg || !key) { this.pushError = "推送尚未准备好，请稍后重试"; return false; }
+    let subscribePromise: Promise<PushSubscription>;
+    try {
+      // Synchronous inside the user gesture: no awaits before pushManager.subscribe.
+      subscribePromise = reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: key as unknown as BufferSource,
+      });
+    } catch (e) {
+      this.pushError = e instanceof Error ? e.message : String(e);
+      return false;
+    }
+    this.pushBusy = true; this.pushError = "";
+    try {
+      const sub = await subscribePromise;
+      await this.#postPushSubscription(sub);
+      if (typeof Notification !== "undefined") this.pushPermission = Notification.permission;
+      return true;
+    } catch (e) {
+      this.pushError = e instanceof Error ? e.message : String(e);
+      return false;
+    } finally {
+      this.pushBusy = false;
+    }
+  }
+
+  async unsubscribePush(): Promise<boolean> {
+    const reg = this.#pushRegistration;
+    if (!reg) { this.pushError = "推送尚未准备好，请稍后重试"; return false; }
+    if (this.pushBusy) return false;
+    this.pushBusy = true; this.pushError = "";
+    try {
+      const sub = await reg.pushManager.getSubscription();
+      const endpoint = sub?.endpoint ?? "";
+      if (sub) await sub.unsubscribe();
+      if (endpoint) {
+        const base = this.apiBaseUrl.replace(/\/$/, "");
+        const r = await fetchWithTimeout(`${base}/push/unsubscribe`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ endpoint }),
+        }, 15_000);
+        if (r.status === 401) { this.#expireSession(); return false; }
+        if (!r.ok) throw new Error(`取消订阅失败（${r.status}）`);
+      }
+      this.pushSubscribed = false;
+      return true;
+    } catch (e) {
+      this.pushError = e instanceof Error ? e.message : String(e);
+      return false;
+    } finally {
+      this.pushBusy = false;
+    }
+  }
+
+  async startPairing(): Promise<PairStartResponse> {
+    const base = this.apiBaseUrl.replace(/\/$/, "");
+    const r = await fetchWithTimeout(`${base}/pair/start`, { method: "POST" }, 15_000);
+    if (r.status === 401) {
+      this.#expireSession();
+      throw new Error("请先登录");
+    }
+    if (!r.ok) throw new Error(`生成配对码失败（${r.status}）`);
+    return (await r.json()) as PairStartResponse;
+  }
+
+  async completePairing(code: string) {
+    this.pairingRoute = { code, status: "loading" };
+    this.useCustomServer = false; this.customBaseUrl = "";
+    this.apiBaseUrl = this.defaultApiBaseUrl;
+    this.persistServerPrefs();
+    const base = this.apiBaseUrl.replace(/\/$/, "");
+    try {
+      const r = await fetchWithTimeout(`${base}/pair/complete`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code }),
+      }, 15_000);
+      if (!r.ok) {
+        const message = r.status === 429 ? "尝试次数过多，请稍后再试" : "配对码无效或已过期";
+        throw new Error(message);
+      }
+      const result = (await r.json()) as PairCompleteResponse;
+      if (result.username) this.username = result.username;
+      if (result.expires_at) this.sessionExpiresAt = result.expires_at;
+      this.persistAuthPrefs();
+      this.pairingRoute = { code, status: "success" };
+      this.#afterAuth();
+      setTimeout(() => {
+        if (this.pairingRoute?.code === code && this.pairingRoute.status === "success") this.pairingRoute = null;
+      }, 350);
+    } catch (e) {
+      this.pairingRoute = { code, status: "error", error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  clearPairingRoute() { this.pairingRoute = null; }
+
+  handleRoute(route: AppRoute) {
+    if (route.name === "pair") { void this.completePairing(route.code); return; }
+    if (route.name === "run") {
+      this.pendingDeepLink = { runId: route.runId, focus: route.focus, req: route.req, seq: route.seq };
+      void this.applyPendingDeepLink();
+    }
+  }
+
+  async applyPendingDeepLink() {
+    const target = this.pendingDeepLink;
+    if (!target || !this.authenticated || !this.runsLoaded) return;
+    this.pendingDeepLink = null;
+    if (!this.runs.some((r) => r.id === target.runId)) {
+      this.selectedRunId = "";
+      this.setToast("会话不存在或已结束");
+      this.#clearDeepLinkHash();
+      return;
+    }
+    await this.selectSession(target.runId);
+    this.#clearDeepLinkHash();
+    if (target.focus === "approval") {
+      this.approvalFocusRequest = target.req || "*";
+      this.approvalModalShowArgs = true;
+      if (this.#deepLinkTimer) clearTimeout(this.#deepLinkTimer);
+      this.#deepLinkTimer = setTimeout(() => {
+        const req = this.approvalFocusRequest;
+        if (!req) return;
+        const awaiting = this.selectedAwaiting;
+        const matched = Boolean(awaiting && (req === "*" || awaiting.request_id === req));
+        if (!matched) {
+          this.approvalFocusRequest = "";
+          this.selectedRunId = "";
+          this.setToast("待审批不存在或已处理");
+        }
+      }, 2000);
+    } else if (target.focus === "input") {
+      if (this.selectedAwaiting) {
+        this.inputModalOpen = true;
+        this.inputModalText = "";
+      }
+    }
+  }
+
+  #clearDeepLinkHash() {
+    try {
+      if (typeof window !== "undefined" && window.location.hash.startsWith("#/r/")) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+    } catch {}
+  }
+
+  async logout() {
+    try {
+      const base = this.apiBaseUrl.replace(/\/$/, "");
+      await fetchWithTimeout(`${base}/auth/logout`, { method: "POST" }, 8_000);
+    } catch {}
+    this.disconnect(false);
+  }
+
+  disconnect(preserveDeepLink = false) {
     if (this.#ws) { this.#ws.close(); this.#ws = null; }
-    this.token = ""; this.status = "disconnected"; this.connectionIssue = null; this.persistAuthPrefs();
+    this.authenticated = false; this.sessionChecked = true;
+    this.status = "disconnected"; this.connectionIssue = null; this.sessionExpiresAt = "";
+    this.approvalModalOpen = false; this.inputModalOpen = false; this.stopConfirmOpen = false;
+    this.approvalFocusRequest = "";
+    if (!preserveDeepLink) {
+      this.pendingDeepLink = null;
+      if (this.#deepLinkTimer) { clearTimeout(this.#deepLinkTimer); this.#deepLinkTimer = null; }
+    }
+    this.persistAuthPrefs();
   }
 
   async refreshHosts() {
-    if (!this.token) return;
+    if (!this.authenticated) return;
     try {
-      const r = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/hosts`, { headers: { Authorization: `Bearer ${this.token}` } }, 20_000);
-      if (r.status === 401) { this.setToast("登录已过期"); this.disconnect(); return; }
+      const base = this.apiBaseUrl.replace(/\/$/, "");
+      const r = await fetchWithTimeout(`${base}/hosts`, {}, 20_000);
+      if (r.status === 401) { this.#expireSession(); return; }
       if (r.ok) {
         this.hosts = (await r.json()) as HostInfo[];
         const onlineIds = new Set(this.hosts.filter((h) => h.online).map((h) => h.id));
@@ -606,26 +943,29 @@ class RelayStore {
   }
 
   async refreshRuns() {
-    if (!this.token) return;
+    if (!this.authenticated) return;
     try {
-      const r = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/sessions/recent?limit=${DEFAULT_SESSION_LIMIT}`, { headers: { Authorization: `Bearer ${this.token}` } }, 20_000);
-      if (r.status === 401) { this.setToast("登录已过期"); this.disconnect(); return; }
+      const base = this.apiBaseUrl.replace(/\/$/, "");
+      const r = await fetchWithTimeout(`${base}/sessions/recent?limit=${DEFAULT_SESSION_LIMIT}`, {}, 20_000);
+      if (r.status === 401) { this.#expireSession(); return; }
       if (r.ok) {
         this.runs = (await r.json()) as RunRow[];
+        this.runsLoaded = true;
         if (this.selectedRunId && !this.runs.some((x) => x.id === this.selectedRunId)) this.selectedRunId = "";
+        if (this.pendingDeepLink) void this.applyPendingDeepLink();
       }
     } catch (e) { console.warn("refreshRuns failed", e); }
   }
 
   async refreshProjects() {
-    if (!this.token || this.#projectsRefreshInFlight) return;
+    if (!this.authenticated || this.#projectsRefreshInFlight) return;
     this.#projectsRefreshInFlight = true;
     this.projectsLoading = true;
     this.projectsError = "";
     try {
       const base = this.apiBaseUrl.replace(/\/$/, "");
-      const r = await fetchWithTimeout(`${base}/projects?include_archived=true&limit=500`, { headers: { Authorization: `Bearer ${this.token}` } }, 20_000);
-      if (r.status === 401) { this.setToast("登录已过期"); this.disconnect(); return; }
+      const r = await fetchWithTimeout(`${base}/projects?include_archived=true&limit=500`, {}, 20_000);
+      if (r.status === 401) { this.#expireSession(); return; }
       if (!r.ok) throw new Error(`projects failed: ${r.status}`);
       const raw = (await r.json()) as unknown;
       if (!Array.isArray(raw)) throw new Error("bad projects response");
@@ -807,10 +1147,10 @@ class RelayStore {
   }
 
   async loadMessages(runId: string) {
-    if (!this.token) return;
+    if (!this.authenticated) return;
     try {
-      const r = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/sessions/${encodeURIComponent(runId)}/messages?limit=${MESSAGE_PAGE_SIZE}`, { headers: { Authorization: `Bearer ${this.token}` } }, 20_000);
-      if (r.status === 401) { this.disconnect(); return; }
+      const r = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/sessions/${encodeURIComponent(runId)}/messages?limit=${MESSAGE_PAGE_SIZE}`, {}, 20_000);
+      if (r.status === 401) { this.#expireSession(); return; }
       if (!r.ok) return;
       const msgs = (await r.json()) as ChatMessageApi[];
       const mapped = msgs.map((m) => this.#chatMessageFromApi(m));
@@ -826,7 +1166,7 @@ class RelayStore {
   }
 
   async loadEarlierMessages(runId: string): Promise<boolean> {
-    if (!runId || !this.token || this.loadingEarlierByRun[runId]) return false;
+    if (!runId || !this.authenticated || this.loadingEarlierByRun[runId]) return false;
     const existing = this.messagesByRun[runId] ?? [];
     const apiIds = existing
       .map((m) => m.api_id)
@@ -837,10 +1177,10 @@ class RelayStore {
     try {
       const r = await fetchWithTimeout(
         `${this.apiBaseUrl.replace(/\/$/, "")}/sessions/${encodeURIComponent(runId)}/messages?limit=${MESSAGE_PAGE_SIZE}&before_id=${beforeId}`,
-        { headers: { Authorization: `Bearer ${this.token}` } },
+        {},
         20_000,
       );
-      if (r.status === 401) { this.disconnect(); return false; }
+      if (r.status === 401) { this.#expireSession(); return false; }
       if (!r.ok) return false;
       const rows = (await r.json()) as ChatMessageApi[];
       if (!Array.isArray(rows) || rows.length === 0) {
@@ -867,7 +1207,7 @@ class RelayStore {
   }
 
   async backfillAfterReconnect(runId: string) {
-    if (!runId || !this.token) return;
+    if (!runId || !this.authenticated) return;
     if (this.#backfillInFlightByRun[runId]) return;
     const highest = this.#maxSeqByRun[runId];
     if (highest === undefined) return;
@@ -875,8 +1215,8 @@ class RelayStore {
     try {
       const r = await fetchWithTimeout(
         `${this.apiBaseUrl.replace(/\/$/, "")}/sessions/${encodeURIComponent(runId)}/messages?limit=200&after_seq=${highest}`,
-        { headers: { Authorization: `Bearer ${this.token}` } }, 20_000);
-      if (r.status === 401) { this.disconnect(); return; }
+        {}, 20_000);
+      if (r.status === 401) { this.#expireSession(); return; }
       if (!r.ok) return;
       const msgs = (await r.json()) as ChatMessageApi[];
       if (!Array.isArray(msgs) || msgs.length === 0) return;
@@ -910,6 +1250,19 @@ class RelayStore {
     if (hostId) void this.ensureStartHostTools(hostId);
     if (!this.messagesByRun[runId]) await this.loadMessages(runId);
     this.#hydrateAwaitingFromMessages(runId);
+    const runRow = this.runs.find((r) => r.id === runId);
+    if (runRow && !this.awaitingByRun[runId] && (runRow.status === "awaiting_approval" || runRow.status === "awaiting_input") && runRow.pending_request_id) {
+      this.awaitingByRun = {
+        ...this.awaitingByRun,
+        [runId]: {
+          reason: runRow.pending_reason ?? undefined,
+          prompt: runRow.pending_prompt ?? undefined,
+          request_id: runRow.pending_request_id,
+          op_tool: runRow.pending_op_tool ?? undefined,
+          op_args_summary: runRow.pending_op_args_summary ?? undefined,
+        },
+      };
+    }
   }
 
   #hydrateAwaitingFromMessages(runId: string) {
@@ -971,13 +1324,13 @@ class RelayStore {
   }
 
   async postRunInput(runId: string, text: string): Promise<boolean> {
-    if (!runId || !this.token) return false;
+    if (!runId || !this.authenticated) return false;
     const url = `${this.apiBaseUrl.replace(/\/$/, "")}/runs/${encodeURIComponent(runId)}/input`;
     let resp: Response;
     try {
       resp = await fetchWithTimeout(url, {
         method: "POST",
-        headers: { "content-type": "application/json", Authorization: `Bearer ${this.token}` },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ input_id: uid(), actor: "web", text: text.replace(/\r\n/g, "\r").replace(/\n/g, "\r") }),
       }, 20_000);
     } catch {
@@ -995,8 +1348,7 @@ class RelayStore {
       return false;
     }
     if (resp.status === 401) {
-      this.setToast("登录已过期");
-      this.disconnect();
+      this.#expireSession();
       return false;
     }
     if (!resp.ok) {
@@ -1115,7 +1467,7 @@ class RelayStore {
 
   async ensureStartHostTools(hostId: string, force = false) {
     const normalized = hostId.trim();
-    if (!normalized || !this.token || this.status !== "connected") return;
+    if (!normalized || !this.authenticated || this.status !== "connected") return;
     if (!force && normalized in this.startHostToolsById) return;
     this.startHostToolsLoadingById = { ...this.startHostToolsLoadingById, [normalized]: true };
     try {
@@ -1306,10 +1658,10 @@ class RelayStore {
     } catch (e: any) { this.hostDiagError = e.message; }
   }
   async fetchServerLogs() {
-    this.serverLogsError = ""; if (!this.token) return;
+    this.serverLogsError = ""; if (!this.authenticated) return;
     try {
-      const r = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/server/logs/tail?lines=200&max_bytes=200000`, { headers: { Authorization: `Bearer ${this.token}` } }, 20_000);
-      if (r.status === 401) { this.disconnect(); return; }
+      const r = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/server/logs/tail?lines=200&max_bytes=200000`, {}, 20_000);
+      if (r.status === 401) { this.#expireSession(); return; }
       if (!r.ok) throw new Error(`server.logs.tail failed: ${r.status}`);
       const p = JSON.parse(await r.text());
       this.serverLogsPath = typeof p.path === "string" ? p.path : "";

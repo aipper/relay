@@ -65,7 +65,76 @@ Open the PWA:
 PWA login notes:
 - By default, the PWA connects to the same origin (the current page), so you don't need to enter a Server URL.
 - Only use a custom Server URL when the PWA and `relay-server` are on different origins (e.g. local dev).
-- If you access the PWA over plain HTTP (non-localhost), the password is sent without transport encryption; prefer HTTPS.
+- HTTPS is a hard prerequisite for mobile PWA pairing and Web Push: plain HTTP (non-localhost) sends passwords unencrypted and browsers disable service workers/push. Put `relay-server` behind Caddy or `tailscale serve` and set `PUBLIC_BASE_URL=https://<your-domain>` (see P4 section below).
+
+## HTTPS, pairing, and Web Push (P4 / SRV-003)
+
+HTTPS is required for installing the PWA and for Web Push (iOS installs Web Push only in a Home Screen web app on iOS/iPadOS 16.4+, with Declarative Web Push on 18.4+). `relay-server` still listens on plain HTTP inside the Docker network; terminate TLS at Caddy or Tailscale.
+
+### Caddy reverse proxy
+
+Point `relay.example.com` at the VPS (`A/AAAA`), let Caddy own 80/443, and proxy to the server container/port. Example `Caddyfile`:
+
+```caddyfile
+relay.example.com {
+  reverse_proxy 127.0.0.1:8787
+}
+```
+
+If the container joins a shared Caddy Docker network, use its container name (`reverse_proxy relay-server:8787`) instead. Real client IP rate limiting behind a proxy is noted below.
+
+### Tailscale HTTPS
+
+On the VPS with Tailscale installed:
+
+```sh
+sudo tailscale serve --bg https / http://127.0.0.1:8787
+tailscale serve status
+```
+
+Use the resulting `https://<machine>.<tailnet>.ts.net` URL as the PWA origin.
+
+### Configure VAPID and public base URL
+
+1) Generate a VAPID private key (32-byte P-256 scalar, base64url) and add it to `docker/server.env` (never commit real keys):
+
+```sh
+VAPID_PRIVATE_KEY="$(bash scripts/gen-vapid.sh)"
+```
+
+Add to `docker/server.env`:
+- `PUBLIC_BASE_URL=https://relay.example.com` (no trailing slash; required for push and absolute pairing links)
+- `VAPID_PRIVATE_KEY=<output of scripts/gen-vapid.sh>`
+- optional `VAPID_SUBJECT=mailto:you@example.com` (default `mailto:admin@localhost`)
+- Proxy: `relay_server` reads `X-Forwarded-Proto` only for pairing URLs/cookie Secure flag when `PUBLIC_BASE_URL` is unset; set `PUBLIC_BASE_URL` explicitly in production. Web Push is disabled (`GET /push/config` → `enabled:false`) when `VAPID_PRIVATE_KEY` or `PUBLIC_BASE_URL` is missing; `sad-web-push` derives the public key at startup, so no public key env is needed.
+
+Restart after changing env:
+
+```sh
+docker compose up -d --build
+curl -s https://relay.example.com/push/config
+```
+
+Expected: `{"enabled":true,"public_key":"...","subject":"mailto:..."}` (public key only; private key never returned or logged).
+
+### Pair a phone and test push
+
+1. Open `https://relay.example.com/` on desktop, log in, go to **设置 → 配对移动设备**, click **生成配对码** and scan the QR (or copy the link `https://relay.example.com/#/pair?code=...`). The link embeds the server origin and works for 5 minutes / one use.
+2. On iPhone Safari open the link, pair (or add the PWA to Home Screen first), then **设置 → 通知推送** → enable notifications while installed. On Android/Chrome use the same button.
+3. Trigger an approval (`run.permission_requested`) and confirm the notification opens `/#/r/<run_id>?focus=approval&req=<request_id>` pre-filled. A stale/resolved approval should not notify; deleting a subscription server-side on 404/410 is automatic.
+
+### Optional zero-code ntfy shortcut
+
+For a quick path check before enabling Web Push, run your own ntfy topic and POST a notification from a terminal/automation hook (`curl -d "relay: approval needed" https://ntfy.example.com/relay-test`). This is an optional diagnostic only, not integrated into relay-server and not part of acceptance. Do not send raw prompts/tokens in notification bodies.
+
+### Operational notes
+
+- Pairing codes are one-time, hashed in DB, expire after 5 minutes and are rate limited at `/pair/complete`.
+- Browser sessions are HttpOnly `relay_session` cookies (30 days); logging out revokes the session and deletes its push subscriptions. The browser no longer stores JWT tokens in localStorage or in WS URLs; CLI/API keep Bearer tokens.
+- Push logs are aggregate counters only; endpoints, keys, message titles/bodies, pairing codes and tokens are never logged.
+- When running behind Caddy/Tailscale, TCP peer addresses are the proxy; the pre-auth per-source limiter currently keys on the peer address. Keep Caddy/Tailscale trusted and plan proxy-IP header trust separately if multiple public clients need independent limits.
+- `GET /push/config` is public because the manifest/Service Worker needs the VAPID public key; only send subscription metadata over HTTPS.
+- Real-device iPhone verification is a manual walkthrough (install PWA → pair → enable push → approve via notification). Automated tests cover protocol/SW/pairing/deep-link contracts locally.
 
 ## Client machine (hostd + relay CLI)
 

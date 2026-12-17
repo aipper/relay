@@ -104,7 +104,7 @@
         bind:hostLogsLines={relay.hostLogsLines}
         bind:hostLogsMaxBytes={relay.hostLogsMaxBytes}
         status={relay.status}
-        token={relay.token}
+        authenticated={relay.authenticated}
         onRefreshHosts={() => relay.refreshHosts()}
         onFetchHostInfo={() => relay.fetchHostInfo()}
         onFetchHostDoctor={() => relay.fetchHostDoctor()}
@@ -125,7 +125,6 @@
         <TaskBoard
           selectedRunId={relay.selectedRunId}
           runGroups={relay.runGroups}
-          {token}
           apiBaseUrl={relay.apiBaseUrl}
           formatRelativeTime={relay.formatRelativeTime}
           statusLabel={relay.statusLabel}
@@ -134,7 +133,7 @@
         />
       {:else}
         <SessionList
-          token={relay.token}
+          authenticated={relay.authenticated}
           selectedRunId={relay.selectedRunId}
           bind:sessionSearch={relay.sessionSearch}
           apiBaseUrl={relay.apiBaseUrl}
@@ -190,7 +189,7 @@
             selectedRun={relay.selectedRun}
             selectedRunId={relay.selectedRunId}
             isMobile={relay.isMobile}
-            token={relay.token}
+            authenticated={relay.authenticated}
             status={relay.status}
             sessionDetailTab={relay.sessionDetailTab}
             statusLabel={relay.statusLabel}
@@ -263,7 +262,7 @@
             onResumeOutputAutoScroll={() => relay.resumeOutputAutoScroll()}
             onOutputScroll={() => relay.handleOutputScroll()}
             onSearchKeydown={(e: KeyboardEvent) => relay.handleOutputSearchKeydown(e)}
-            onResumeFromStoredToken={() => relay.resumeFromStoredToken()}
+            onResumeSession={() => relay.bootstrap()}
             onRefreshSelectedSession={() => relay.refreshSelectedSession()}
             deadInfo={relay.selectedDeadInfo}
             deadText={relay.selectedDeadInfo ? relay.deadReasonText(relay.selectedDeadInfo.reason) : ""}

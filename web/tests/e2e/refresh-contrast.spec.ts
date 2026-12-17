@@ -37,6 +37,8 @@ async function openState(page: import("@playwright/test").Page, state: string, t
       target?.click();
     });
     await expect(page.locator(".page-title")).toHaveText("设置");
+    await page.getByRole("button", { name: "生成配对码" }).click();
+    await expect(page.getByTestId("pair-qr")).toBeVisible();
   }
 }
 

@@ -44,12 +44,13 @@ Rules:
 
 ## WebSocket Endpoints (MVP)
 
-- App/PWA: `GET /ws/app?token=<access_token>`
+- App/PWA (browser): `GET /ws/app` authenticated by the HttpOnly `relay_session` cookie (P4; no token in URL)
+- App/CLI (compat): `GET /ws/app?token=<access_token>` or `Authorization: Bearer <access_token>` (P2/P4)
 - Host daemon: `GET /ws/host?host_id=<id>&host_token=<token>`
 
 Notes:
 
-- Browsers cannot set custom WS headers; the app uses query params for auth in MVP.
+- Browsers/PWA use the HttpOnly Cookie (`relay_session`) for `/ws/app` and HTTP APIs; they must not put tokens in URL query or localStorage. CLI/API compatibility keeps `Authorization: Bearer` (and `/ws/app?token=`).
 - The host connection is outbound from `hostd` to `server` (works behind NAT).
 - Host authentication uses **TOFU (Trust On First Use)**:
   - On first successful connection for a given `host_id`, the server stores `sha256(host_token)` in the DB.
@@ -140,8 +141,17 @@ The server applies payload budgets before persistence/broadcast; `hostd` applies
 
 ## HTTP Endpoints (MVP)
 
-- `POST /auth/login` → `{ "access_token": "..." }`
-- `POST /runs/:run_id/input` (Bearer auth) → forwards `run.send_input` to the owning host
+All HTTP endpoints except `/health`, `/auth/login`, `/pair/complete`, `/push/config` require authentication: either `Authorization: Bearer <JWT>` (CLI/API) or the browser HttpOnly `relay_session` cookie (P4). In per-endpoint descriptions below "(Bearer auth)" means either accepted credential.
+
+- `POST /auth/login` → `{ "access_token": "...", "expires_at": "..." }` and sets the 30-day HttpOnly `relay_session` cookie (single-admin password login; JWT remains for CLI/API)
+- `GET /auth/session` (cookie or Bearer) → `{ "authenticated": true, "username": "admin", "expires_at": "..." }` or `401`
+- `POST /auth/logout` (cookie or Bearer) → revokes the current app session (when cookie-backed), deletes its push subscriptions, clears the cookie, returns `204`
+- `POST /pair/start` (cookie or Bearer) → creates a one-time pairing code (see P4 section) and returns `{code, url, qr_svg, expires_at}`
+- `POST /pair/complete` (no auth; per-source rate limited) → `{code}` exchanges a one-time code for a 30-day `relay_session` cookie; returns `{username, expires_at}` or `401`
+- `GET /push/config` (public) → `{enabled, public_key, subject}` (no secrets)
+- `POST /push/subscribe` (cookie session) → upserts a push subscription bound to the current app session
+- `POST /push/unsubscribe` (cookie session) → deletes the endpoint for the current session
+- `POST /runs/:run_id/input` → forwards `run.send_input` to the owning host
 - `GET /ws/app` and `GET /ws/host` share the pre-auth per-source rate limit (HTTP `429 Too Many Requests` before auth/DB).
 - `GET /hosts` returns additive optional `protocol_version` and `capabilities` fields from the host's accepted `host.hello`.
 
@@ -629,6 +639,93 @@ Behavior:
 - `/ws/host` TOFU accepts the current hash or the previous hash only while `UTC now < grace_until`; at `now >= grace_until` the previous hash is rejected and the expired previous slot is cleared (`token_hash_prev=NULL, grace_until=NULL`) without affecting the current hash.
 
 Response `result` contains `{ "host_id": "...", "rotated_at": "...", "grace_until": "..." }`; neither token nor hashes are returned.
+
+## Mobile pairing, cookie sessions & Web Push (P4 / SRV-003)
+
+Roadmap P4 adds mobile access while keeping the single-admin model. `/auth/login` + JWT remain for CLI/API; browsers use a 30-day HttpOnly Cookie app session created by password login or a one-time pairing code. Pairing is the convenience path to associate a phone PWA with this relay server: the QR/link embeds the server origin and `/#/pair?code=<code>`.
+
+### Limits (single source: `protocol/src/limits.rs`)
+
+| Limit | Value | Enforcement |
+|---|---|---|
+| Pairing code TTL | 300 s (5 min) | `POST /pair/complete` rejects expired/unused-checked codes; one-time only |
+| App session TTL | 2,592,000 s (30 days) | Cookie `Max-Age=2592000`; expired/revoked sessions rejected with 401/4401 |
+| Push declarative payload | ≤ 4096 B JSON (AES128GCM plaintext ≤3993 B) | Server payload builder caps body; `sad-web-push` enforces AES128GCM payload limit; encrypted HTTP body ≤4096 B |
+| Push coalesce window | 1000 ms per run | `PushService` merges multiple triggers for the same run before sending |
+| Push stale TTL | 900 s (15 min) | Waiting-type trigger is dropped unless run still awaiting the matching request and event age ≤15 min |
+| Push send timeout | 10 s | `sad-web-push` hyper-rustls client timeout; failures counted, never block sockets |
+| Push trigger queue | 256 | Bounded in-memory trigger queue; when full the oldest pending trigger is dropped and `queue_dropped` increments |
+
+### Tables (server-side SQLite, additive)
+
+- `app_sessions(id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, last_seen_at TEXT, revoked_at TEXT)`: `token_hash = sha256(cookie_value)`; cookie value is 32 random bytes base64url (43 chars). Never store/log plaintext token.
+- `pairing_codes(code_hash TEXT PRIMARY KEY, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT)`: `code_hash = sha256(code)`; code is 32 random bytes base64url; single-use via transactional `used_at` update.
+- `push_subscriptions(id TEXT PRIMARY KEY, app_session_id TEXT NOT NULL, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL, last_success_at TEXT)`: bound to the app session; logout/revocation/expiry removes its subscriptions. `endpoint` must be https (explicit test-only allow-insecure switch otherwise), keys non-empty and bounded lengths.
+
+### Cookie and auth semantics
+
+- Cookie name `relay_session`, attributes `Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`; add `Secure` when the request is HTTPS (direct or via `X-Forwarded-Proto: https`).
+- `POST /auth/login` sets a fresh app session cookie AND returns `{access_token}` for CLI/API; username/password rules unchanged (single admin).
+- `POST /pair/start` requires authenticated cookie or Bearer. Creates a pairing code, returns `{code, url, qr_svg, expires_at}` where `url = <PUBLIC_BASE_URL>/#/pair?code=<code>` (fallback origin from request `Host`/`X-Forwarded-Proto` when unset), and `qr_svg` is server-generated SVG (`qrcode` crate). Code is never logged.
+- `POST /pair/complete {code}` has no auth but shares the per-source pre-auth limiter. On success (unused and `now < expires_at`) it marks `used_at`, inserts an `app_session` expiring in 30 days, sets `relay_session`, returns `{username, expires_at}`. Invalid/expired/replayed codes return `401`.
+- `GET /auth/session` returns `{authenticated:true, username, expires_at}` for valid Bearer or cookie auth; expired/revoked/missing returns `401`.
+- `POST /auth/logout` revokes the cookie session (`revoked_at`), deletes its push subscriptions, clears cookie (`Max-Age=0`). Without a cookie session it is a no-op success.
+- `/ws/app` accepts either Bearer (query `?token=` or `Authorization: Bearer`, CLI compat) or the Cookie. Expired/revoked credential closes `4401` (`auth_expired`/`auth_failed`). Browser PWA omits `token` from the WS URL.
+- `/auth/login`, `/auth/session`, `/auth/logout`, `/pair/*` never log passwords, cookies, pairing codes, or raw credentials.
+
+### Web Push config & credentials
+
+- Env: `VAPID_PRIVATE_KEY` = 32-byte P-256 private scalar in unpadded base64url (43 chars, e.g. from `scripts/gen-vapid.sh`); `VAPID_SUBJECT` = contact subject (default `mailto:admin@localhost`); `PUBLIC_BASE_URL` = canonical HTTPS origin (no trailing slash) used for absolute push `navigate` URLs and pairing links.
+- Server derives the 65-byte uncompressed public key from `VAPID_PRIVATE_KEY` at startup using `sad-web-push` (`PartialVapidSignatureBuilder::get_public_key`); no separate public-key env to drift. Push is disabled (`GET /push/config` → `enabled:false`, `public_key:null`) when private key is missing/invalid or `PUBLIC_BASE_URL` is missing; a single warning line is logged without secrets. Production requires HTTPS and these values.
+- `GET /push/config` returns `{ "enabled": true, "public_key": "<base64url 65B>", "subject": "mailto:..." }` (no auth; contains no secret).
+- `POST /push/subscribe` body mirrors browser `PushSubscription.toJSON()`: `{ "endpoint": "https://...", "keys": { "p256dh": "...", "auth": "..." } }`; server validates lengths/formats, upserts by unique endpoint and binds it to the current `app_session_id` (cookie session required; Bearer-only API call returns 401).
+- `POST /push/unsubscribe` body `{ "endpoint": "https://..." }`; deletes only when endpoint belongs to the current cookie session.
+- Push endpoints returning HTTP 404 / `EndpointNotFound` or 410 / `EndpointNotValid` cause the server to delete that subscription; successful sends update `last_success_at`.
+
+### Triggers, coalescing, payload
+
+Only three host→server event types trigger push:
+
+1. `run.permission_requested` (approval needed)
+2. `run.awaiting_input`
+3. `run.exited` with `data.exit_code != 0` (failure/ended non-zero; exit 0 never pushes)
+
+Server handling:
+
+- Host events are observed after persistence/broadcast bookkeeping; PushService enqueues with a bounded queue and coalesces per `run_id` for 1 s. If the queue is full, the oldest pending trigger is dropped and aggregate `queue_dropped` is incremented.
+- Before sending, the worker re-checks the DB: for permission/input triggers the run must still be `awaiting_approval`/`awaiting_input`, its `pending_request_id` must match the trigger's `request_id`, and the trigger age must be ≤15 min; otherwise it counts `skipped_stale` and sends nothing. A resolved/obsolete approval is never pushed. Non-zero `run.exited` sends once.
+- Network sends run in the PushService background worker with bounded timeouts; they never block `/ws/host` or `/ws/app` loops.
+
+Payload (Declarative Web Push JSON shared by iOS declarative and SW fallback; ≤4096 B):
+
+```json
+{
+  "web_push": 8030,
+  "notification": {
+    "title": "需要审批",
+    "body": "fs.write 请求审批",
+    "navigate": "https://relay.example.com/#/r/run-...?focus=approval&req=req-...",
+    "app_badge": 1,
+    "tag": "relay-run-<run_id>",
+    "data": { "run_id": "run-...", "kind": "permission_requested", "seq": 7 }
+  }
+}
+```
+
+Rules:
+
+- `title`, `navigate` (absolute URL), and `web_push:8030` are required. `navigate` is never truncated or dropped; if serialized JSON exceeds 4096 B (or AES128GCM plaintext limit 3993 B), only `body` is shortened until it fits.
+- `navigate` targets `/#/r/<run_id>?focus=approval&req=<request_id>` for permission requests (and permission awaiting_input with request_id), `/#/r/<run_id>?focus=input&seq=<seq>` for prompt awaiting_input, or `/#/r/<run_id>?focus=exit&seq=<seq>` for non-zero exit.
+- `body` is one line of redacted summary (≤200 chars; never raw args/input/prompt content). `app_badge` is the count of runs currently `awaiting_approval`. `data` carries only `{run_id, kind, seq}`.
+- Send uses `sad-web-push` (AES128GCM encryption + ES256 VAPID, hyper-rustls); VAPID `sub` uses `VAPID_SUBJECT`.
+- Logging is aggregate counters only (`push_sent_total`, `push_failed_total`, `push_deleted_total`, `push_coalesced_total`, `push_skipped_stale_total`, `push_queue_dropped_total`); never log endpoints, p256dh/auth, notification bodies/titles, VAPID key material, pairing codes or tokens.
+
+### Browser deep links & service worker
+
+- PWA routes (hash based, no router dependency): `/#/pair?code=<code>` exchanges the pairing code and enters the session; `/#/r/<run_id>?focus=approval&req=<request_id>` selects the run, subscribes to it, and opens the existing ApprovalModal pre-filled when the pending request matches (if unauthenticated, the target is remembered and applied after login/pairing).
+- VitePWA uses `injectManifest` with handwritten `web/src/sw.ts`: `push` parses the payload; if `web_push !== 8030` or `notification.title`/`notification.navigate` is missing it ignores the event without calling `showNotification`; otherwise it calls `showNotification(title, {body, tag, data: {navigate, ...}})` as the Chrome/Android fallback. `notificationclick` closes the notification, focuses an existing same-origin window and navigates it to `navigate`, or opens a new window.
+- Subscription: client prefetches `GET /push/config`; the subscribe button calls `pushManager.subscribe({userVisibleOnly:true, applicationServerKey})` synchronously inside the user gesture (WebKit transient activation is consumed by awaits), then POSTs `/push/subscribe`. On every app launch it re-checks `pushManager.getSubscription()` and silently re-POSTs the current subscription (iOS does not fire `pushsubscriptionchange`). Safari tabs that are not installed/standalone show an "add to Home Screen" hint instead of a subscribe button. Notification permission denial is shown explicitly without prompting again.
+- Manifest includes 192/512/maskable icons and `apple-touch-icon`; `index.html` includes `viewport-fit=cover` and standalone meta tags. HTTPS (Caddy or `tailscale serve` + `PUBLIC_BASE_URL=https://...`) is a hard prerequisite for PWA/Web Push; server keeps listening on HTTP.
 
 ## Messages API (M5)
 

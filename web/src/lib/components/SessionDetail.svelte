@@ -9,7 +9,7 @@
   export let selectedRun: any = null;
   export let selectedRunId: string = "";
   export let isMobile: boolean = false;
-  export let token: string = "";
+  export let authenticated: boolean = false;
   export let status: string = "";
   export let sessionDetailTab: string = "output";
 
@@ -97,7 +97,7 @@
   export let onOutputScroll: () => void = () => {};
   export let onSearchKeydown: (e: KeyboardEvent) => void = () => {};
 
-  export let onResumeFromStoredToken: () => void = () => {};
+  export let onResumeSession: () => void = () => {};
   export let onRefreshSelectedSession: () => void = () => {};
   export let onContinueSession: (run: any) => void = () => {};
 
@@ -191,14 +191,14 @@
       <span class="ctx-track"><span class="ctx-fill" style="width:{Math.min(uiBlocks.length / 200, 1) * 100}%"></span></span>
       <span class="ctx-count">{uiBlocks.length}</span>
     </div>
-    <button class="ctx-refresh" type="button" on:click={onRefreshMessages} disabled={!selectedRunId || !token} title="刷新会话消息">刷新</button>
+    <button class="ctx-refresh" type="button" on:click={onRefreshMessages} disabled={!selectedRunId || !authenticated} title="刷新会话消息">刷新</button>
   </div>
 
-  {#if token && status !== "connected"}
+  {#if authenticated && status !== "connected"}
     <div class="offline-banner">
       <span class="dot" data-online="0" aria-hidden="true"></span>
       <span>离线</span>
-      <button class="secondary" on:click={onResumeFromStoredToken} type="button">重连</button>
+      <button class="secondary" on:click={onResumeSession} type="button">重连</button>
       <button class="secondary" on:click={onRefreshSelectedSession} disabled={!selectedRunId} type="button">刷新</button>
     </div>
   {/if}

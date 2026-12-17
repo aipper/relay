@@ -62,7 +62,7 @@ test.describe("认证流程", () => {
     await expect(page.getByText(/login failed|invalid credentials|失败|错误/i).first()).toBeVisible({ timeout: 15000 });
   });
 
-  test("记住登录状态", async ({ page }) => {
+  test("Cookie 会话刷新恢复且不保存 token", async ({ page }) => {
     await page.goto("/");
     await page.waitForLoadState("networkidle", { timeout: 30000 });
     await page.getByRole("textbox", { name: "用户名" }).fill("admin");
@@ -70,14 +70,17 @@ test.describe("认证流程", () => {
     await page.getByRole("button", { name: "登录" }).click();
 
     await expect(page.getByText("已连接")).toBeVisible({ timeout: 15000 });
-    await page.getByRole("button", { name: "设置" }).click();
-    await expect(page.getByText("刷新后保持登录")).toBeVisible({ timeout: 5000 });
-    await page.waitForLoadState("domcontentloaded");
-    const hasAuth = await page.evaluate(() => {
+    await expect.poll(() => page.evaluate(() => document.cookie.includes("relay_session="))).toBe(true);
+    const authPrefs = await page.evaluate(() => {
       const raw = localStorage.getItem("relay.auth.v1");
-      if (!raw) return false;
-      try { return Boolean(JSON.parse(raw)); } catch { return false; }
+      if (!raw) return null;
+      try { return JSON.parse(raw) as Record<string, unknown>; } catch { return null; }
     });
-    await expect(hasAuth).toBe(true);
+    expect(authPrefs).not.toBeNull();
+    expect(authPrefs?.token).toBeUndefined();
+    expect(authPrefs?.keepSignedIn).toBeUndefined();
+
+    await page.reload();
+    await expect(page.getByText("已连接")).toBeVisible({ timeout: 15000 });
   });
 });

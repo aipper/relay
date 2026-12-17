@@ -17,13 +17,12 @@ test.describe("P2 close 三态与 host_offline（SRV-002）", () => {
     await expect(page.locator("button.sl-row").first()).toBeVisible({ timeout: 10000 });
   }
 
-  test("4401 auth_failed 显示认证失效", async ({ page }) => {
+  test("4401 auth_failed 清会话并回到登录页", async ({ page }) => {
     await login(page);
     await page.evaluate(() => (window as unknown as Record<string, (...args: unknown[]) => void>).__e2eCloseAppSocket(4401, "auth_failed"));
-    const badge = page.locator('.conn-badge[data-issue="auth"]');
-    await expect(badge).toBeVisible();
-    await expect(badge).toContainText("认证失效，请重新登录");
-    await expect(badge).toHaveAttribute("data-status", "disconnected");
+    await expect(page.getByRole("textbox", { name: "用户名" })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("登录已过期")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(".conn-badge")).toHaveCount(0);
   });
 
   test("4408 slow_client 显示连接受限", async ({ page }) => {

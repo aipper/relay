@@ -39,6 +39,20 @@ pub struct RelayLimits {
     pub max_host_capabilities: usize,
     /// Max byte length of one capability token.
     pub max_capability_token_bytes: usize,
+    /// One-time mobile pairing code TTL (P4).
+    pub pairing_code_ttl_secs: u64,
+    /// Browser app-session (HttpOnly cookie) TTL (P4).
+    pub app_session_ttl_secs: u64,
+    /// Push notification payload byte budget (wire JSON, P4).
+    pub push_payload_max_bytes: usize,
+    /// Per-run coalescing window for push triggers (P4).
+    pub push_coalesce_ms: u64,
+    /// Bounded in-memory trigger queue capacity for PushService (P4).
+    pub push_queue_capacity: usize,
+    /// Stale waiting-trigger TTL: approval/input pushes older than this are skipped (P4).
+    pub push_stale_ttl_secs: u64,
+    /// Outbound push HTTP request timeout (P4).
+    pub push_send_timeout_secs: u64,
 }
 
 pub const RELAY_LIMITS: RelayLimits = RelayLimits {
@@ -57,6 +71,13 @@ pub const RELAY_LIMITS: RelayLimits = RelayLimits {
     protected_string_max_bytes: 1024,
     max_host_capabilities: 16,
     max_capability_token_bytes: 64,
+    pairing_code_ttl_secs: 300,
+    app_session_ttl_secs: 30 * 24 * 60 * 60,
+    push_payload_max_bytes: 4096,
+    push_coalesce_ms: 1_000,
+    push_queue_capacity: 256,
+    push_stale_ttl_secs: 15 * 60,
+    push_send_timeout_secs: 10,
 };
 
 impl RelayLimits {
@@ -77,6 +98,21 @@ impl RelayLimits {
     }
     pub fn spool_ttl(&self) -> chrono::Duration {
         chrono::Duration::seconds(self.spool_ttl_secs as i64)
+    }
+    pub fn pairing_code_ttl(&self) -> chrono::Duration {
+        chrono::Duration::seconds(self.pairing_code_ttl_secs as i64)
+    }
+    pub fn app_session_ttl(&self) -> chrono::Duration {
+        chrono::Duration::seconds(self.app_session_ttl_secs as i64)
+    }
+    pub fn push_coalesce(&self) -> Duration {
+        Duration::from_millis(self.push_coalesce_ms)
+    }
+    pub fn push_stale_ttl(&self) -> chrono::Duration {
+        chrono::Duration::seconds(self.push_stale_ttl_secs as i64)
+    }
+    pub fn push_send_timeout(&self) -> Duration {
+        Duration::from_secs(self.push_send_timeout_secs)
     }
 }
 
@@ -102,5 +138,12 @@ mod tests {
         assert_eq!(l.protected_string_max_bytes, 1_024);
         assert_eq!(l.max_host_capabilities, 16);
         assert_eq!(l.max_capability_token_bytes, 64);
+        assert_eq!(l.pairing_code_ttl_secs, 300);
+        assert_eq!(l.app_session_ttl_secs, 2_592_000);
+        assert_eq!(l.push_payload_max_bytes, 4_096);
+        assert_eq!(l.push_coalesce_ms, 1_000);
+        assert_eq!(l.push_stale_ttl_secs, 900);
+        assert_eq!(l.push_queue_capacity, 256);
+        assert_eq!(l.push_send_timeout_secs, 10);
     }
 }

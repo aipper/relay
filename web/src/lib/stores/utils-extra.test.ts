@@ -17,6 +17,14 @@ import {
   sessionSummary,
   sessionTitle,
   uid,
+  parseHashRoute,
+  approvalDeepLink,
+  base64UrlToUint8Array,
+  pushSubscriptionBody,
+  isIosBrowserTab,
+  pushEnvironmentState,
+  pairingRemainingSeconds,
+  formatPairingCountdown,
 } from "./utils";
 import type { HostInfo, ProjectRow, RunRow, WsEnvelope } from "./types";
 
@@ -299,5 +307,70 @@ describe("connectionIssueFor / connectionIssueLabel（P2 close 三态）", () =>
       kind: "done",
       state: "offline",
     });
+  });
+});
+
+describe("P4 路由/配对/推送 helper", () => {
+  it("parseHashRoute 解析首页/配对/深链路由", () => {
+    expect(parseHashRoute("")).toEqual({ name: "home" });
+    expect(parseHashRoute("#/")).toEqual({ name: "home" });
+    expect(parseHashRoute("#/pair?code=abc123")).toEqual({ name: "pair", code: "abc123" });
+    expect(parseHashRoute("#/pair")).toEqual({ name: "home" });
+    expect(parseHashRoute("#/r/run-003?focus=approval&req=req-001&seq=7")).toEqual({
+      name: "run",
+      runId: "run-003",
+      focus: "approval",
+      req: "req-001",
+      seq: "7",
+    });
+    expect(parseHashRoute("#/r/%E0%A4%A")).toEqual({ name: "home" });
+    expect(parseHashRoute("#/unknown")).toEqual({ name: "home" });
+  });
+
+  it("approvalDeepLink 构造带编码的审批深链", () => {
+    expect(approvalDeepLink("https://relay.example.com/", "run-1", "req 1")).toBe(
+      "https://relay.example.com/#/r/run-1?focus=approval&req=req%201",
+    );
+  });
+
+  it("base64UrlToUint8Array 解码无 padding 的 VAPID 公钥", () => {
+    expect(Array.from(base64UrlToUint8Array("AQID"))).toEqual([1, 2, 3]);
+    expect(Array.from(base64UrlToUint8Array("-_8"))).toEqual([251, 255]);
+  });
+
+  it("pushSubscriptionBody 规范化订阅 JSON", () => {
+    const body = pushSubscriptionBody({
+      toJSON: () => ({
+        endpoint: "https://push.test/sub",
+        keys: { p256dh: "p", auth: "a" },
+      }),
+    });
+    expect(body).toEqual({ endpoint: "https://push.test/sub", keys: { p256dh: "p", auth: "a" } });
+    expect(pushSubscriptionBody({})).toEqual({ endpoint: "", keys: { p256dh: "", auth: "" } });
+  });
+
+  it("isIosBrowserTab 区分 iOS 标签页与已安装 HSWA", () => {
+    const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15";
+    expect(isIosBrowserTab(iphone, false, 5, "iPhone")).toBe(true);
+    expect(isIosBrowserTab(iphone, true, 5, "iPhone")).toBe(false);
+    expect(isIosBrowserTab("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", false, 5, "MacIntel")).toBe(true);
+    expect(isIosBrowserTab("Mozilla/5.0 (X11; Linux x86_64)", false, 0, "Linux x86_64")).toBe(false);
+  });
+
+  it("pushEnvironmentState 优先级与状态", () => {
+    expect(pushEnvironmentState({ supported: false, enabled: true, iosTab: false })).toBe("unsupported");
+    expect(pushEnvironmentState({ supported: true, enabled: false, iosTab: true })).toBe("disabled");
+    expect(pushEnvironmentState({ supported: true, enabled: true, iosTab: true })).toBe("install");
+    expect(pushEnvironmentState({ supported: true, enabled: true, iosTab: false })).toBe("ready");
+  });
+
+  it("配对倒计时格式化与过期", () => {
+    const now = Date.parse("2026-12-17T00:00:00Z");
+    const expires = "2026-12-17T00:02:05Z";
+    expect(pairingRemainingSeconds(expires, now)).toBe(125);
+    expect(pairingRemainingSeconds(expires, now + 300_000)).toBe(0);
+    expect(pairingRemainingSeconds("not-a-date", now)).toBe(0);
+    expect(formatPairingCountdown(125)).toBe("2:05");
+    expect(formatPairingCountdown(0)).toBe("0:00");
   });
 });

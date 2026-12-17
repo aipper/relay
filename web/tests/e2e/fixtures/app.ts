@@ -12,6 +12,7 @@ export async function setScenario(_baseUrl: string, _scenario: object) {}
 export const test = base.extend<TestFixtures>({
   page: async ({ browser }, use) => {
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    await context.grantPermissions(["notifications"]).catch(() => {});
     const page = await context.newPage();
 
     await page.addInitScript(async () => {
@@ -320,40 +321,160 @@ export const test = base.extend<TestFixtures>({
         }
       };
 
+      const pushMode = new URLSearchParams(window.location.search).get("e2e_push") === "1";
+      if (pushMode) {
+        try {
+          Object.defineProperty(Notification, "permission", { get: () => "granted", configurable: true });
+        } catch { /* ignore */ }
+        let currentSubscription: any = null;
+        const calls: any[] = [];
+        (window as any).__e2ePushCalls = calls;
+        (window as any).__e2ePushSubscribes = [];
+        const makeSubscription = () => ({
+          endpoint: "https://push.test/e2e-sub",
+          keys: {
+            p256dh: "BGa4N1PI79lboMR_YrwCiCsgp35DRvedt7opHcf0yM3iOBTSoQYqQLwWxAfRKE6tsDnReWmhsImkhDF_DBdkNSU",
+            auth: "EvcWjEgzr4rbvhfi3yds0A",
+          },
+          toJSON() {
+            return { endpoint: this.endpoint, keys: this.keys };
+          },
+          async unsubscribe() {
+            currentSubscription = null;
+            return true;
+          },
+        });
+        if (new URLSearchParams(window.location.search).get("e2e_push_existing") === "1") {
+          currentSubscription = makeSubscription();
+        }
+        const registration = {
+          pushManager: {
+            async getSubscription() {
+              return currentSubscription;
+            },
+            subscribe(options: any) {
+              const key = options?.applicationServerKey;
+              const keyBytes = key && typeof key.length === "number" ? key.length : 0;
+              calls.push({
+                userVisibleOnly: options?.userVisibleOnly === true,
+                keyType: keyBytes ? "bytes" : typeof key,
+                keyLen: keyBytes,
+                syncActive: (navigator as any).userActivation?.isActive ?? null,
+              });
+              currentSubscription = makeSubscription();
+              return Promise.resolve(currentSubscription);
+            },
+          },
+        };
+        try {
+          Object.defineProperty(navigator, "serviceWorker", {
+            value: { getRegistration: async () => registration, ready: Promise.resolve(registration) },
+            configurable: true,
+          });
+        } catch {
+          try {
+            Object.defineProperty(Object.getPrototypeOf(navigator), "serviceWorker", {
+              value: { getRegistration: async () => registration, ready: Promise.resolve(registration) },
+              configurable: true,
+            });
+          } catch {
+            // ignore
+          }
+        }
+        (window as any).__e2ePushRegistration = registration;
+      }
+
       window.fetch = async function(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
         const method = init?.method ?? "GET";
         const path = (() => { try { return new URL(url, "http://localhost").pathname; } catch { return url; } })();
         const headers = init?.headers as Record<string, string> | undefined;
         const bearer = headers?.["Authorization"] ?? "";
+        const readBody = async (): Promise<Record<string, any>> => {
+          try {
+            if (!init?.body || typeof init.body !== "string") return {};
+            return JSON.parse(init.body);
+          } catch {
+            return {};
+          }
+        };
+        const json = (obj: unknown, status = 200, extra: Record<string, string> = {}) =>
+          new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", ...extra } });
+        const sessionActive = () => document.cookie.split(";").some((part) => part.trim().startsWith("relay_session="));
+        const setSession = () => { document.cookie = "relay_session=mock-session; path=/; SameSite=Lax"; };
+        const clearSession = () => { document.cookie = "relay_session=; path=/; SameSite=Lax; max-age=0"; };
 
         if (path === "/health" && method === "GET") {
-          return new Response(JSON.stringify({ name: "relay", version: "0.1.0-mock" }), { status: 200, headers: { "Content-Type": "application/json" } });
+          return json({ name: "relay", version: "0.1.0-mock" });
+        }
+        if (path === "/auth/session" && method === "GET") {
+          if (!sessionActive()) return json({ authenticated: false }, 401);
+          return json({ authenticated: true, username: "admin", expires_at: new Date(Date.now() + 2592000000).toISOString() });
         }
         if (path === "/auth/login" && method === "POST") {
-          let body: Record<string, unknown> = {};
-          try { if (init?.body) body = JSON.parse(init.body as string); } catch { /* ignore */ }
+          const body = await readBody();
           if (body.username === "admin" && body.password === "password") {
-            return new Response(JSON.stringify({ access_token: MOCK_TOKEN }), { status: 200, headers: { "Content-Type": "application/json" } });
+            setSession();
+            return json({ access_token: MOCK_TOKEN, expires_at: new Date(Date.now() + 2592000000).toISOString() });
           }
           return new Response("invalid credentials", { status: 401, headers: { "Content-Type": "text/plain" } });
         }
-        if (!bearer.startsWith("Bearer ") && !bearer.startsWith("bearer ")) {
+        if (path === "/auth/logout" && method === "POST") {
+          clearSession();
+          return new Response(null, { status: 204 });
+        }
+        if (path === "/pair/complete" && method === "POST") {
+          const body = await readBody();
+          if (body.code === "mock-pair-code" || (typeof body.code === "string" && body.code.startsWith("pair-"))) {
+            setSession();
+            return json({ username: "admin", expires_at: new Date(Date.now() + 2592000000).toISOString() });
+          }
+          return new Response("invalid or expired pairing code", { status: 401, headers: { "Content-Type": "text/plain" } });
+        }
+        if (path === "/push/config" && method === "GET") {
+          return json({
+            enabled: true,
+            public_key: "BMjQIp55pdbU8pfCBKyXcZjlmER_mXt5LqNrN1hrXbdBS5EnhIbMu3Au-RV53iIpztzNXkGI56BFB1udQ8Bq_H4",
+            subject: "mailto:test@example.com",
+          });
+        }
+        if (!sessionActive() && !bearer.startsWith("Bearer ") && !bearer.startsWith("bearer ")) {
           return new Response("unauthorized", { status: 401, headers: { "Content-Type": "text/plain" } });
         }
+        if (path === "/pair/start" && method === "POST") {
+          const code = "mock-pair-code";
+          return json({
+            code,
+            url: `${window.location.origin}/#/pair?code=${code}`,
+            qr_svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" shape-rendering="crispEdges"><rect width="8" height="8" fill="transparent"/><path fill="currentColor" d="M0 0h2v2H0zM3 0h1v1H3zM5 0h3v3H5zM0 3h1v1H0zM2 3h2v2H2zM6 4h2v1H6zM0 5h2v1H0zM3 6h2v2H3zM6 6h2v2H6z"/></svg>',
+            expires_at: new Date(Date.now() + 300000).toISOString(),
+          });
+        }
+        if (path === "/push/subscribe" && method === "POST") {
+          const body = await readBody();
+          const w = window as any;
+          w.__e2ePushSubscribes = [...(w.__e2ePushSubscribes || []), body];
+          return json({ ok: true });
+        }
+        if (path === "/push/unsubscribe" && method === "POST") {
+          const body = await readBody();
+          const w = window as any;
+          w.__e2ePushUnsubscribes = [...(w.__e2ePushUnsubscribes || []), body];
+          return json({ ok: true, deleted: true });
+        }
         if (path === "/hosts" && method === "GET") {
-          return new Response(JSON.stringify(DEFAULT_HOSTS), { status: 200, headers: { "Content-Type": "application/json" } });
+          return json(DEFAULT_HOSTS);
         }
         if (path === "/projects" && method === "GET") {
           const includeArchived = new URL(url, "http://localhost").searchParams.get("include_archived") === "true";
           const projects = DEFAULT_PROJECTS.filter((p) => includeArchived || !p.archived_at).map(normalizeProject);
-          return new Response(JSON.stringify(projects), { status: 200, headers: { "Content-Type": "application/json" } });
+          return json(projects);
         }
         if (path.startsWith("/sessions/recent") && method === "GET") {
-          return new Response(JSON.stringify(DEFAULT_SESSIONS), { status: 200, headers: { "Content-Type": "application/json" } });
+          return json(DEFAULT_SESSIONS);
         }
         if (path === "/sessions" && method === "GET") {
-          return new Response(JSON.stringify(DEFAULT_SESSIONS), { status: 200, headers: { "Content-Type": "application/json" } });
+          return json(DEFAULT_SESSIONS);
         }
         const msgMatch = path.match(/^\/sessions\/([^/]+)\/messages$/);
         if (msgMatch && method === "GET") {
@@ -374,14 +495,14 @@ export const test = base.extend<TestFixtures>({
           const w = window as unknown as Record<string, any>;
           w.__e2eMessageRequests = [...(w.__e2eMessageRequests || []), String(url)];
           w.__e2ePerf = { ...(w.__e2ePerf || {}), fetchStart: performance.now(), rows: rows.length, before_id: beforeId, limit };
-          return new Response(JSON.stringify(rows), { status: 200, headers: { "Content-Type": "application/json", "X-E2E-Messages": "1" } });
+          return json(rows, 200, { "X-E2E-Messages": "1" });
         }
         const inputMatch = path.match(/^\/runs\/([^/]+)\/input$/);
         if (inputMatch && method === "POST") {
           const gone = (window as unknown as Record<string, unknown>).__e2eInputGone as Record<string, string> | null;
           const reason = inputMatch[1] ? gone?.[inputMatch[1]] : undefined;
           if (reason === "unknown_run" || reason === "stale_run") {
-            return new Response(JSON.stringify({ reason, run_id: inputMatch[1], status: "stale" }), { status: 410, headers: { "Content-Type": "application/json" } });
+            return json({ reason, run_id: inputMatch[1], status: "stale" }, 410);
           }
           return new Response(null, { status: 204 });
         }

@@ -1,6 +1,7 @@
 mod coalescer;
 mod config;
 mod db;
+mod push;
 mod transport;
 use argon2::PasswordHasher;
 use argon2::PasswordVerifier;
@@ -12,7 +13,9 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::HeaderMap,
+    http::HeaderValue,
     http::StatusCode,
+    http::header,
     response::IntoResponse,
     routing::{get, post},
 };
@@ -70,6 +73,7 @@ struct AppState {
     pre_auth: Arc<transport::PreAuthLimiter>,
     metrics: Arc<transport::RelayMetrics>,
     limits: RelayLimits,
+    push: push::PushService,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +85,7 @@ struct LoginRequest {
 #[derive(Serialize)]
 struct LoginResponse {
     access_token: String,
+    expires_at: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,8 +96,9 @@ struct Claims {
 
 async fn login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<LoginRequest>,
-) -> Result<Json<LoginResponse>, (StatusCode, String)> {
+) -> Result<axum::response::Response, (StatusCode, String)> {
     if req.username != state.cfg.admin_username {
         return Err((StatusCode::UNAUTHORIZED, "invalid credentials".into()));
     }
@@ -107,6 +113,25 @@ async fn login(
         .verify_password(req.password.as_bytes(), &parsed_hash)
         .map_err(|_| (StatusCode::UNAUTHORIZED, "invalid credentials".into()))?;
 
+    let now = Utc::now();
+    let expires_at = now + RELAY_LIMITS.app_session_ttl();
+    let session_id = format!("sess_{}", uuid::Uuid::new_v4().simple());
+    let session_token = push::random_token();
+    db::create_app_session(
+        &state.db,
+        &session_id,
+        &sha256_hex(&session_token),
+        &now.to_rfc3339(),
+        &expires_at.to_rfc3339(),
+    )
+    .await
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "session create failed".into(),
+        )
+    })?;
+
     let exp = (Utc::now() + Duration::hours(24)).timestamp() as usize;
     let claims = Claims {
         sub: "admin".into(),
@@ -119,10 +144,281 @@ async fn login(
                 "token encode failed".into(),
             )
         })?;
-
-    Ok(Json(LoginResponse {
+    let cookie = build_session_cookie(
+        &session_token,
+        is_https_request(&headers),
+        RELAY_LIMITS.app_session_ttl_secs,
+    );
+    let mut resp = Json(LoginResponse {
         access_token: token,
+        expires_at: expires_at.to_rfc3339(),
+    })
+    .into_response();
+    let cookie_value = HeaderValue::from_str(&cookie).map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "cookie encode failed".into(),
+        )
+    })?;
+    resp.headers_mut().insert(header::SET_COOKIE, cookie_value);
+    Ok(resp)
+}
+
+#[derive(Deserialize)]
+struct PairCompleteRequest {
+    code: String,
+}
+
+#[derive(Deserialize)]
+struct PushSubscriptionKeys {
+    p256dh: String,
+    auth: String,
+}
+
+#[derive(Deserialize)]
+struct PushSubscribeRequest {
+    endpoint: String,
+    keys: PushSubscriptionKeys,
+}
+
+#[derive(Deserialize)]
+struct PushUnsubscribeRequest {
+    endpoint: String,
+}
+
+fn pairing_origin(state: &AppState, headers: &HeaderMap) -> String {
+    if let Some(base) = state.cfg.public_base_url.as_deref() {
+        return base.trim_end_matches('/').to_string();
+    }
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(',').next().unwrap_or("").trim())
+        .filter(|v| *v == "http" || *v == "https")
+        .unwrap_or("http");
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|h| !h.is_empty() && !h.chars().any(|c| c.is_whitespace() || c.is_control()))
+        .unwrap_or("localhost:8787");
+    format!("{scheme}://{host}")
+}
+
+async fn auth_session(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    match authenticate_request(&state, &headers).await {
+        Ok(auth) => Json(serde_json::json!({
+            "authenticated": true,
+            "username": auth.subject,
+            "expires_at": auth.expires_at.to_rfc3339(),
+        }))
+        .into_response(),
+        Err((StatusCode::UNAUTHORIZED, _)) => (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "authenticated": false })),
+        )
+            .into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+async fn auth_logout(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Some(token) = cookie_value(&headers, "relay_session") {
+        let now = Utc::now().to_rfc3339();
+        if let Ok(Some(session)) =
+            db::find_valid_app_session_by_token_hash(&state.db, &sha256_hex(&token), &now).await
+        {
+            let _ = db::revoke_app_session(&state.db, &session.id, &now).await;
+        }
+    }
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    if let Ok(cookie) = HeaderValue::from_str(&clear_session_cookie(is_https_request(&headers))) {
+        resp.headers_mut().insert(header::SET_COOKIE, cookie);
+    }
+    resp
+}
+
+async fn pair_start(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
+    }
+    let now = Utc::now();
+    let expires_at = now + RELAY_LIMITS.pairing_code_ttl();
+    let code = push::random_token();
+    if db::create_pairing_code(
+        &state.db,
+        &sha256_hex(&code),
+        &now.to_rfc3339(),
+        &expires_at.to_rfc3339(),
+    )
+    .await
+    .is_err()
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "pairing code create failed",
+        )
+            .into_response();
+    }
+    let url = format!("{}/#/pair?code={code}", pairing_origin(&state, &headers));
+    let qr_svg = match qrcode::QrCode::new(url.as_bytes()) {
+        Ok(qr) => qr
+            .render::<qrcode::render::svg::Color>()
+            .dark_color(qrcode::render::svg::Color("currentColor"))
+            .light_color(qrcode::render::svg::Color("transparent"))
+            .min_dimensions(240, 240)
+            .build(),
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "pairing QR render failed",
+            )
+                .into_response();
+        }
+    };
+    Json(serde_json::json!({
+        "code": code,
+        "url": url,
+        "qr_svg": qr_svg,
+        "expires_at": expires_at.to_rfc3339(),
     }))
+    .into_response()
+}
+
+async fn pair_complete(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<PairCompleteRequest>,
+) -> impl IntoResponse {
+    if !state.pre_auth.check_and_record(addr.ip(), Instant::now()) {
+        state.metrics.inc_pre_auth_rate_limited();
+        return (StatusCode::TOO_MANY_REQUESTS, "too many attempts").into_response();
+    }
+    let code = req.code.trim();
+    if code.is_empty() || code.len() > 128 {
+        return (StatusCode::UNAUTHORIZED, "invalid or expired pairing code").into_response();
+    }
+    let now = Utc::now();
+    let session_id = format!("sess_{}", uuid::Uuid::new_v4().simple());
+    let session_token = push::random_token();
+    let expires_at = now + RELAY_LIMITS.app_session_ttl();
+    match db::consume_pairing_code_and_create_session(
+        &state.db,
+        &sha256_hex(code),
+        &now.to_rfc3339(),
+        &session_id,
+        &sha256_hex(&session_token),
+        &now.to_rfc3339(),
+        &expires_at.to_rfc3339(),
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return (StatusCode::UNAUTHORIZED, "invalid or expired pairing code").into_response();
+        }
+        Err(_) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "pairing complete failed").into_response();
+        }
+    }
+    let cookie = build_session_cookie(
+        &session_token,
+        is_https_request(&headers),
+        RELAY_LIMITS.app_session_ttl_secs,
+    );
+    let mut resp = Json(serde_json::json!({
+        "username": state.cfg.admin_username,
+        "expires_at": expires_at.to_rfc3339(),
+    }))
+    .into_response();
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        resp.headers_mut().insert(header::SET_COOKIE, value);
+    }
+    resp
+}
+
+async fn push_config(State(state): State<AppState>) -> impl IntoResponse {
+    Json(state.push.config_json())
+}
+
+fn validate_push_endpoint(endpoint: &str, allow_insecure: bool) -> Result<(), String> {
+    let endpoint = endpoint.trim();
+    if endpoint.len() < 8 || endpoint.len() > 2048 {
+        return Err("invalid endpoint length".to_string());
+    }
+    if endpoint
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("invalid endpoint characters".to_string());
+    }
+    let https = endpoint.starts_with("https://");
+    let http = endpoint.starts_with("http://");
+    if !https && !(allow_insecure && http) {
+        return Err("endpoint must use https".to_string());
+    }
+    Ok(())
+}
+
+async fn push_subscribe(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<PushSubscribeRequest>,
+) -> impl IntoResponse {
+    let auth = match require_cookie_session(&state, &headers).await {
+        Ok(a) => a,
+        Err(err) => return err.into_response(),
+    };
+    let endpoint = req.endpoint.trim();
+    if let Err(msg) = validate_push_endpoint(endpoint, state.cfg.push_allow_insecure) {
+        return (StatusCode::BAD_REQUEST, msg).into_response();
+    }
+    let p256dh = req.keys.p256dh.trim();
+    let auth_key = req.keys.auth.trim();
+    let key_ok = |s: &str, min: usize, max: usize| {
+        s.len() >= min && s.len() <= max && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+    };
+    if !key_ok(p256dh, 20, 256) || !key_ok(auth_key, 8, 128) {
+        return (StatusCode::BAD_REQUEST, "invalid subscription keys").into_response();
+    }
+    let session_id = auth.session_id.unwrap_or_default();
+    let id = format!("push_{}", uuid::Uuid::new_v4().simple());
+    if db::upsert_push_subscription(
+        &state.db,
+        &id,
+        &session_id,
+        endpoint,
+        p256dh,
+        auth_key,
+        &Utc::now().to_rfc3339(),
+    )
+    .await
+    .is_err()
+    {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "push subscribe failed").into_response();
+    }
+    Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+async fn push_unsubscribe(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<PushUnsubscribeRequest>,
+) -> impl IntoResponse {
+    let auth = match require_cookie_session(&state, &headers).await {
+        Ok(a) => a,
+        Err(err) => return err.into_response(),
+    };
+    let endpoint = req.endpoint.trim();
+    if endpoint.is_empty() || endpoint.len() > 2048 {
+        return (StatusCode::BAD_REQUEST, "invalid endpoint").into_response();
+    }
+    let session_id = auth.session_id.unwrap_or_default();
+    match db::unsubscribe_push_subscription(&state.db, &session_id, endpoint).await {
+        Ok(deleted) => Json(serde_json::json!({ "ok": true, "deleted": deleted })).into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "push unsubscribe failed").into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -181,11 +477,8 @@ async fn http_send_input(
     axum::extract::Path(run_id): axum::extract::Path<String>,
     Json(body): Json<SendInputBody>,
 ) -> impl IntoResponse {
-    let Some(token) = bearer_token(&headers) else {
-        return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
-    };
-    if validate_jwt(&state, &token).is_err() {
-        return (StatusCode::UNAUTHORIZED, "invalid token").into_response();
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
     }
 
     let run = db::get_run(&state.db, &run_id).await.ok().flatten();
@@ -288,11 +581,8 @@ async fn resolve_host_id_for_run(state: &AppState, run_id: &str) -> Option<Strin
 }
 
 async fn http_list_runs(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    let Some(token) = bearer_token(&headers) else {
-        return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
-    };
-    if validate_jwt(&state, &token).is_err() {
-        return (StatusCode::UNAUTHORIZED, "invalid token").into_response();
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
     }
 
     match db::list_runs(&state.db).await {
@@ -321,11 +611,8 @@ async fn http_list_recent_sessions(
     headers: HeaderMap,
     Query(q): Query<SessionsQuery>,
 ) -> impl IntoResponse {
-    let Some(token) = bearer_token(&headers) else {
-        return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
-    };
-    if validate_jwt(&state, &token).is_err() {
-        return (StatusCode::UNAUTHORIZED, "invalid token").into_response();
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
     }
     let limit = q.limit.unwrap_or(50);
     match db::list_recent_runs(&state.db, limit).await {
@@ -351,11 +638,8 @@ async fn http_list_projects(
     headers: HeaderMap,
     Query(q): Query<ProjectsQuery>,
 ) -> impl IntoResponse {
-    let Some(token) = bearer_token(&headers) else {
-        return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
-    };
-    if validate_jwt(&state, &token).is_err() {
-        return (StatusCode::UNAUTHORIZED, "invalid token").into_response();
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
     }
     let limit = q.limit.unwrap_or(200);
     match db::list_projects(
@@ -377,11 +661,8 @@ async fn http_get_session(
     headers: HeaderMap,
     axum::extract::Path(session_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
-    let Some(token) = bearer_token(&headers) else {
-        return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
-    };
-    if validate_jwt(&state, &token).is_err() {
-        return (StatusCode::UNAUTHORIZED, "invalid token").into_response();
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
     }
     match db::get_run(&state.db, &session_id).await {
         Ok(Some(row)) => Json(row).into_response(),
@@ -401,11 +682,8 @@ struct HostInfo {
 }
 
 async fn http_list_hosts(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    let Some(token) = bearer_token(&headers) else {
-        return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
-    };
-    if validate_jwt(&state, &token).is_err() {
-        return (StatusCode::UNAUTHORIZED, "invalid token").into_response();
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
     }
 
     let online = {
@@ -456,11 +734,8 @@ async fn http_server_logs_tail(
     headers: HeaderMap,
     Query(q): Query<LogsTailQuery>,
 ) -> impl IntoResponse {
-    let Some(token) = bearer_token(&headers) else {
-        return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
-    };
-    if validate_jwt(&state, &token).is_err() {
-        return (StatusCode::UNAUTHORIZED, "invalid token").into_response();
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
     }
 
     let Some(path) = state.server_log_path.clone() else {
@@ -531,11 +806,8 @@ async fn http_list_messages(
     axum::extract::Path(run_id): axum::extract::Path<String>,
     Query(q): Query<MessagesQuery>,
 ) -> impl IntoResponse {
-    let Some(token) = bearer_token(&headers) else {
-        return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
-    };
-    if validate_jwt(&state, &token).is_err() {
-        return (StatusCode::UNAUTHORIZED, "invalid token").into_response();
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
     }
 
     let limit = q.limit.unwrap_or(200);
@@ -693,6 +965,114 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
     let v = v.strip_prefix("Bearer ")?;
     Some(v.to_string())
 }
+#[derive(Debug, Clone)]
+struct AppAuth {
+    subject: String,
+    expires_at: chrono::DateTime<Utc>,
+    session_id: Option<String>,
+}
+
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    for v in headers.get_all(header::COOKIE) {
+        let Ok(s) = v.to_str() else {
+            continue;
+        };
+        for part in s.split(';') {
+            let Some((k, val)) = part.trim().split_once('=') else {
+                continue;
+            };
+            if k.trim() == name {
+                let val = val.trim();
+                if !val.is_empty() {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn is_https_request(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(',')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("https")
+        })
+        .unwrap_or(false)
+}
+
+fn build_session_cookie(token: &str, secure: bool, max_age_secs: u64) -> String {
+    let mut cookie =
+        format!("relay_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}");
+    if secure {
+        cookie.push_str("; Secure");
+    }
+    cookie
+}
+
+fn clear_session_cookie(secure: bool) -> String {
+    let mut cookie = "relay_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0".to_string();
+    if secure {
+        cookie.push_str("; Secure");
+    }
+    cookie
+}
+
+async fn authenticate_request(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<AppAuth, (StatusCode, String)> {
+    if let Some(token) = bearer_token(headers) {
+        let claims = validate_jwt(state, &token)
+            .map_err(|_| (StatusCode::UNAUTHORIZED, "invalid token".to_string()))?;
+        let expires_at =
+            chrono::DateTime::from_timestamp(claims.exp as i64, 0).unwrap_or_else(Utc::now);
+        return Ok(AppAuth {
+            subject: claims.sub,
+            expires_at,
+            session_id: None,
+        });
+    }
+    if let Some(token) = cookie_value(headers, "relay_session") {
+        let now = Utc::now();
+        let hash = sha256_hex(&token);
+        if let Ok(Some(session)) =
+            db::find_valid_app_session_by_token_hash(&state.db, &hash, &now.to_rfc3339()).await
+        {
+            let expires_at = chrono::DateTime::parse_from_rfc3339(&session.expires_at)
+                .map(|d| d.with_timezone(&Utc))
+                .unwrap_or(now);
+            return Ok(AppAuth {
+                subject: state.cfg.admin_username.clone(),
+                expires_at,
+                session_id: Some(session.id),
+            });
+        }
+    }
+    Err((
+        StatusCode::UNAUTHORIZED,
+        "missing/invalid credentials".to_string(),
+    ))
+}
+
+async fn require_cookie_session(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<AppAuth, (StatusCode, String)> {
+    let auth = authenticate_request(state, headers).await?;
+    if auth.session_id.is_none() {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            "session cookie required".to_string(),
+        ));
+    }
+    Ok(auth)
+}
 
 fn sha256_hex(input: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -801,6 +1181,7 @@ async fn ws_app(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Query(q): Query<WsAuthQuery>,
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     if !state.pre_auth.check_and_record(addr.ip(), Instant::now()) {
@@ -811,18 +1192,33 @@ async fn ws_app(
         )
             .into_response();
     }
-    let Some(claims) = q
-        .token
-        .as_deref()
-        .and_then(|t| validate_jwt(&state, t).ok())
-    else {
+    let mut token_exp: Option<usize> = None;
+    if let Some(token) = q.token.as_deref() {
+        token_exp = validate_jwt(&state, token).ok().map(|claims| claims.exp);
+    } else if let Some(token) = bearer_token(&headers) {
+        token_exp = validate_jwt(&state, &token).ok().map(|claims| claims.exp);
+    } else if let Some(token) = cookie_value(&headers, "relay_session") {
+        let now = Utc::now();
+        if let Ok(Some(session)) = db::find_valid_app_session_by_token_hash(
+            &state.db,
+            &sha256_hex(&token),
+            &now.to_rfc3339(),
+        )
+        .await
+        {
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&session.expires_at) {
+                token_exp = Some(dt.timestamp().max(0) as usize);
+            }
+        }
+    }
+    let Some(exp) = token_exp else {
         return (StatusCode::UNAUTHORIZED, "missing/invalid token").into_response();
     };
 
     let limits = state.limits;
     ws.max_message_size(limits.max_frame_bytes)
         .max_frame_size(limits.max_frame_bytes)
-        .on_upgrade(move |socket| handle_app_socket(state, socket, claims.exp))
+        .on_upgrade(move |socket| handle_app_socket(state, socket, exp))
 }
 async fn ws_host(
     State(state): State<AppState>,
@@ -2022,6 +2418,8 @@ async fn handle_host_socket(state: AppState, socket: WebSocket, host_id: String)
                             }
                         }
 
+                        state.push.trigger_from_envelope(&env);
+
                         // Fan-out to apps.
                         let mut broadcast_env = env;
                         broadcast_env.host_id = Some(host_id.clone());
@@ -2267,6 +2665,7 @@ async fn main() -> anyhow::Result<()> {
     let (app_tx, _) = broadcast::channel::<WsEnvelope>(1024);
     let redactor = Arc::new(Redactor::new(&cfg.redaction_extra_regex)?);
 
+    let push_service = push::PushService::from_config(&cfg);
     let state = AppState {
         jwt_encoding: EncodingKey::from_secret(cfg.jwt_secret.as_bytes()),
         jwt_decoding: DecodingKey::from_secret(cfg.jwt_secret.as_bytes()),
@@ -2281,6 +2680,7 @@ async fn main() -> anyhow::Result<()> {
         pre_auth: Arc::new(transport::PreAuthLimiter::new(RELAY_LIMITS)),
         metrics: Arc::new(transport::RelayMetrics::default()),
         limits: RELAY_LIMITS,
+        push: push_service,
     };
 
     let mut state = state;
@@ -2296,6 +2696,7 @@ async fn main() -> anyhow::Result<()> {
         server_log_path = ?state.server_log_path,
         "relay-server starting"
     );
+    state.push.start_worker(state.db.clone(), state.limits);
 
     // Background cleanup: keep 3 days of finished runs/events (MVP: only events table).
     let cleanup_db = state.db.clone();
@@ -2308,6 +2709,7 @@ async fn main() -> anyhow::Result<()> {
                 .bind(&cutoff)
                 .execute(&cleanup_db)
                 .await;
+            let _ = db::cleanup_expired_app_data(&cleanup_db, &Utc::now().to_rfc3339()).await;
         }
     });
 
@@ -2374,6 +2776,13 @@ fn build_app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/auth/login", post(login))
+        .route("/auth/session", get(auth_session))
+        .route("/auth/logout", post(auth_logout))
+        .route("/pair/start", post(pair_start))
+        .route("/pair/complete", post(pair_complete))
+        .route("/push/config", get(push_config))
+        .route("/push/subscribe", post(push_subscribe))
+        .route("/push/unsubscribe", post(push_unsubscribe))
         .route("/runs", get(http_list_runs))
         .route("/sessions", get(http_list_sessions))
         .route("/sessions/recent", get(http_list_recent_sessions))
@@ -2796,6 +3205,10 @@ mod tests {
             store_raw_input: false,
             redaction_extra_regex: Vec::new(),
             host_offline_stale_secs: 60,
+            public_base_url: None,
+            vapid_private_key: None,
+            vapid_subject: "mailto:admin@localhost".to_string(),
+            push_allow_insecure: false,
         }
     }
 
@@ -2812,11 +3225,18 @@ mod tests {
     async fn spawn_test_server(
         limits: RelayLimits,
     ) -> (AppState, String, SocketAddr, tokio::task::JoinHandle<()>) {
+        spawn_test_server_with_cfg(limits, test_cfg()).await
+    }
+
+    async fn spawn_test_server_with_cfg(
+        limits: RelayLimits,
+        cfg: config::Config,
+    ) -> (AppState, String, SocketAddr, tokio::task::JoinHandle<()>) {
         let db = db::connect("sqlite::memory:").await.unwrap();
         db::init(&db).await.unwrap();
-        let cfg = test_cfg();
         let (app_tx, _) = broadcast::channel(1024);
         let redactor = Arc::new(Redactor::new(&cfg.redaction_extra_regex).unwrap());
+        let push_service = push::PushService::from_config(&cfg);
         let state = AppState {
             jwt_encoding: EncodingKey::from_secret(cfg.jwt_secret.as_bytes()),
             jwt_decoding: DecodingKey::from_secret(cfg.jwt_secret.as_bytes()),
@@ -2831,7 +3251,9 @@ mod tests {
             pre_auth: Arc::new(transport::PreAuthLimiter::new(limits)),
             metrics: Arc::new(transport::RelayMetrics::default()),
             limits,
+            push: push_service,
         };
+        state.push.start_worker(state.db.clone(), limits);
         let token = jsonwebtoken::encode(
             &Header::default(),
             &Claims {
@@ -3550,6 +3972,772 @@ mod tests {
         );
         assert!(parsed_tool["truncated_bytes"].as_u64().unwrap() > 0);
         let _ = host.close(None).await;
+        handle.abort();
+    }
+    fn hdr(k: &str, v: impl Into<String>) -> (String, String) {
+        (k.to_string(), v.into())
+    }
+
+    async fn http_raw(
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: Option<&str>,
+    ) -> (u16, String, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
+        for (k, v) in headers {
+            req.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(b) = body {
+            req.push_str(&format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                b.len(),
+                b
+            ));
+        } else {
+            req.push_str("\r\n");
+        }
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.unwrap();
+        let text = String::from_utf8_lossy(&buf).to_string();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(0);
+        (status, head.to_string(), body.to_string())
+    }
+
+    fn set_cookie_lines(head: &str) -> Vec<String> {
+        head.lines()
+            .filter(|l| l.to_ascii_lowercase().starts_with("set-cookie:"))
+            .map(|l| l.split_once(':').unwrap().1.trim().to_string())
+            .collect()
+    }
+
+    fn cookie_pair(set_cookie: &str) -> String {
+        set_cookie
+            .split(';')
+            .next()
+            .unwrap()
+            .trim()
+            .trim_start_matches("set-cookie:")
+            .trim()
+            .to_string()
+    }
+
+    async fn create_test_session(state: &AppState) -> (String, String, String) {
+        let id = format!("sess_{}", uuid::Uuid::new_v4().simple());
+        let token = push::random_token();
+        let now = Utc::now();
+        let exp = now + RELAY_LIMITS.app_session_ttl();
+        db::create_app_session(
+            &state.db,
+            &id,
+            &sha256_hex(&token),
+            &now.to_rfc3339(),
+            &exp.to_rfc3339(),
+        )
+        .await
+        .unwrap();
+        let cookie = format!("relay_session={token}");
+        (id, token, cookie)
+    }
+
+    async fn connect_ws_with_headers(
+        addr: SocketAddr,
+        path: &str,
+        headers: &[(String, String)],
+    ) -> Result<TestWs, tokio_tungstenite::tungstenite::Error> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut req = format!("ws://{addr}{path}").into_client_request().unwrap();
+        for (k, v) in headers {
+            req.headers_mut().insert(
+                tokio_tungstenite::tungstenite::http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                tokio_tungstenite::tungstenite::http::HeaderValue::from_str(v).unwrap(),
+            );
+        }
+        tokio_tungstenite::connect_async(req)
+            .await
+            .map(|(ws, _)| ws)
+    }
+
+    fn test_password_hash(password: &str) -> String {
+        use argon2::PasswordHasher as _;
+        let salt = SaltString::generate(&mut OsRng);
+        argon2::Argon2::default()
+            .hash_password(password.as_bytes(), &salt)
+            .unwrap()
+            .to_string()
+    }
+
+    fn push_test_cfg() -> config::Config {
+        let mut cfg = test_cfg();
+        cfg.public_base_url = Some("https://relay.test".to_string());
+        cfg.vapid_private_key = Some("IQ9Ur0ykXoHS9gzfYX0aBjy9lvdrjx_PFUXmie9YRcY".to_string());
+        cfg.vapid_subject = "mailto:test@example.com".to_string();
+        cfg.push_allow_insecure = true;
+        cfg
+    }
+
+    async fn wait_for(mut pred: impl FnMut() -> bool) -> bool {
+        for _ in 0..250 {
+            if pred() {
+                return true;
+            }
+            tokio::time::sleep(StdDuration::from_millis(20)).await;
+        }
+        false
+    }
+    async fn wait_for_host_online(state: &AppState, host_id: &str) -> bool {
+        for _ in 0..250 {
+            if state.hosts_tx.read().await.is_online(host_id) {
+                return true;
+            }
+            tokio::time::sleep(StdDuration::from_millis(20)).await;
+        }
+        false
+    }
+
+    struct MockPush {
+        addr: SocketAddr,
+        seen: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+        handle: tokio::task::JoinHandle<()>,
+    }
+
+    async fn spawn_mock_push() -> MockPush {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+        let seen_loop = seen.clone();
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let seen = seen_loop.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    loop {
+                        let n = match timeout(StdDuration::from_secs(2), sock.read(&mut tmp)).await
+                        {
+                            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+                            Ok(Ok(n)) => n,
+                        };
+                        buf.extend_from_slice(&tmp[..n]);
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..pos]).to_string();
+                            let content_length = head
+                                .lines()
+                                .find_map(|l| {
+                                    let (k, v) = l.split_once(':')?;
+                                    if k.eq_ignore_ascii_case("content-length") {
+                                        v.trim().parse::<usize>().ok()
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or(0);
+                            if buf.len() >= pos + 4 + content_length {
+                                break;
+                            }
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    let (head, _) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+                    let path = head
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("")
+                        .to_string();
+                    seen.lock().unwrap().push((path.clone(), head.to_string()));
+                    let status = if path.contains("gone") {
+                        "410 Gone"
+                    } else if path.contains("missing") {
+                        "404 Not Found"
+                    } else if path.contains("fail") {
+                        "500 Internal Server Error"
+                    } else {
+                        "201 Created"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        MockPush { addr, seen, handle }
+    }
+
+    #[tokio::test]
+    async fn pairing_creates_cookie_session_and_logout_revokes_it() {
+        let (state, token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let (status, _, body) = http_raw(
+            addr,
+            "POST",
+            "/pair/start",
+            &[hdr("Authorization", format!("Bearer {token}"))],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let start: JsonValue = serde_json::from_str(&body).unwrap();
+        let code = start["code"].as_str().unwrap().to_string();
+        let url = start["url"].as_str().unwrap();
+        assert!(url.contains("/#/pair?code="), "{url}");
+        assert!(start["qr_svg"].as_str().unwrap().contains("<svg"));
+        let expires_at = start["expires_at"].as_str().unwrap();
+        assert!(chrono::DateTime::parse_from_rfc3339(expires_at).is_ok());
+
+        let (status, head, body) = http_raw(
+            addr,
+            "POST",
+            "/pair/complete",
+            &[],
+            Some(&serde_json::json!({ "code": code }).to_string()),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let cookies = set_cookie_lines(&head);
+        let session_cookie = cookies
+            .iter()
+            .find(|c| c.starts_with("relay_session="))
+            .expect("session cookie");
+        assert!(session_cookie.contains("HttpOnly"));
+        assert!(session_cookie.contains("SameSite=Lax"));
+        assert!(session_cookie.contains("Max-Age=2592000"));
+        let cookie = cookie_pair(session_cookie);
+        let session_token = cookie.split_once('=').unwrap().1.to_string();
+
+        // Replaying the one-time code must fail.
+        let (status, _, _) = http_raw(
+            addr,
+            "POST",
+            "/pair/complete",
+            &[],
+            Some(&serde_json::json!({ "code": start["code"] }).to_string()),
+        )
+        .await;
+        assert_eq!(status, 401);
+
+        // Expired code fails.
+        db::create_pairing_code(
+            &state.db,
+            &sha256_hex("expired-code"),
+            &(Utc::now() - Duration::seconds(600)).to_rfc3339(),
+            &(Utc::now() - Duration::seconds(1)).to_rfc3339(),
+        )
+        .await
+        .unwrap();
+        let (status, _, _) = http_raw(
+            addr,
+            "POST",
+            "/pair/complete",
+            &[],
+            Some(&serde_json::json!({ "code": "expired-code" }).to_string()),
+        )
+        .await;
+        assert_eq!(status, 401);
+
+        // Cookie and Bearer both authenticate HTTP and WS.
+        let (status, _, body) = http_raw(
+            addr,
+            "GET",
+            "/auth/session",
+            &[hdr("Cookie", cookie.clone())],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let session: JsonValue = serde_json::from_str(&body).unwrap();
+        assert_eq!(session["authenticated"], true);
+        assert_eq!(session["username"], "admin");
+        let (status, _, _) = http_raw(
+            addr,
+            "GET",
+            "/hosts",
+            &[hdr("Cookie", cookie.clone())],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let (status, _, _) = http_raw(
+            addr,
+            "GET",
+            "/auth/session",
+            &[hdr("Authorization", format!("Bearer {token}"))],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let ws = connect_ws_with_headers(addr, "/ws/app", &[hdr("Cookie", cookie.clone())]).await;
+        assert!(ws.is_ok(), "cookie WS auth failed: {ws:?}");
+        let _ = ws.unwrap().close(None).await;
+        let bad_ws =
+            connect_ws_with_headers(addr, "/ws/app", &[hdr("Cookie", "relay_session=bad-token")])
+                .await;
+        assert!(bad_ws.is_err());
+
+        // Subscription tied to the session is removed on logout.
+        let session_row = db::find_valid_app_session_by_token_hash(
+            &state.db,
+            &sha256_hex(&session_token),
+            &Utc::now().to_rfc3339(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        db::upsert_push_subscription(
+            &state.db,
+            "push-logout",
+            &session_row.id,
+            "https://push.test/logout",
+            &"A".repeat(87),
+            &"B".repeat(22),
+            &Utc::now().to_rfc3339(),
+        )
+        .await
+        .unwrap();
+        let (status, head, _) = http_raw(
+            addr,
+            "POST",
+            "/auth/logout",
+            &[hdr("Cookie", cookie.clone())],
+            None,
+        )
+        .await;
+        assert_eq!(status, 204);
+        assert!(
+            set_cookie_lines(&head)
+                .iter()
+                .any(|c| c.contains("Max-Age=0"))
+        );
+        let (status, _, _) = http_raw(
+            addr,
+            "GET",
+            "/auth/session",
+            &[hdr("Cookie", cookie.clone())],
+            None,
+        )
+        .await;
+        assert_eq!(status, 401);
+        let active = db::list_active_push_subscriptions(&state.db, &Utc::now().to_rfc3339())
+            .await
+            .unwrap();
+        assert!(active.is_empty());
+        let revoked_ws =
+            connect_ws_with_headers(addr, "/ws/app", &[hdr("Cookie", cookie.clone())]).await;
+        assert!(revoked_ws.is_err());
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn login_sets_http_only_cookie_and_keeps_bearer_token() {
+        let mut cfg = test_cfg();
+        cfg.admin_password_hash = test_password_hash("secret");
+        let (_state, _token, addr, handle) = spawn_test_server_with_cfg(fast_limits(), cfg).await;
+        let (status, head, body) = http_raw(
+            addr,
+            "POST",
+            "/auth/login",
+            &[],
+            Some(&serde_json::json!({"username":"admin","password":"secret"}).to_string()),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let login: JsonValue = serde_json::from_str(&body).unwrap();
+        assert!(!login["access_token"].as_str().unwrap().is_empty());
+        assert!(login["expires_at"].as_str().is_some());
+        let cookies = set_cookie_lines(&head);
+        let sc = cookies
+            .iter()
+            .find(|c| c.starts_with("relay_session="))
+            .expect("login cookie");
+        assert!(sc.contains("HttpOnly") && sc.contains("SameSite=Lax"));
+        let cookie = cookie_pair(sc);
+        let (status, _, body) =
+            http_raw(addr, "GET", "/auth/session", &[hdr("Cookie", cookie)], None).await;
+        assert_eq!(status, 200, "{body}");
+        let (status, https_head, _) = http_raw(
+            addr,
+            "POST",
+            "/auth/login",
+            &[hdr("X-Forwarded-Proto", "https")],
+            Some(&serde_json::json!({"username":"admin","password":"secret"}).to_string()),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let secure_cookie = set_cookie_lines(&https_head)
+            .into_iter()
+            .find(|c| c.starts_with("relay_session="))
+            .expect("https login cookie");
+        assert!(secure_cookie.contains("Secure") && secure_cookie.contains("HttpOnly"));
+        let (status, _, _) = http_raw(
+            addr,
+            "POST",
+            "/auth/login",
+            &[],
+            Some(&serde_json::json!({"username":"admin","password":"wrong"}).to_string()),
+        )
+        .await;
+        assert_eq!(status, 401);
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn pair_complete_is_rate_limited() {
+        let mut limits = fast_limits();
+        limits.pre_auth_attempts_per_source_per_window = 1;
+        let (_state, _token, addr, handle) = spawn_test_server(limits).await;
+        let (status, _, _) = http_raw(
+            addr,
+            "POST",
+            "/pair/complete",
+            &[],
+            Some(&serde_json::json!({"code":"invalid-code"}).to_string()),
+        )
+        .await;
+        assert_eq!(status, 401);
+        let (status, _, _) = http_raw(
+            addr,
+            "POST",
+            "/pair/complete",
+            &[],
+            Some(&serde_json::json!({"code":"invalid-code"}).to_string()),
+        )
+        .await;
+        assert_eq!(status, 429);
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn push_config_subscribe_and_session_binding() {
+        let (state, token, addr, handle) =
+            spawn_test_server_with_cfg(fast_limits(), push_test_cfg()).await;
+        let (status, _, body) = http_raw(addr, "GET", "/push/config", &[], None).await;
+        assert_eq!(status, 200);
+        let cfg: JsonValue = serde_json::from_str(&body).unwrap();
+        assert_eq!(cfg["enabled"], true);
+        assert_eq!(cfg["public_key"].as_str().unwrap().len(), 87);
+        assert_eq!(cfg["subject"], "mailto:test@example.com");
+        assert!(
+            !body.contains("IQ9Ur0ykXoHS9gzfYX0aBjy9lvdrjx_PFUXmie9YRcY"),
+            "private key leaked"
+        );
+
+        let (session_id, _token, cookie) = create_test_session(&state).await;
+        let (other_session_id, _other_token, other_cookie) = create_test_session(&state).await;
+        let sub_body = serde_json::json!({
+            "endpoint": "https://push.test/sub-1",
+            "keys": { "p256dh": "BGa4N1PI79lboMR_YrwCiCsgp35DRvedt7opHcf0yM3iOBTSoQYqQLwWxAfRKE6tsDnReWmhsImkhDF_DBdkNSU", "auth": "EvcWjEgzr4rbvhfi3yds0A" }
+        })
+        .to_string();
+
+        // Bearer-only cannot bind a subscription; cookie session required.
+        let (status, _, _) = http_raw(
+            addr,
+            "POST",
+            "/push/subscribe",
+            &[hdr("Authorization", format!("Bearer {token}"))],
+            Some(&sub_body),
+        )
+        .await;
+        assert_eq!(status, 401);
+        let (status, _, _) = http_raw(
+            addr,
+            "POST",
+            "/push/subscribe",
+            &[hdr("Cookie", cookie.clone())],
+            Some(&sub_body),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let (status, _, _) = http_raw(
+            addr,
+            "POST",
+            "/push/subscribe",
+            &[hdr("Cookie", cookie.clone())],
+            Some(
+                &serde_json::json!({
+                    "endpoint": "ftp://push.test/insecure",
+                    "keys": { "p256dh": "A".repeat(87), "auth": "B".repeat(22) }
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(status, 400);
+        let (status, _, _) = http_raw(
+            addr,
+            "POST",
+            "/push/subscribe",
+            &[hdr("Cookie", cookie.clone())],
+            Some(
+                &serde_json::json!({
+                    "endpoint": "https://push.test/sub-1",
+                    "keys": { "p256dh": "short", "auth": "B".repeat(22) }
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(status, 400);
+
+        let active = db::list_active_push_subscriptions(&state.db, &Utc::now().to_rfc3339())
+            .await
+            .unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].app_session_id, session_id);
+        assert_eq!(active[0].endpoint, "https://push.test/sub-1");
+
+        // Another session cannot delete this endpoint.
+        let (status, _, body) = http_raw(
+            addr,
+            "POST",
+            "/push/unsubscribe",
+            &[hdr("Cookie", other_cookie.clone())],
+            Some(&serde_json::json!({"endpoint":"https://push.test/sub-1"}).to_string()),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let resp: JsonValue = serde_json::from_str(&body).unwrap();
+        assert_eq!(resp["deleted"], false);
+        let (status, _, body) = http_raw(
+            addr,
+            "POST",
+            "/push/unsubscribe",
+            &[hdr("Cookie", cookie.clone())],
+            Some(&serde_json::json!({"endpoint":"https://push.test/sub-1"}).to_string()),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let resp: JsonValue = serde_json::from_str(&body).unwrap();
+        assert_eq!(resp["deleted"], true);
+
+        // Disabled config reports enabled=false without a public key.
+        let (_state2, _token2, addr2, handle2) = spawn_test_server(fast_limits()).await;
+        let (status, _, body) = http_raw(addr2, "GET", "/push/config", &[], None).await;
+        assert_eq!(status, 200);
+        let cfg: JsonValue = serde_json::from_str(&body).unwrap();
+        assert_eq!(cfg["enabled"], false);
+        assert!(cfg["public_key"].is_null());
+        let _ = other_session_id;
+        handle.abort();
+        handle2.abort();
+    }
+
+    #[tokio::test]
+    async fn host_triggers_push_coalesces_and_deletes_404_410_subscriptions() {
+        let mock = spawn_mock_push().await;
+        let mut limits = fast_limits();
+        limits.push_coalesce_ms = 20;
+        let (state, _token, addr, handle) =
+            spawn_test_server_with_cfg(limits, push_test_cfg()).await;
+        let (session_id, _session_token, _cookie) = create_test_session(&state).await;
+        let keys = (
+            "BGa4N1PI79lboMR_YrwCiCsgp35DRvedt7opHcf0yM3iOBTSoQYqQLwWxAfRKE6tsDnReWmhsImkhDF_DBdkNSU".to_string(),
+            "EvcWjEgzr4rbvhfi3yds0A".to_string(),
+        );
+        for (id, ep) in [
+            ("push-ok", format!("http://{}/ok", mock.addr)),
+            ("push-missing", format!("http://{}/missing", mock.addr)),
+            ("push-gone", format!("http://{}/gone", mock.addr)),
+            ("push-fail", format!("http://{}/fail", mock.addr)),
+        ] {
+            db::upsert_push_subscription(
+                &state.db,
+                id,
+                &session_id,
+                &ep,
+                &keys.0,
+                &keys.1,
+                &Utc::now().to_rfc3339(),
+            )
+            .await
+            .unwrap();
+        }
+
+        let mut host = connect_ws(
+            addr,
+            &format!("/ws/host?host_id=host-push&host_token=push-tok"),
+        )
+        .await
+        .unwrap();
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "host.hello",
+                "ts": Utc::now().to_rfc3339(),
+                "host_id": "host-push",
+                "data": { "protocol_version": 1, "capabilities": ["rpc.run.start"] }
+            }),
+        )
+        .await;
+        assert!(wait_for_host_online(&state, "host-push").await);
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.started",
+                "ts": Utc::now().to_rfc3339(),
+                "host_id": "host-push",
+                "run_id": "run-push",
+                "seq": 1,
+                "data": {
+                    "tool": "opencode",
+                    "cwd": "/work",
+                    "project": {
+                        "root_path": "/work",
+                        "name": "work",
+                        "kind": "folder",
+                        "git_remote": null,
+                        "default_branch": null
+                    }
+                }
+            }),
+        )
+        .await;
+        let now_ts = Utc::now().to_rfc3339();
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.permission_requested",
+                "ts": now_ts,
+                "host_id": "host-push",
+                "run_id": "run-push",
+                "seq": 2,
+                "data": {
+                    "request_id": "req-push",
+                    "reason": "permission",
+                    "prompt": "secret prompt should never be pushed",
+                    "op_tool": "fs.write",
+                    "op_args_summary": "/etc/secret"
+                }
+            }),
+        )
+        .await;
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.awaiting_input",
+                "ts": now_ts,
+                "host_id": "host-push",
+                "run_id": "run-push",
+                "seq": 3,
+                "data": { "reason": "permission", "request_id": "req-push", "prompt": "secret" }
+            }),
+        )
+        .await;
+        assert!(
+            wait_for(|| mock.seen.lock().unwrap().len() >= 4).await,
+            "expected push requests, metrics={:?}",
+            state.push.metrics()
+        );
+        let seen = mock.seen.lock().unwrap().clone();
+        assert_eq!(
+            seen.len(),
+            4,
+            "one flush per active subscription; got {seen:?}"
+        );
+        for (path, head) in &seen {
+            assert!(
+                matches!(path.as_str(), "/ok" | "/missing" | "/gone" | "/fail"),
+                "unexpected path {path}"
+            );
+            let lower = head.to_ascii_lowercase();
+            assert!(lower.contains("content-encoding: aes128gcm"), "{head}");
+            assert!(lower.contains("authorization: vapid "), "{head}");
+            assert!(
+                !head.contains("secret prompt") && !head.contains("/etc/secret"),
+                "secret leaked in push headers"
+            );
+        }
+        let m = state.push.metrics();
+        assert!(
+            m.coalesced >= 1,
+            "expected coalesced trigger counter, got {m:?}"
+        );
+        assert!(
+            m.sent >= 1 && m.deleted >= 2 && m.failed >= 1,
+            "metrics={m:?}"
+        );
+
+        let active = db::list_active_push_subscriptions(&state.db, &Utc::now().to_rfc3339())
+            .await
+            .unwrap();
+        assert_eq!(active.len(), 2);
+        let ok_sub = active
+            .iter()
+            .find(|s| s.endpoint.ends_with("/ok"))
+            .expect("ok sub kept");
+        let fail_sub = active
+            .iter()
+            .find(|s| s.endpoint.ends_with("/fail"))
+            .expect("failed sub kept");
+        assert!(ok_sub.last_success_at.is_some());
+        assert!(fail_sub.last_success_at.is_none());
+
+        // Stale/resolved approval is dropped on flush (run no longer awaiting).
+        let before = mock.seen.lock().unwrap().len();
+        let stale_m = state.push.metrics();
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.permission_requested",
+                "ts": (Utc::now() - Duration::seconds(1000)).to_rfc3339(),
+                "host_id": "host-push",
+                "run_id": "run-push",
+                "seq": 4,
+                "data": { "request_id": "req-stale", "op_tool": "fs.write", "prompt": "stale" }
+            }),
+        )
+        .await;
+        // Stale approval trigger (older than 15 min TTL) is dropped on flush.
+        assert!(wait_for(|| state.push.metrics().skipped_stale > stale_m.skipped_stale).await);
+        assert_eq!(mock.seen.lock().unwrap().len(), before);
+
+        // exit 0 never pushes; non-zero exit does.
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.exited",
+                "ts": Utc::now().to_rfc3339(),
+                "host_id": "host-push",
+                "run_id": "run-push",
+                "seq": 5,
+                "data": { "exit_code": 0 }
+            }),
+        )
+        .await;
+        tokio::time::sleep(StdDuration::from_millis(80)).await;
+        assert_eq!(mock.seen.lock().unwrap().len(), before);
+        let sent_before_exit = state.push.metrics().sent;
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.exited",
+                "ts": Utc::now().to_rfc3339(),
+                "host_id": "host-push",
+                "run_id": "run-push",
+                "seq": 6,
+                "data": { "exit_code": 2 }
+            }),
+        )
+        .await;
+        assert!(wait_for(|| mock.seen.lock().unwrap().len() == before + 2).await);
+        assert_eq!(state.push.metrics().sent, sent_before_exit + 1);
+        let _ = host.close(None).await;
+        mock.handle.abort();
         handle.abort();
     }
 }

@@ -1,10 +1,10 @@
 <script lang="ts">
   export let events: any[] = [];
-  export let token: string = "";
+  export let authenticated: boolean = false;
   export let view: string = "";
 </script>
 
-{#if token && view === "settings"}
+{#if authenticated && view === "settings"}
   <section>
     <h2>事件</h2>
     <pre>{JSON.stringify(events[0] ?? null, null, 2)}</pre>

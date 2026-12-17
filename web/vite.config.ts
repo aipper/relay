@@ -26,14 +26,26 @@ export default defineConfig({
     VitePWA({
       disable: disablePwa,
       registerType: "autoUpdate",
+      strategies: "injectManifest",
+      srcDir: "src",
+      filename: "sw.ts",
       manifest: {
         name: "relay",
         short_name: "relay",
+        description: "远程 AI 编码工作台",
         start_url: "/",
+        scope: "/",
         display: "standalone",
-        background_color: "#0b1020",
-        theme_color: "#0b1020",
-        icons: [],
+        background_color: "#0d1512",
+        theme_color: "#0d1512",
+        icons: [
+          { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "/icons/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+        ],
+      },
+      injectManifest: {
+        globPatterns: ["**/*.{js,css,html,svg,png,ico,webmanifest}"],
       },
     }),
   ],
@@ -41,6 +53,8 @@ export default defineConfig({
     proxy: {
       "/health": apiTarget,
       "/auth": apiTarget,
+      "/pair": apiTarget,
+      "/push": apiTarget,
       "/hosts": apiTarget,
       "/sessions": apiTarget,
       "/server": apiTarget,

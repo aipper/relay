@@ -11,6 +11,10 @@ pub struct Config {
     pub store_raw_input: bool,
     pub redaction_extra_regex: Vec<String>,
     pub host_offline_stale_secs: u64,
+    pub public_base_url: Option<String>,
+    pub vapid_private_key: Option<String>,
+    pub vapid_subject: String,
+    pub push_allow_insecure: bool,
 }
 
 impl Config {
@@ -52,6 +56,36 @@ impl Config {
             })
             .unwrap_or_default();
 
+        let public_base_url = match std::env::var("PUBLIC_BASE_URL") {
+            Ok(v) => {
+                let t = v.trim().trim_end_matches('/').to_string();
+                if t.is_empty() {
+                    None
+                } else if !(t.starts_with("http://") || t.starts_with("https://"))
+                    || t.chars().any(|c| c.is_whitespace() || c.is_control())
+                {
+                    return Err(anyhow!(
+                        "invalid PUBLIC_BASE_URL (expected http(s)://host[:port])"
+                    ));
+                } else {
+                    Some(t)
+                }
+            }
+            Err(_) => None,
+        };
+        let vapid_private_key = std::env::var("VAPID_PRIVATE_KEY")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let vapid_subject = std::env::var("VAPID_SUBJECT")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "mailto:admin@localhost".to_string());
+        let push_allow_insecure = std::env::var("RELAY_PUSH_ALLOW_INSECURE")
+            .ok()
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
         Ok(Self {
             bind_addr,
             database_url,
@@ -61,6 +95,10 @@ impl Config {
             store_raw_input,
             redaction_extra_regex,
             host_offline_stale_secs: host_offline_stale_secs(),
+            public_base_url,
+            vapid_private_key,
+            vapid_subject,
+            push_allow_insecure,
         })
     }
 }

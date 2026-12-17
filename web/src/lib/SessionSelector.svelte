@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onMount } from "svelte";
 
-  export let token: string = "";
+  export let authenticated: boolean = false;
   export let currentSessionId: string = "";
   export let baseUrl: string = "";
 
@@ -27,15 +27,15 @@
   });
 
   async function fetchSessions() {
-    if (!token || !baseUrl) {
-      error = "Missing auth token or base URL";
+    if (!authenticated || !baseUrl) {
+      error = "Missing auth or base URL";
       return;
     }
     loading = true;
     error = "";
     try {
       const resp = await fetch(`${baseUrl}/sessions?limit=50`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: "same-origin",
       });
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}`);
@@ -89,31 +89,12 @@
   {:else}
     <ul class="session-list">
       {#each sessions as session (session.id)}
-        <li>
-          <button
-            class="session-item"
-            class:selected={session.id === currentSessionId}
-            on:click={() => selectSession(session)}
-          >
-            <div class="session-main">
-              <span class="session-id">{session.id}</span>
-              <span class="session-status" class:running={session.status === "running"}>
-                {statusLabel(session.status)}
-              </span>
-            </div>
-            <div class="session-meta">
-              <span class="host">{session.host_id}</span>
-              <span class="tool">{session.tool}</span>
-              {#if session.opencode_session_id}
-                <span class="opencode-session" title="OpenCode Session">
-                  🎭 {session.opencode_session_id}
-                </span>
-              {/if}
-              <span class="time">{formatTime(session.started_at)}</span>
-            </div>
-            {#if session.cwd}
-              <div class="cwd" title="工作目录">{session.cwd}</div>
-            {/if}
+        <li class:active={session.id === currentSessionId}>
+          <button class="session-item" on:click={() => selectSession(session)} type="button">
+            <span class="session-id">{session.id}</span>
+            <span class="session-tool">{session.tool}</span>
+            <span class="session-status" data-status={session.status}>{statusLabel(session.status)}</span>
+            <span class="session-time">{formatTime(session.last_active_at ?? session.started_at)}</span>
           </button>
         </li>
       {/each}
@@ -123,128 +104,95 @@
 
 <style>
   .session-selector {
-    background: #fff;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
+    margin-top: 12px;
+    margin-bottom: 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-surface);
     padding: 12px;
-    max-height: 400px;
-    overflow-y: auto;
   }
-
   .header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 12px;
+    margin-bottom: 8px;
   }
-
   .header h3 {
     margin: 0;
-    font-size: 14px;
-    color: #1e293b;
+    font-size: 13px;
+    font-weight: 600;
   }
-
   .refresh-btn {
-    padding: 4px 12px;
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 8px;
     font-size: 12px;
-    background: #f1f5f9;
-    border: 1px solid #cbd5e1;
-    border-radius: 4px;
     cursor: pointer;
+    color: var(--text-dim);
   }
-
-  .refresh-btn:hover {
-    background: #e2e8f0;
-  }
-
   .error {
-    color: #dc2626;
+    color: var(--danger);
     font-size: 12px;
-    padding: 8px;
-    background: #fef2f2;
-    border-radius: 4px;
+    margin-bottom: 8px;
   }
-
   .empty {
-    color: #64748b;
+    color: var(--muted);
     font-size: 12px;
-    text-align: center;
-    padding: 20px;
   }
-
   .session-list {
     list-style: none;
-    margin: 0;
     padding: 0;
-  }
-
-  .session-list li {
-    margin-bottom: 4px;
-  }
-
-  .session-item {
-    width: 100%;
-    text-align: left;
-    padding: 8px 12px;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-
-  .session-item:hover {
-    background: #f1f5f9;
-    border-color: #94a3b8;
-  }
-
-  .session-item.selected {
-    background: #eff6ff;
-    border-color: #3b82f6;
-  }
-
-  .session-main {
+    margin: 0;
     display: flex;
-    justify-content: space-between;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .session-list li button {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
     align-items: center;
-    margin-bottom: 4px;
+    padding: 8px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+    font-size: 12px;
+    color: var(--text);
   }
-
+  .session-list li button:hover {
+    background: var(--surface-2);
+  }
+  .session-list li.active button {
+    border-color: var(--accent);
+    background: var(--surface-2);
+  }
   .session-id {
-    font-family: monospace;
-    font-size: 13px;
-    color: #1e293b;
+    font-family: "Geist Mono", "Fira Code", monospace;
+    font-weight: 600;
   }
-
+  .session-tool {
+    color: var(--text-dim);
+  }
   .session-status {
     font-size: 11px;
     padding: 2px 6px;
-    border-radius: 10px;
-    background: #e2e8f0;
-    color: #64748b;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--text-dim);
   }
-
-  .session-status.running {
-    background: #dcfce7;
-    color: #16a34a;
+  .session-status[data-status="running"] {
+    color: color-mix(in srgb, var(--success) 82%, var(--text));
   }
-
-  .session-meta {
-    display: flex;
-    gap: 8px;
+  .session-status[data-status="awaiting_approval"] {
+    color: color-mix(in srgb, var(--warning) 62%, var(--text));
+  }
+  .session-time {
+    margin-left: auto;
+    color: var(--muted);
     font-size: 11px;
-    color: #64748b;
-  }
-
-  .opencode-session {
-    color: #7c3aed;
-  }
-
-  .cwd {
-    font-size: 10px;
-    color: #94a3b8;
-    margin-top: 4px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 </style>

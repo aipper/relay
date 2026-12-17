@@ -9,7 +9,7 @@
   export let hostLogsLines: string = "";
   export let hostLogsMaxBytes: string = "";
   export let status: string = "";
-  export let token: string = "";
+  export let authenticated: boolean = false;
 
   export let onRefreshHosts: () => void = () => {};
   export let onFetchHostInfo: () => void = () => {};
@@ -21,7 +21,7 @@
 <section>
   <h2>主机诊断（WS-RPC）</h2>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-    <button on:click={onRefreshHosts} disabled={!token}>刷新主机</button>
+    <button on:click={onRefreshHosts} disabled={!authenticated}>刷新主机</button>
   </div>
   <label>
     主机 ID

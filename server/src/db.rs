@@ -134,6 +134,61 @@ CREATE TABLE IF NOT EXISTS events (
     )
     .execute(pool)
     .await?;
+    sqlx::query(
+        r#"
+CREATE TABLE IF NOT EXISTS app_sessions (
+  id TEXT PRIMARY KEY NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  last_seen_at TEXT,
+  revoked_at TEXT
+);
+"#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+CREATE TABLE IF NOT EXISTS pairing_codes (
+  code_hash TEXT PRIMARY KEY NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT
+);
+"#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id TEXT PRIMARY KEY NOT NULL,
+  app_session_id TEXT NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  last_success_at TEXT
+);
+"#,
+    )
+    .execute(pool)
+    .await?;
+    let _ =
+        sqlx::query("CREATE INDEX IF NOT EXISTS app_sessions_token ON app_sessions(token_hash);")
+            .execute(pool)
+            .await;
+    let _ = sqlx::query(
+        "CREATE INDEX IF NOT EXISTS push_subscriptions_session ON push_subscriptions(app_session_id);",
+    )
+    .execute(pool)
+    .await;
+    let _ = sqlx::query(
+        "CREATE INDEX IF NOT EXISTS pairing_codes_expiry ON pairing_codes(expires_at);",
+    )
+    .execute(pool)
+    .await;
 
     // Best-effort schema upgrades for dev (ignore if already exists).
     let _ = sqlx::query("ALTER TABLE events ADD COLUMN input_id TEXT;")
@@ -1108,6 +1163,241 @@ ORDER BY COALESCE(last_active_at, started_at) DESC
     .await?;
     Ok(rows)
 }
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AppSessionRow {
+    pub id: String,
+    pub created_at: String,
+    pub expires_at: String,
+    pub revoked_at: Option<String>,
+}
+
+pub async fn create_app_session(
+    pool: &Db,
+    id: &str,
+    token_hash: &str,
+    created_at: &str,
+    expires_at: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO app_sessions (id, token_hash, created_at, expires_at, last_seen_at, revoked_at) VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
+    )
+    .bind(id)
+    .bind(token_hash)
+    .bind(created_at)
+    .bind(expires_at)
+    .bind(created_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn find_valid_app_session_by_token_hash(
+    pool: &Db,
+    token_hash: &str,
+    now_rfc3339: &str,
+) -> anyhow::Result<Option<AppSessionRow>> {
+    let row = sqlx::query_as::<_, AppSessionRow>(
+        "SELECT id, created_at, expires_at, revoked_at FROM app_sessions WHERE token_hash=?1 AND revoked_at IS NULL AND expires_at > ?2 LIMIT 1",
+    )
+    .bind(token_hash)
+    .bind(now_rfc3339)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(ref session) = row {
+        let _ = sqlx::query("UPDATE app_sessions SET last_seen_at=?2 WHERE id=?1")
+            .bind(&session.id)
+            .bind(now_rfc3339)
+            .execute(pool)
+            .await;
+    }
+    Ok(row)
+}
+
+pub async fn revoke_app_session(
+    pool: &Db,
+    session_id: &str,
+    now_rfc3339: &str,
+) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE app_sessions SET revoked_at=COALESCE(revoked_at, ?2) WHERE id=?1")
+        .bind(session_id)
+        .bind(now_rfc3339)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM push_subscriptions WHERE app_session_id=?1")
+        .bind(session_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn cleanup_expired_app_data(pool: &Db, now_rfc3339: &str) -> anyhow::Result<u64> {
+    let mut tx = pool.begin().await?;
+    let res = sqlx::query(
+        "DELETE FROM push_subscriptions WHERE app_session_id IN (SELECT id FROM app_sessions WHERE revoked_at IS NOT NULL OR expires_at <= ?1)",
+    )
+    .bind(now_rfc3339)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM pairing_codes WHERE expires_at <= ?1 OR used_at IS NOT NULL")
+        .bind(now_rfc3339)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(res.rows_affected())
+}
+
+pub async fn create_pairing_code(
+    pool: &Db,
+    code_hash: &str,
+    created_at: &str,
+    expires_at: &str,
+) -> anyhow::Result<()> {
+    sqlx::query("DELETE FROM pairing_codes WHERE expires_at <= ?1 OR used_at IS NOT NULL")
+        .bind(created_at)
+        .execute(pool)
+        .await?;
+    sqlx::query("INSERT INTO pairing_codes (code_hash, created_at, expires_at, used_at) VALUES (?1, ?2, ?3, NULL)")
+        .bind(code_hash)
+        .bind(created_at)
+        .bind(expires_at)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn consume_pairing_code_and_create_session(
+    pool: &Db,
+    code_hash: &str,
+    now_rfc3339: &str,
+    session_id: &str,
+    token_hash: &str,
+    session_created_at: &str,
+    session_expires_at: &str,
+) -> anyhow::Result<bool> {
+    let mut tx = pool.begin().await?;
+    let res = sqlx::query(
+        "UPDATE pairing_codes SET used_at=?2 WHERE code_hash=?1 AND used_at IS NULL AND expires_at > ?2",
+    )
+    .bind(code_hash)
+    .bind(now_rfc3339)
+    .execute(&mut *tx)
+    .await?;
+    if res.rows_affected() != 1 {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO app_sessions (id, token_hash, created_at, expires_at, last_seen_at, revoked_at) VALUES (?1, ?2, ?3, ?4, ?3, NULL)",
+    )
+    .bind(session_id)
+    .bind(token_hash)
+    .bind(session_created_at)
+    .bind(session_expires_at)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct PushSubscriptionRow {
+    pub id: String,
+    pub app_session_id: String,
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+    pub created_at: String,
+    pub last_success_at: Option<String>,
+}
+
+pub async fn upsert_push_subscription(
+    pool: &Db,
+    id: &str,
+    app_session_id: &str,
+    endpoint: &str,
+    p256dh: &str,
+    auth: &str,
+    created_at: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        r#"
+INSERT INTO push_subscriptions (id, app_session_id, endpoint, p256dh, auth, created_at, last_success_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)
+ON CONFLICT(endpoint) DO UPDATE SET
+  app_session_id=excluded.app_session_id,
+  p256dh=excluded.p256dh,
+  auth=excluded.auth
+"#,
+    )
+    .bind(id)
+    .bind(app_session_id)
+    .bind(endpoint)
+    .bind(p256dh)
+    .bind(auth)
+    .bind(created_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn unsubscribe_push_subscription(
+    pool: &Db,
+    app_session_id: &str,
+    endpoint: &str,
+) -> anyhow::Result<bool> {
+    let res = sqlx::query("DELETE FROM push_subscriptions WHERE app_session_id=?1 AND endpoint=?2")
+        .bind(app_session_id)
+        .bind(endpoint)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+pub async fn delete_push_subscription_by_endpoint(pool: &Db, endpoint: &str) -> anyhow::Result<()> {
+    sqlx::query("DELETE FROM push_subscriptions WHERE endpoint=?1")
+        .bind(endpoint)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn list_active_push_subscriptions(
+    pool: &Db,
+    now_rfc3339: &str,
+) -> anyhow::Result<Vec<PushSubscriptionRow>> {
+    let rows = sqlx::query_as::<_, PushSubscriptionRow>(
+        r#"
+SELECT sub.id, sub.app_session_id, sub.endpoint, sub.p256dh, sub.auth, sub.created_at, sub.last_success_at
+FROM push_subscriptions sub
+JOIN app_sessions s ON s.id = sub.app_session_id
+WHERE s.revoked_at IS NULL AND s.expires_at > ?1
+ORDER BY sub.created_at ASC
+"#,
+    )
+    .bind(now_rfc3339)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn mark_push_success(pool: &Db, endpoint: &str, now_rfc3339: &str) -> anyhow::Result<()> {
+    sqlx::query("UPDATE push_subscriptions SET last_success_at=?2 WHERE endpoint=?1")
+        .bind(endpoint)
+        .bind(now_rfc3339)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn count_awaiting_approval(pool: &Db) -> anyhow::Result<i64> {
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE status='awaiting_approval'")
+            .fetch_one(pool)
+            .await?;
+    Ok(count)
+}
 
 #[derive(sqlx::FromRow, serde::Serialize)]
 pub struct RunRow {
@@ -1875,5 +2165,135 @@ CREATE TABLE IF NOT EXISTS runs (
         assert!(active.contains(&"run-input".to_string()));
         assert!(!active.contains(&"run-exited".to_string()));
         assert!(!active.contains(&"run-stale".to_string()));
+    }
+    #[tokio::test]
+    async fn mobile_session_and_push_helpers_migrate_idempotently() {
+        let db = legacy_db().await;
+        init(&db).await.unwrap();
+        init(&db).await.unwrap();
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('app_sessions','pairing_codes','push_subscriptions') ORDER BY name",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        assert_eq!(
+            tables,
+            vec!["app_sessions", "pairing_codes", "push_subscriptions"]
+        );
+
+        let now = Utc::now();
+        let now_s = now.to_rfc3339();
+        let exp_s = (now + chrono::Duration::seconds(300)).to_rfc3339();
+        create_pairing_code(&db, "pair-hash", &now_s, &exp_s)
+            .await
+            .unwrap();
+        assert!(
+            consume_pairing_code_and_create_session(
+                &db,
+                "pair-hash",
+                &now_s,
+                "sess-1",
+                "tok-hash",
+                &now_s,
+                &exp_s,
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            !consume_pairing_code_and_create_session(
+                &db,
+                "pair-hash",
+                &now_s,
+                "sess-replay",
+                "tok-replay",
+                &now_s,
+                &exp_s,
+            )
+            .await
+            .unwrap()
+        );
+        let found = find_valid_app_session_by_token_hash(&db, "tok-hash", &now_s)
+            .await
+            .unwrap()
+            .expect("session");
+        assert_eq!(found.id, "sess-1");
+
+        upsert_push_subscription(
+            &db,
+            "push-1",
+            "sess-1",
+            "https://push.test/a",
+            &"A".repeat(87),
+            &"B".repeat(22),
+            &now_s,
+        )
+        .await
+        .unwrap();
+        let listed = list_active_push_subscriptions(&db, &now_s).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].app_session_id, "sess-1");
+        assert!(
+            !unsubscribe_push_subscription(&db, "other-session", "https://push.test/a")
+                .await
+                .unwrap()
+        );
+        assert!(
+            unsubscribe_push_subscription(&db, "sess-1", "https://push.test/a")
+                .await
+                .unwrap()
+        );
+
+        upsert_push_subscription(
+            &db,
+            "push-2",
+            "sess-1",
+            "https://push.test/b",
+            &"A".repeat(87),
+            &"B".repeat(22),
+            &now_s,
+        )
+        .await
+        .unwrap();
+        revoke_app_session(&db, "sess-1", &now_s).await.unwrap();
+        assert!(
+            find_valid_app_session_by_token_hash(&db, "tok-hash", &now_s)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            list_active_push_subscriptions(&db, &now_s)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        upsert_run_started(
+            &db,
+            "run-pending",
+            "proj-test",
+            "host-1",
+            "opencode",
+            None,
+            "/work",
+            now,
+        )
+        .await
+        .unwrap();
+        set_run_pending_permission(
+            &db,
+            "run-pending",
+            now,
+            "req-pending",
+            Some("permission"),
+            Some("prompt"),
+            Some("fs.write"),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(count_awaiting_approval(&db).await.unwrap(), 1);
     }
 }

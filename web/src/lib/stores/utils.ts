@@ -16,11 +16,11 @@ export function toWsBase(url: string) {
 }
 
 export async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<Response> {
-  if (typeof AbortController === "undefined" || init.signal) return await fetch(url, init);
+  if (typeof AbortController === "undefined" || init.signal) return await fetch(url, { credentials: "same-origin", ...init });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetch(url, { credentials: "same-origin", ...init, signal: controller.signal });
   } catch (e) {
     const name = e && typeof e === "object" && "name" in e ? String((e as { name?: unknown }).name) : "";
     if (name === "AbortError") {
@@ -511,4 +511,118 @@ export function buildProjectGroups(
     return a.project_id.localeCompare(b.project_id);
   });
   return result;
+}
+
+export type AppRoute =
+  | { name: "home" }
+  | { name: "pair"; code: string }
+  | { name: "run"; runId: string; focus?: string; req?: string; seq?: string };
+
+/** Parse the PWA hash routes without a router dependency. */
+export function parseHashRoute(hash: string): AppRoute {
+  const raw = (hash || "").replace(/^#/, "");
+  if (!raw || raw === "/") return { name: "home" };
+  const [path, query = ""] = raw.split("?", 2);
+  const params = new URLSearchParams(query);
+  if (path === "/pair") {
+    const code = (params.get("code") ?? "").trim();
+    return code ? { name: "pair", code } : { name: "home" };
+  }
+  const match = path.match(/^\/r\/([^/]+)$/);
+  if (match) {
+    let runId = "";
+    try {
+      runId = decodeURIComponent(match[1] ?? "").trim();
+    } catch {
+      runId = "";
+    }
+    if (runId) {
+      return {
+        name: "run",
+        runId,
+        focus: params.get("focus") ?? undefined,
+        req: params.get("req") ?? undefined,
+        seq: params.get("seq") ?? undefined,
+      };
+    }
+  }
+  return { name: "home" };
+}
+
+export function approvalDeepLink(baseUrl: string, runId: string, requestId: string): string {
+  const base = baseUrl.replace(/\/$/, "");
+  return `${base}/#/r/${encodeURIComponent(runId)}?focus=approval&req=${encodeURIComponent(requestId)}`;
+}
+
+export function base64UrlToUint8Array(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+export function pushSubscriptionBody(subscription: { toJSON?: () => any; endpoint?: string; keys?: any }): {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+} {
+  let raw: any = subscription;
+  if (typeof subscription.toJSON === "function") {
+    try {
+      raw = subscription.toJSON();
+    } catch {
+      raw = subscription;
+    }
+  }
+  return {
+    endpoint: typeof raw?.endpoint === "string" ? raw.endpoint : "",
+    keys: {
+      p256dh: typeof raw?.keys?.p256dh === "string" ? raw.keys.p256dh : "",
+      auth: typeof raw?.keys?.auth === "string" ? raw.keys.auth : "",
+    },
+  };
+}
+
+export type PushEnvironment = "unsupported" | "install" | "disabled" | "ready";
+
+export function isIosBrowserTab(
+  userAgent: string,
+  standalone: boolean,
+  maxTouchPoints = 0,
+  platform = "",
+): boolean {
+  const ios = /iPad|iPhone|iPod/.test(userAgent) || (platform === "MacIntel" && maxTouchPoints > 1);
+  return ios && !standalone;
+}
+
+export function isStandaloneDisplay(): boolean {
+  if (typeof window === "undefined") return false;
+  const mq = typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  return Boolean(mq || nav.standalone === true);
+}
+
+export function pushEnvironmentState(opts: {
+  supported: boolean;
+  enabled: boolean;
+  iosTab: boolean;
+}): PushEnvironment {
+  if (!opts.supported) return "unsupported";
+  if (!opts.enabled) return "disabled";
+  if (opts.iosTab) return "install";
+  return "ready";
+}
+
+export function pairingRemainingSeconds(expiresAt: string, nowMs = Date.now()): number {
+  const target = Date.parse(expiresAt);
+  if (!Number.isFinite(target)) return 0;
+  return Math.max(0, Math.ceil((target - nowMs) / 1000));
+}
+
+export function formatPairingCountdown(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const mm = Math.floor(s / 60);
+  const ss = s % 60;
+  return `${mm}:${String(ss).padStart(2, "0")}`;
 }

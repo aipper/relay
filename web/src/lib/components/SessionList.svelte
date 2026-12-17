@@ -3,7 +3,7 @@
   import SessionSelector from "../SessionSelector.svelte";
   import ToolsPanel from "./ToolsPanel.svelte";
 
-  export let token: string = "";
+  export let authenticated: boolean = false;
   export let selectedRunId: string = "";
   export let sessionSearch: string = "";
   export let apiBaseUrl: string = "";
@@ -296,7 +296,7 @@
       aria-expanded={showSessionSelector}
       title={showSessionSelector ? "关闭会话选择" : "新建会话"}
       on:click={() => { showSessionSelector = !showSessionSelector; }}
-      disabled={!token}
+      disabled={!authenticated}
     >{showSessionSelector ? "×" : "+"}</button>
   </div>
 
@@ -330,7 +330,7 @@
 
     {#if showSessionSelector}
       <SessionSelector
-        {token}
+        {authenticated}
         baseUrl={apiBaseUrl}
         currentSessionId={selectedRunId}
         on:select={onSessionSelect}

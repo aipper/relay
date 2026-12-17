@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { relay } from "./lib/stores/relay-store.svelte";
+  import { parseHashRoute } from "./lib/stores/utils";
   import LoginPage from "./lib/pages/LoginPage.svelte";
+  import PairPage from "./lib/pages/PairPage.svelte";
   import SessionsPage from "./lib/pages/SessionsPage.svelte";
   import LaunchPage from "./lib/pages/LaunchPage.svelte";
   import SettingsPage from "./lib/pages/SettingsPage.svelte";
@@ -24,33 +26,52 @@
     let inFlight = false;
     const timer = setInterval(async () => {
       if (stopped || inFlight) return;
-      if (!relay.token || relay.status === "connected" || relay.status === "checking" || relay.status === "connecting") return;
+      if (!relay.authenticated || relay.status === "connected" || relay.status === "checking" || relay.status === "connecting") return;
       inFlight = true;
-      try { await Promise.all([relay.refreshHosts(), relay.refreshRuns(), relay.refreshProjects()]);
+      try {
+        await Promise.all([relay.refreshHosts(), relay.refreshRuns(), relay.refreshProjects()]);
       } finally { inFlight = false; }
     }, 10000);
 
-    if (relay.token) relay.resumeFromStoredToken();
+    const handleRoute = () => {
+      const route = parseHashRoute(window.location.hash);
+      relay.handleRoute(route);
+      if (route.name !== "pair" && !relay.authenticated && !relay.sessionChecked) {
+        void relay.bootstrap();
+      }
+    };
 
-    return () => { stopped = true; clearInterval(timer); mq.removeEventListener("change", apply); };
+    void relay.initPush();
+    handleRoute();
+    window.addEventListener("hashchange", handleRoute);
+
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      mq.removeEventListener("change", apply);
+      window.removeEventListener("hashchange", handleRoute);
+    };
   });
 
   $effect(() => {
-    if (relay.selectedRunId && relay.token && relay.status === "connected") {
+    if (relay.selectedRunId && relay.authenticated && relay.status === "connected") {
       relay.subscribeToRun(relay.selectedRunId);
     }
   });
 
   $effect(() => {
     const a = relay.selectedAwaiting;
+    const focusReq = relay.approvalFocusRequest;
     if (!relay.selectedRunId || !a) return;
 
-    if (relay.awaitingIsApproval(a) && !relay.approvalModalOpen) {
+    if (relay.awaitingIsApproval(a)) {
       const key = (a.request_id ?? a.op_tool ?? "").trim();
-      if (key && lastSeenApprovalRequest[relay.selectedRunId] !== key) {
-        lastSeenApprovalRequest = { ...lastSeenApprovalRequest, [relay.selectedRunId]: key };
-        relay.approvalModalShowArgs = false;
+      const deepMatch = Boolean(focusReq) && (focusReq === "*" || (key !== "" && key === focusReq));
+      if ((!relay.approvalModalOpen && key && lastSeenApprovalRequest[relay.selectedRunId] !== key) || deepMatch) {
+        if (key) lastSeenApprovalRequest = { ...lastSeenApprovalRequest, [relay.selectedRunId]: key };
+        relay.approvalModalShowArgs = deepMatch;
         relay.approvalModalOpen = true;
+        if (deepMatch) relay.approvalFocusRequest = "";
       }
     }
 
@@ -70,11 +91,13 @@
     }
   });
 
-  const showLogin = $derived(!relay.token);
-  const currentView = $derived(relay.token ? relay.view : "login");
+  const showLogin = $derived(!relay.authenticated && !relay.pairingRoute);
+  const currentView = $derived(relay.authenticated ? relay.view : "login");
 </script>
 
-{#if showLogin}
+{#if relay.pairingRoute}
+  <PairPage />
+{:else if showLogin}
   <LoginPage />
 {:else}
   <PageShell>

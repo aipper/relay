@@ -1,5 +1,29 @@
 export type Health = { name: string; version: string };
-export type LoginResponse = { access_token: string };
+export type LoginResponse = { access_token?: string; expires_at?: string };
+
+export type AuthSessionResponse = {
+  authenticated: boolean;
+  username?: string;
+  expires_at?: string;
+};
+
+export type PairStartResponse = {
+  code: string;
+  url: string;
+  qr_svg: string;
+  expires_at: string;
+};
+
+export type PairCompleteResponse = {
+  username?: string;
+  expires_at?: string;
+};
+
+export type PushConfigResponse = {
+  enabled: boolean;
+  public_key: string | null;
+  subject?: string;
+};
 
 export type RunRow = {
   id: string;
@@ -165,4 +189,17 @@ export type ProjectGroup = {
   sessions: RunRow[];
   counts: { running: number; pending: number };
   latest_at: string;
+};
+
+export type PairingRouteState = {
+  code: string;
+  status: "loading" | "success" | "error";
+  error?: string;
+};
+
+export type DeepLinkTarget = {
+  runId: string;
+  focus?: string;
+  req?: string;
+  seq?: string;
 };
