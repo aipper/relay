@@ -82,7 +82,7 @@
 ### happy 对齐原则（本项目落地口径）
 
 - **保持现有架构**：继续使用 `server/hostd` + WS fan-out + HTTP API；不引入 Happy 的 React Native 体系。
-- **认证维持现状**：继续用 `/auth/login` + JWT；不引入 Happy 的多用户体系。
+- **认证维持单管理员**：保留 `/auth/login` 密码登录 + JWT（CLI/API 继续 Bearer）；浏览器端按 WEB-082 使用一次性配对码/登录换取 30 天 HttpOnly Cookie 应用会话（不再把 token 写 localStorage 或 WS URL），不引入 Happy 的多用户体系。
 - **不做 E2E 加密**（后续可选）：当前 `events` 存储与消息模型只保证 redaction（避免 secrets 落库），不承诺端到端加密。
 
 ### happy 能力拆解（按模块）
@@ -276,9 +276,9 @@
   - 实时日志（live logs）；
   - 审批与输入流转：approve/deny/input。
 - 交互与信息展示（MVP）：
-  - 登录成功后将 `token`（JWT）与用户名持久化到 localStorage；刷新页面不退出（可关闭）。
+  - 浏览器登录（`/auth/login`）或一次性配对码（`/#/pair?code=`）成功后由服务端设置 HttpOnly `SameSite=Lax` `relay_session` Cookie（30 天 TTL），刷新/重启 PWA 通过 `GET /auth/session` 恢复会话；不再将 token 持久化到 localStorage 或放入 `/ws/app?token=` 查询（取代旧 localStorage token 持久化，见 WEB-082）。
   - 提供“记住密码（本机）”开关；开启后将密码存入 localStorage，并在 token 失效时可自动重登（个人使用；共享设备不建议开启）。
-  - 认证失败（HTTP 401 / token 失效）时自动清除 token 并回到登录页，提示“登录已过期”。
+  - 认证失败（HTTP 401 / WS 4401 / Cookie 会话过期或撤销）时清除客户端会话态并回到登录页，提示“登录已过期”；未完成的深链（如审批通知）在重新登录/配对后恢复。
   - 首页以 session 维度展示列表（语义对齐 runs），待审批时每条显示“等待原因 + 会话工具/模型（run.tool）+ 待审批操作工具名（op_tool）”。
   - 列表仅展示状态，不提供 approve/deny，避免误操作。
   - 会话详情以消息流为主视图，并显示 `run_id`、`status`、`host_id`、`cwd`、host 在线状态（圆点 + 文本）、工具/模型（简单 SVG 图标，品牌色）、权限模式元信息；不展示 host 名称。
@@ -409,6 +409,22 @@
   - `hosts` 增加 `token_hash_prev` + `grace_until`（两者必须同时存在或同时为空，由 DB 约束/触发器保证）；server 处理 `rpc.host.rotate_token`（不记录/不回显 token）：新 hash 为当前、旧 hash 进入 prev 槽并设置 `grace_until = now + 24 h`；旧 token 仅在 `now < grace_until` 时可通过 TOFU 校验，`now >= grace_until` 拒绝并清理过期 prev。
   - 统一 payload 预算（服务端与 hostd 出口，幂等）：`run.output.data.text` 超 64 KiB 按 UTF-8 字符边界截前缀并累计 `data.truncated_bytes`；其它结构化 `data` 序列化 ≤ 8 KiB，原始长度 ≤1 KiB 的字符串绝不缩短（保留 id/路径），超长字符串按需截断，仍超限则丢弃尾部数组元素/字段，累计写入顶层 `data.truncated_bytes`；重复执行不改变已截断 payload、不重复计数。
   - 测试：protocol limits/scalars/close/payload 单测与旧载荷 round-trip；server 迁移/宽限/hello/慢客户端队列/首帧/空闲/超大帧/限流/host offline 行为与故障注入测试；hostd hello/capabilities/预算/spool TTL；web close 映射单测；全量既有门禁保持绿。
+
+- [Req_ID: SRV-003] 移动访问服务端：一次性配对码 + 30 天 Cookie 会话 + Web Push 订阅/触发/载荷（路线图 P4）：
+  - 会话与配对：新增 `app_sessions(id, token_hash, created_at, expires_at, last_seen_at, revoked_at)` 与 `pairing_codes(code_hash, expires_at, used_at)`；`POST /pair/start`（需 cookie 或 Bearer 认证）生成 32 字节一次性码（仅存 sha256，TTL 5 分钟）并返回 `{code, url, qr_svg, expires_at}`（QR 为 server 生成 SVG，URL origin 取 `PUBLIC_BASE_URL` 否则请求 Host/Proto）；`POST /pair/complete {code}` 无认证但受 per-source 限流，校验未用/未过期后事务标记 `used_at` 并创建 30 天 `app_session`，设置 `relay_session` HttpOnly/SameSite=Lax/Path=/ Cookie（HTTPS 下 Secure），返回 `{username, expires_at}`。
+  - 认证兼容：`/auth/login` 继续返回 `access_token`（CLI/API Bearer）并同时设置同一 Cookie；新增 `GET /auth/session`（返回 `{authenticated, username, expires_at}` 或 401）与 `POST /auth/logout`（撤销当前会话、删除其 push 订阅并清 Cookie）；所有 HTTP API 同时接受 `Authorization: Bearer` 与 Cookie；`/ws/app` 同时接受 Bearer（query/header，CLI 兼容）与 Cookie，过期/撤销返回 4401；浏览器不再依赖 localStorage token 或 `?token=`。
+  - Push 订阅：新增 `push_subscriptions(id, app_session_id, endpoint UNIQUE, p256dh, auth, created_at, last_success_at)`；`POST /push/subscribe`（认证）校验 endpoint 为 https（测试可显式 allow_insecure）、key 非空且长度受限并 upsert 绑定当前会话；`POST /push/unsubscribe` 删除订阅（必须匹配当前会话 endpoint）；`GET /push/config` 无秘密返回 `{enabled, public_key, subject}`；`VAPID_PRIVATE_KEY` 32 字节 P-256 标量 base64url 仅存 env，公钥在启动时由 `sad-web-push 0.12` 推导；`VAPID_SUBJECT` 默认 `mailto:admin@localhost`；私钥缺失/非法时 `enabled=false` 且不发送（生产配置写入 docs/deploy）。
+  - 触发与合并：仅 `run.permission_requested`、`run.awaiting_input`、`run.exited{code != 0}` 触发；后台 `PushService` 按 run 合并（coalesce 1 s，有界队列，满则丢最旧计 `queue_dropped`），发送前查 DB：waiting 类需 run 仍处于 `awaiting_approval`/`awaiting_input`、request_id 匹配且事件年龄 ≤15 分钟（陈旧/已处理不推并计 `skipped_stale`），`run.exited` 仅在 code≠0 时推一次；不阻塞 host/app WS。
+  - 载荷与发送：经 `sad-web-push` hyper-rustls 客户端（10 s 超时）发送 AES128GCM + VAPID；payload ≤4096 B，JSON 为 `{"web_push":8030,"notification":{"title","body","navigate","app_badge","tag","data":{"run_id","kind","seq"}}}`，`title` 与绝对 `navigate` 必填且 `navigate` 绝不截断/丢弃（审批：`<origin>/#/r/<run_id>?focus=approval&req=<request_id>`；退出：`<origin>/#/r/<run_id>?focus=exit&seq=<seq>`），`body` 只含脱敏单行摘要（≤200 字，不含参数/原文），`app_badge` 为 DB `awaiting_approval` 计数；超 4096 B 时仅继续截短 body 至合规。
+  - 清理与可观测：端点返回 404/`EndpointNotFound` 或 410/`EndpointNotValid` 时删除订阅；成功更新 `last_success_at`；日志仅聚合计数（sent/failed/deleted/coalesced/skipped_stale/queue_dropped），绝不记录 endpoint、p256dh/auth、VAPID 私钥/公钥敏感材料、token/hash、通知标题/正文/摘要内容。
+  - P4 常量落 `protocol/src/limits.rs` 单表：`pairing_code_ttl_secs=300`、`app_session_ttl_secs=2592000`、`push_payload_max_bytes=4096`、`push_coalesce_ms=1000`、`push_stale_ttl_secs=900`、`push_send_timeout_secs=10`；测试覆盖配对单次/过期/重放/限流、Cookie+WS 认证与 Bearer 兼容、订阅 upsert/清理、mock push endpoint 成功/404/410、payload 预算/强制 navigate/脱敏、合并/TTL/陈旧跳过与 exit 0 不推。
+- [Req_ID: WEB-082] 移动访问前端：配对 UI + Cookie 会话 + injectManifest SW + 深链审批（路线图 P4）：
+  - 配对与路由：设置页新增「配对移动设备」卡片，调用 `POST /pair/start` 展示 QR SVG（`role="img" aria-label="配对二维码"`）、复制链接按钮与 5 分钟到期倒计时/过期重生成/错误态；访问 `/#/pair?code=<code>` 进入配对页自动 `POST /pair/complete`，成功建立 Cookie 会话并进入会话列表，失败显示「配对码无效或已过期」与返回登录；配对码用于便捷把当前 PWA/设备关联到该 relay server。
+  - 会话状态：应用启动调用 `GET /auth/session` 恢复 Cookie 会话（不再读取/写入 localStorage token 或 `/ws/app?token=`）；登录 `/auth/login` 仍可用（服务端设 Cookie）；退出登录调用 `/auth/logout` 清会话；401/4401 回登录并保留待恢复深链；`relay-store` 所有 HTTP 请求同源携带 Cookie。
+  - PWA/SW：`vite.config.ts` 由 generateSW 切为 `injectManifest`（`web/src/sw.ts`）；SW `push` 解析 `web_push:8030`/`notification`，`title` 与 `navigate` 任一缺失则忽略且不调用 `showNotification`；有效时调用 `showNotification`（带 body/tag/data navigate）作为 Chrome/Android fallback；`notificationclick` 关闭通知、聚焦已有同源窗口并导航或 `openWindow(navigate)`；manifest 补 192/512/maskable 图标与 `apple-touch-icon`，`index.html` 补 `viewport-fit=cover` 与 apple standalone 元标记。
+  - Push UI：设置页新增「通知推送」卡片；`/push/config` 在加载时预取 VAPID 公钥；未安装/非 standalone 的 Safari tab 显示「请先添加到主屏幕后开启通知」而不渲染订阅按钮；不支持/服务端 disabled/权限拒绝/已订阅/订阅中/错误各有明确中文状态；点击订阅按钮在用户手势内同步调用 `pushManager.subscribe({userVisibleOnly:true, applicationServerKey})` 后再 POST `/push/subscribe`；取消订阅调用 `/push/unsubscribe`；每次应用启动若 push enabled 且支持则 `pushManager.getSubscription()` 并静默重 POST 订阅（无 `pushsubscriptionchange` 的 iOS 场景）。
+  - 深链：hash 路由解析 `#/r/<run_id>?focus=approval&req=<id>`（及 `#/pair?code=`）；未登录时记住待恢复路由，登录/配对成功后选中目标 run 并订阅；当待审批 request_id 匹配时自动打开既有 ApprovalModal 且预填/展开参数；无该 run/待审批时给 toast 并回会话列表；不引入新路由依赖。
+  - 验收：vitest 覆盖 hash/push/session helper；Playwright 全项目 desktop/tablet/mobile 覆盖配对码生成/兑换、Cookie 会话恢复、同步订阅调用、Safari tab 安装提示、深链审批打开与既有回归；1440/768/390 截图/A11y/对比度探针按冻结 `## Frontend plan`；真机 iPhone manual walkthrough 步骤与未运行原因写入 evidence。
 
 ## 配置与安全（Configuration & Security Requirements）
 

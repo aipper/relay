@@ -1,0 +1,23 @@
+{
+  "ws_change_version": 2,
+  "id": "pwa-push",
+  "title": "移动访问：PWA 配对会话 + Web Push + 深链审批（P4）",
+  "phase": "in-progress",
+  "created_at": "2026-12-17T09:07:33Z",
+  "base_truth_files": {
+    "AI_PROJECT.md": {
+      "mtime": 1785393132,
+      "sha256": "394d09dd6af812711bddd7219d4eb25954d4fde452ff9e3ca978d760c21f9af6"
+    },
+    "AI_WORKSPACE.md": {
+      "mtime": 1789634275,
+      "sha256": "d27fb1bca53205ea6ab8cff4af4e7dfbc1d91a612b2f0d5995732faf367bfb4e"
+    },
+    "REQUIREMENTS.md": {
+      "mtime": 1797498779,
+      "sha256": "5fe1d89b1af7d43eca8ce2c95fe12f58d5b811c37a45d265c6ebd12a368e741c"
+    }
+  },
+  "base_branch": "main",
+  "base_branch_set_at": "2026-12-17T09:07:33Z"
+}

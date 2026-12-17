@@ -2,6 +2,8 @@
 
 ## 2026-12-17
 - SRV-002：传输与协议硬化：limits 单表（首帧 2s、ping 15s/空闲 60s、1 MiB 帧、每 host 8 连接、pre-auth per-source 限速、有界队列 256、spool TTL 3 天）、scalars 标识校验、close codes 4401/4404/4408/4429 + `host_close_reason`、`run.host_offline` 与 web 三态、host hello 版本/能力落库、`rpc.host.rotate_token` 凭据双槽宽限、run.output 64 KiB / 结构化 8 KiB 幂等预算与 `truncated_bytes`。
+- SRV-003：移动访问服务端：一次性配对码（5 min/单次/hash）+ 30 天 HttpOnly `relay_session` Cookie 会话（浏览器 HTTP/WS Cookie 认证，CLI Bearer 兼容）、配对二维码、`app_sessions`/`pairing_codes`/`push_subscriptions` 表、VAPID env + `/push/config` + subscribe/unsubscribe、per-run 合并/15 min stale TTL/状态复检/404·410 清理、Declarative Web Push payload ≤4096 B 与聚合日志。
+- WEB-082：移动访问前端：设置页配对卡片（QR/链接/倒计时）、`/#/pair` 自动兑换、Cookie 会话启动恢复（去 localStorage token/URL token）、VitePWA injectManifest 手写 SW（必带 navigate / notificationclick 聚焦导航）、manifest/icons、手势内同步 `pushManager.subscribe` 与启动 `getSubscription()` 补订阅、Safari tab 安装提示、深链 `/#/r/<run_id>?focus=approval&req=<id>` 预填审批。
 
 ## 2026-12-16
 - WEB-079：PWA 视觉/密度/审批决策面重做（frontend-refresh 卡 1–9）：单滚动定高两列、composer 首屏可见、首屏 run ≥ 12、审批入口 ≤ 2 且 primary 唯一/Esc 可关、状态三通道、事件徽章词表、单品牌单搜索框、移动端 host·cwd·上下文常驻、去掉单 tab tab 条。
