@@ -168,7 +168,6 @@
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
-    transition: color var(--t-fast, 120ms) ease, background-color var(--t-fast, 120ms) ease, border-color var(--t-fast, 120ms) ease;
   }
 
   .top-nav-btn .nav-icon {
@@ -203,7 +202,6 @@
     background: var(--bg-surface);
     color: var(--text-secondary);
     cursor: pointer;
-    transition: border-color var(--t-fast, 120ms) ease, color var(--t-fast, 120ms) ease;
   }
 
   .sidebar-toggle:hover {
@@ -275,7 +273,6 @@
     background: transparent;
     color: var(--muted);
     cursor: pointer;
-    transition: color var(--t-fast, 120ms) ease;
   }
 
   .nav-btn.active {

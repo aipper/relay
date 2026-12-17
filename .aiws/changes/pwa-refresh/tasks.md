@@ -34,10 +34,10 @@
 
 - [x] 4.1 布局骨架（卡 3/6）：PageShell 改为 `100dvh` 定高 flex 壳（topbar / page-content / bottom-nav 正常流，不再 fixed 叠加）；SessionsPage 定高双列 `grid-template-rows:minmax(0,1fr)`，侧栏 `400px`（1440）/`clamp(300px,30vw,360px)`（1024）/`280px`（768）与主列各自内部滚动，composer 钉列尾；topbar 右侧导航 ≥769 显示、bottom-nav 仅 ≤768 显示；页面 padding 收到 `--s-1..--s-8` 4px 体系；移除 SessionDetail 的 mobile 全局隐藏/负 margin hack；TodoPanel 收进详情列可折叠 `待办` 抽屉；`refresh-layout.spec.ts` 覆盖 1440/1024/768/390
 - [x] 4.2 概览密度与右栏（卡 1/2）：概览双列 `400px / minmax(0,1fr)`（1024 clamp / 768 280px 由 4.1 骨架承接）；会话行改为 56px 三列（标题 / 统一 `.run-state[data-state]` 文字+形状+颜色胶囊 / meta `host · tool · 相对时间`，`cwd` 移出列表，选中态左侧 3px accent rail）；侧栏头 tab+`+ New Session` 合并一行、项目组头/行距压缩；概览右栏 = 工具条 + 统计四卡（总会话/活跃/在线主机/待处理）+「待你处理」清单（仅 awaiting_approval/awaiting_input，空整块不渲染，点击进入会话）；移动概览保留四卡与工具条；新增 `refresh-overview.spec.ts`（3 例，含 `?e2e_many=1` 17 run 下首屏完整可见 12 行 + 侧栏内部滚动）
-- [ ] 4.3 详情 transcript 与事件徽章（卡 3/5）：上下文条常驻；transcript 单列 72ch 居中、气泡 meta 收时间戳；徽章词表（用户输入/助手/工具调用/工具结果/审批/系统）；工具结果默认折叠单行
-- [ ] 4.4 移动端与 tab 条（卡 8/9）：390 详情常驻 host·cwd 与上下文计量条；去掉单 tab tab 条并把刷新收进上下文条；底部弹层/抽屉安全区
-- [ ] 4.5 token 收敛与动效：删除散落 `@keyframes`/旧 transition，仅 opacity/transform + `prefers-reduced-motion` 总开关
-- [ ] 4.6 `cd web && bun run test:unit` + `cd web && bun run build` 通过
+- [x] 4.3 详情 transcript 与事件徽章（卡 3/5）：SessionDetail 头部收敛为标题行+动作行，下方新增常驻 `.context-bar`（host 在线点+host_id/名称、cwd、run、tool、opencode session、活跃时间、模型下拉、`.ctx-bar` 上下文计量；桌面与 ≤767 均显示，390 实测 366×67 无溢出）；ChatFeed 新增 `.feed-column` `max-width:72ch;margin:0 auto` 居中（1440 实测列宽 641px、左右留白各 178px）；BlocksRenderer 重写气泡为「meta 行（`event-badge` + `chat-time`）+ 气泡」并移除裸 `.chat-ts`；新增 `blocks/badges.ts` 统一六词徽章（用户输入/助手/工具调用/工具结果/审批/系统）与单测；tool_pair / 未配对 tool.call/result 全部用默认折叠 `<details class="tool-card">` 单行摘要（24px 高，点击展开 JSON/详情，正文不再裸渲染 provider 行）；fixture 补默认用户消息；新增 `refresh-transcript.spec.ts` 3 例（含 390 上下文条常驻、徽章 6 项、折叠单行）
+- [x] 4.4 移动端与 tab 条（卡 8/9）：390 详情常驻 host·cwd 与上下文计量条；删除 SessionDetail 唯一 tab 的 `.detail-tabs`（事件 + 刷新），刷新收进 `.context-bar`（`button.ctx-refresh`）；`.sl-menu.sheet` 全宽贴底、`max-height:calc(100dvh - 24px)` 内部滚动 + `env(safe-area-inset-bottom)`；移动端 `.ctx-bar flex:1 1 auto`；`dead-session.spec.ts` 适配移动端返回栈（详情打开时先点返回再选中 stale 行）；新增 `refresh-mobile.spec.ts` 2 例（390 上下文/无 tab/返回、弹层 dialog/aria-modal/Cancel 初始焦点/Esc 归还焦点）
+- [x] 4.5 token 收敛与动效：全仓 transition 仅保留 opacity/transform（颜色/背景/边框/阴影/filter/width 过渡删除，保留项统一 `var(--t-fast,120ms)`）；无 `@keyframes`；`app.css` 删除重复全局 chat/tool 死样式；`prefers-reduced-motion` 覆盖 `*, *::before, *::after` 关闭 animation/transition/scroll-behavior；新增 `refresh-motion.spec.ts` 1 例
+- [x] 4.6 `cd web && bun run test:unit`（6 files / 115 passed）+ `cd web && bun run build` 通过（vite build 直接执行：CSS 93.86 kB / gzip 13.47，JS 462.02 kB / gzip 90.78，PWA precache 5 entries）；desktop Playwright 62 passed
 
 ## 5. 前端：渲染性能（卡 11，WEB-081）
 

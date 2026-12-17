@@ -42,7 +42,15 @@ test.describe("WEB-076 死会话提示 + 一键新建", () => {
     await expect(banner).toContainText("会话已结束");
 
     const staleCard = page.locator('.sl-row[data-stale="1"]');
-    await expect(staleCard.first()).toBeVisible();
+    const backButton = page.getByRole("button", { name: "返回" });
+    if (await backButton.isVisible().catch(() => false)) {
+      await backButton.click();
+      await expect(staleCard.first()).toBeVisible();
+      await staleCard.first().click();
+      await expect(banner).toBeVisible();
+    } else {
+      await expect(staleCard.first()).toBeVisible();
+    }
 
     await page.getByTestId("dead-session-new").click();
     await expect(page.getByText("已启动")).toBeVisible({ timeout: 15000 });

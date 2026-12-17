@@ -852,7 +852,7 @@
     line-height: 1;
     cursor: pointer;
     opacity: 0.7;
-    transition: opacity 120ms ease, background-color 120ms ease;
+    transition: opacity var(--t-fast, 120ms) ease;
   }
 
   .sl-project-head:hover .sl-project-more,
@@ -1044,7 +1044,6 @@
     border: 1px solid var(--border);
     background: var(--surface);
     cursor: pointer;
-    transition: border-color 120ms ease, background-color 120ms ease;
     min-width: 0;
   }
 
@@ -1106,7 +1105,7 @@
     line-height: 1;
     cursor: pointer;
     opacity: 0;
-    transition: opacity 120ms ease, border-color 120ms ease;
+    transition: opacity var(--t-fast, 120ms) ease;
   }
 
   .sl-row-wrap:hover .sl-more,
@@ -1202,6 +1201,9 @@
     min-width: 0;
     border-radius: 16px 16px 0 0;
     padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .sl-menu.sheet .sl-menu-item {

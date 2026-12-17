@@ -120,7 +120,6 @@
     cursor: pointer;
     text-align: left;
     padding: 0;
-    transition: border-color 150ms ease, box-shadow 150ms ease;
   }
 
   .run-card:hover {

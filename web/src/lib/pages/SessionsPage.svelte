@@ -421,7 +421,6 @@
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
-    transition: border-color 150ms ease, color 150ms ease;
   }
 
   .icon-btn:hover, .icon-btn.active {

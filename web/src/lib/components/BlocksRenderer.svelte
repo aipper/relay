@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { UiBlock } from "../blocks/types";
+  import { eventBadgeFor } from "../blocks/badges";
 
   export let blocks: UiBlock[];
   export let renderMarkdownBasic: (src: string) => string;
@@ -10,15 +11,27 @@
   function doCopy(text: string) {
     void copyText(text);
   }
+
+  function toolLabelFromText(text: string): string {
+    const t = (text || "").trim();
+    const m = t.match(/^tool\.(?:call|result)\s+(\S+)/);
+    return m?.[1] || "tool";
+  }
+
+  function resultOkFromText(text: string): boolean | null {
+    if (/(^|\s)ok=true(\s|$)/.test(text || "")) return true;
+    if (/(^|\s)ok=false(\s|$)/.test(text || "")) return false;
+    return null;
+  }
 </script>
 
 {#each blocks as b (b.id)}
   {#if b.type === "tool_pair"}
     <div class="chat-row" data-role="system">
-      <details open class="tool-card">
+      <details class="tool-card">
         <summary>
+          <span class="event-badge" data-kind="tool_call">工具调用</span>
           <code class="tool-name">{b.label}</code>
-          {#if b.actor}<code class="actor-pill">actor={b.actor}</code>{/if}
           {#if b.ok === true}
             <span class="tool-status ok">✓ ok</span>
           {:else if b.ok === false}
@@ -26,6 +39,7 @@
           {:else}
             <span class="tool-status pending">… running</span>
           {/if}
+          <time class="chat-time">{formatAbsTime(b.ts)}</time>
           <span class="tool-chevron" aria-hidden="true">⌄</span>
         </summary>
         <div class="tool-card-body">
@@ -49,14 +63,14 @@
             {/if}
           </div>
 
-          <div class="tool-card-label">call</div>
+          <div class="tool-card-label"><span class="event-badge" data-kind="tool_call">工具调用</span> call</div>
           {#if b.call_json}
             <pre class="tool-json">{b.call_json}</pre>
           {:else}
             <div class="tool-md">{@html renderMarkdownBasic(b.call_details || "")}</div>
           {/if}
 
-          <div class="tool-card-label" style="margin-top:10px">result</div>
+          <div class="tool-card-label" style="margin-top:10px"><span class="event-badge" data-kind="tool_result">工具结果</span> result</div>
           {#if b.result_json}
             <pre class="tool-json">{b.result_json}</pre>
           {:else}
@@ -64,13 +78,15 @@
           {/if}
         </div>
       </details>
-      <div class="chat-ts">{formatAbsTime(b.ts)}</div>
     </div>
   {:else}
     {#if b.kind === "run.permission_requested"}
       <div class="chat-row" data-role="system">
+        <div class="chat-meta">
+          <span class="event-badge" data-kind="approval">审批</span>
+          <time class="chat-time">{formatAbsTime(b.ts)}</time>
+        </div>
         <div class="perm-event">
-          <span class="perm-event-badge">审批</span>
           {#if runTool}
             <span class="perm-event-tool">{runTool}</span>
           {/if}
@@ -78,31 +94,62 @@
             <span class="perm-event-text">{b.text}</span>
           {/if}
         </div>
-        <div class="chat-ts">{formatAbsTime(b.ts)}</div>
       </div>
     {:else if b.kind === "run.awaiting_input"}
       <div class="chat-row" data-role="system">
-        <div class="awaiting-card">
-          {#if b.text}
-            <div class="awaiting-card-prompt">{b.text}</div>
-          {/if}
+        <div class="chat-meta">
+          <span class="event-badge" data-kind="system">系统</span>
+          <time class="chat-time">{formatAbsTime(b.ts)}</time>
         </div>
-        <div class="chat-ts">{formatAbsTime(b.ts)}</div>
+        {#if b.text}
+          <div class="awaiting-card">
+            <div class="awaiting-card-prompt">{b.text}</div>
+          </div>
+        {/if}
       </div>
     {:else if b.kind === "thinking" || b.kind === "reasoning" || (b.text || "").startsWith("Thought for")}
       <div class="chat-row" data-role="assistant">
         <details class="thinking-row">
           <summary>
-            <span class="thinking-pill">🧠 Thinking</span>
+            <span class="event-badge" data-kind="assistant">助手</span>
+            <span class="thinking-pill">思考</span>
+            <time class="chat-time">{formatAbsTime(b.ts)}</time>
             <span class="tool-chevron" aria-hidden="true">⌄</span>
           </summary>
           <div class="thinking-body">{@html renderMarkdownBasic(b.text || "")}</div>
         </details>
-        <div class="chat-ts">{formatAbsTime(b.ts)}</div>
+      </div>
+    {:else if b.kind === "tool.call" || b.kind === "tool.result"}
+      {@const badge = eventBadgeFor(b.kind, b.role, b.text)}
+      {@const label = toolLabelFromText(b.text || "")}
+      {@const ok = resultOkFromText(b.text || "")}
+      <div class="chat-row" data-role="system">
+        <details class="tool-card" data-event-kind={b.kind}>
+          <summary>
+            <span class="event-badge" data-kind={badge.kind}>{badge.label}</span>
+            <code class="tool-name">{label}</code>
+            {#if b.kind === "tool.result" && ok === true}
+              <span class="tool-status ok">✓ ok</span>
+            {:else if b.kind === "tool.result" && ok === false}
+              <span class="tool-status err">✕ error</span>
+            {/if}
+            <time class="chat-time">{formatAbsTime(b.ts)}</time>
+            <span class="tool-chevron" aria-hidden="true">⌄</span>
+          </summary>
+          <div class="tool-card-body">
+            <pre class="tool-json">{b.text}</pre>
+          </div>
+        </details>
       </div>
     {:else}
-      <div class="chat-row" data-role={b.role}>
-        {#if b.role === "system"}
+      {@const badge = eventBadgeFor(b.kind, b.role, b.text)}
+      {@const isSystem = badge.kind === "system"}
+      <div class="chat-row" data-role={isSystem ? "system" : b.role}>
+        <div class="chat-meta">
+          <span class="event-badge" data-kind={badge.kind}>{badge.label}</span>
+          <time class="chat-time">{formatAbsTime(b.ts)}</time>
+        </div>
+        {#if isSystem}
           <div class="chat-system">
             {@html renderMarkdownBasic(b.text || "")}
           </div>
@@ -114,7 +161,6 @@
             </button>
           </div>
         {/if}
-        <div class="chat-ts">{formatAbsTime(b.ts)}</div>
       </div>
     {/if}
   {/if}
@@ -139,6 +185,57 @@
   .chat-row[data-role="user"] { align-items: flex-end; }
   .chat-row[data-role="system"] { align-items: center; text-align: center; }
 
+  .chat-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-2);
+    min-height: 18px;
+  }
+
+  .chat-time {
+    font-family: "Geist", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+
+  .event-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-dim);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  .event-badge[data-kind="user"] {
+    color: var(--accent-bright);
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+    background: var(--user-bubble-bg);
+  }
+  .event-badge[data-kind="assistant"] { color: var(--text); }
+  .event-badge[data-kind="tool_call"] {
+    color: var(--warning);
+    border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+    background: color-mix(in srgb, var(--warning) 12%, transparent);
+  }
+  .event-badge[data-kind="tool_result"] {
+    color: var(--success);
+    border-color: color-mix(in srgb, var(--success) 35%, transparent);
+    background: color-mix(in srgb, var(--success) 12%, transparent);
+  }
+  .event-badge[data-kind="approval"] {
+    color: var(--warning);
+    border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+    background: color-mix(in srgb, var(--warning) 12%, transparent);
+  }
+  .event-badge[data-kind="system"] { color: var(--text-dim); }
+
   .chat-bubble {
     position: relative;
     max-width: 78%;
@@ -155,14 +252,14 @@
     line-height: 1.55;
     font-size: 14px;
   }
-  .chat-bubble p,
-  .chat-bubble code {
+  :global(.chat-bubble p),
+  :global(.chat-bubble code) {
     overflow-wrap: anywhere;
     word-break: break-word;
     min-width: 0;
     max-width: 100%;
   }
-  .chat-bubble pre {
+  :global(.chat-bubble pre) {
     overflow-x: auto;
     max-width: 100%;
     white-space: pre-wrap;
@@ -196,7 +293,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: opacity 150ms ease, color 150ms ease;
+    transition: opacity var(--t-fast, 120ms) ease;
     z-index: 2;
   }
   .copy-btn:active, .copy-btn:focus-visible { opacity: 1; color: var(--accent-bright); }
@@ -207,14 +304,13 @@
     color: var(--text-dim);
     word-break: break-word;
   }
-  .chat-ts { font-size: 11px; color: var(--text-dim); }
 
   .tool-card {
     width: 100%;
-    border-radius: 14px;
+    border-radius: 10px;
     border: 1px solid var(--border);
     background: var(--surface);
-    padding: 10px 12px;
+    padding: 8px 12px;
     text-align: left;
   }
   .tool-card summary {
@@ -222,8 +318,10 @@
     display: flex;
     gap: 8px;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     list-style: none;
+    min-height: 24px;
+    overflow: hidden;
   }
   .tool-card summary::-webkit-details-marker { display: none; }
   .tool-name {
@@ -233,20 +331,17 @@
     border: 1px solid var(--border);
     border-radius: 8px;
     padding: 2px 8px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .actor-pill {
-    font-size: 11px;
-    color: var(--text-dim);
-    background: transparent;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 2px 8px;
-  }
-  .tool-status { font-size: 12px; font-weight: 700; }
-  .tool-status.ok { color: var(--accent-bright); }
+  .tool-status { font-size: 12px; font-weight: 700; white-space: nowrap; flex: 0 0 auto; }
+  .tool-status.ok { color: var(--success); }
   .tool-status.err { color: var(--danger); }
   .tool-status.pending { color: var(--warning); }
-  .tool-chevron { margin-left: auto; color: var(--text-dim); font-size: 14px; }
+  .tool-chevron { color: var(--text-dim); font-size: 14px; flex: 0 0 auto; }
+  .tool-card summary .chat-time { margin-left: auto; flex: 0 0 auto; }
   .tool-card-body { margin-top: 8px; text-align: left; }
   .tool-card-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
   .mini-btn {
@@ -259,7 +354,14 @@
     font-weight: 600;
     cursor: pointer;
   }
-  .tool-card-label { font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
+  .tool-card-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-bottom: 6px;
+  }
   .tool-json {
     margin: 0;
     padding: 10px 12px;
@@ -277,7 +379,7 @@
 
   .thinking-row {
     width: 100%;
-    border-radius: 14px;
+    border-radius: 10px;
     border: 1px solid var(--border);
     background: var(--surface-2);
     padding: 8px 12px;
@@ -291,6 +393,7 @@
     list-style: none;
   }
   .thinking-row summary::-webkit-details-marker { display: none; }
+  .thinking-row summary .chat-time { margin-left: auto; }
   .thinking-pill {
     font-size: 12px;
     font-weight: 600;
@@ -303,20 +406,11 @@
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
+    justify-content: center;
     gap: 6px;
     font-size: 12px;
     color: var(--text-dim);
     text-align: left;
-  }
-  .perm-event-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 1px 6px;
-    border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
-    color: var(--warning);
-    font-size: 11px;
-    font-weight: 700;
   }
   .perm-event-tool {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
@@ -327,7 +421,7 @@
   }
   .awaiting-card {
     width: 100%;
-    border-radius: 14px;
+    border-radius: 10px;
     border: 1px solid var(--warning);
     background: var(--surface);
     padding: 12px;
@@ -346,27 +440,22 @@
       gap: 2px;
       margin: 6px 0;
     }
+    .chat-meta {
+      gap: 6px;
+      min-height: 16px;
+    }
     .tool-card {
       padding: 6px 8px;
       border-radius: 10px;
     }
     .tool-card summary {
       gap: 6px;
-      flex-wrap: nowrap;
-      overflow: hidden;
     }
     .tool-name {
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 55vw;
-      flex: 0 1 auto;
-    }
-    .actor-pill {
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 30vw;
+      max-width: 45vw;
       flex: 0 1 auto;
     }
     .tool-status {
@@ -390,7 +479,7 @@
     .thinking-body {
       margin-top: 6px;
     }
-    .chat-ts {
+    .chat-time {
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;

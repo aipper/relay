@@ -34,10 +34,7 @@
     font-weight: 800;
     font-size: 13px;
     color: #334155;
-    transition:
-      background-color 180ms ease,
-      color 180ms ease,
-      box-shadow 180ms ease;
+    transition: opacity 120ms ease;
   }
 
   .segmented button.active {

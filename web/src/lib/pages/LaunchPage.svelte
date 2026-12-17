@@ -216,7 +216,7 @@
     font-size: 15px;
     font-weight: 600;
     cursor: pointer;
-    transition: opacity 150ms ease;
+    transition: opacity var(--t-fast, 120ms) ease;
   }
 
   .btn-primary:disabled {

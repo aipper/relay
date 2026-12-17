@@ -207,7 +207,6 @@
     border-radius: 999px;
     background: var(--border);
     cursor: pointer;
-    transition: background 150ms ease;
   }
 
   .toggle input:checked + .toggle-track {
@@ -223,7 +222,7 @@
     height: 18px;
     border-radius: 50%;
     background: white;
-    transition: transform 150ms ease;
+    transition: transform var(--t-fast, 120ms) ease;
   }
 
   .toggle input:checked + .toggle-track::after {
@@ -266,7 +265,6 @@
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
-    transition: border-color 150ms ease;
   }
 
   .btn-secondary:hover {

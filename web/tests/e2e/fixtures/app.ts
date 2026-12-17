@@ -31,6 +31,7 @@ export const test = base.extend<TestFixtures>({
         { id: 3, seq: 3, ts: new Date(Date.now() - 80_000).toISOString(), role: "assistant", kind: "tool.call", text: 'tool.call fs.read {"path":"package.json"}' },
         { id: 4, ts: new Date(Date.now() - 75_000).toISOString(), role: "assistant", kind: "tool.result", text: 'tool.result fs.read ok=true duration_ms=12 {"name":"relay"}' },
         { id: 5, seq: 5, ts: new Date(Date.now() - 50_000).toISOString(), role: "assistant", kind: "run.output", text: "Found the project. Let me continue working on this.\n" },
+        { id: 6, seq: 6, ts: new Date(Date.now() - 40_000).toISOString(), role: "user", kind: "run.input", text: "Please inspect the project" },
       ];
       const WS_STREAM: Record<string, object[]> = {
         "run-001": [{ type: "run.output", ts: new Date(Date.now() - 20_000).toISOString(), run_id: "run-001", seq: 10, data: { text: "[mock] real-time update from WebSocket\n" } }],

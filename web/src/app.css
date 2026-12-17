@@ -141,7 +141,6 @@
   padding: 10px 12px;
   font-size: 14px;
   outline: none;
-  transition: border-color 160ms ease, box-shadow 160ms ease;
   box-sizing: border-box;
 }
 
@@ -164,7 +163,7 @@
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
-  transition: background-color 160ms ease, opacity 160ms ease, transform 120ms ease;
+  transition: opacity var(--t-fast, 120ms) ease, transform var(--t-fast, 120ms) ease;
 }
 :root button:active {
   transform: scale(0.97);
@@ -463,99 +462,6 @@
   opacity: 1;
 }
 
-.chat-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 10px 0;
-}
-.chat-row[data-role="assistant"] {
-  align-items: flex-start;
-}
-.chat-row[data-role="user"] {
-  align-items: flex-end;
-}
-.chat-row[data-role="system"] {
-  align-items: center;
-  text-align: center;
-}
-
-.chat-bubble {
-  max-width: 70%;
-  padding: 10px 12px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  word-break: break-word;
-  white-space: pre-wrap;
-}
-
-.chat-bubble[data-role="assistant"] {
-  background: var(--surface-2);
-}
-
-.chat-bubble[data-role="user"] {
-  background: var(--user-bubble-bg);
-  border-color: var(--user-bubble-border);
-}
-
-.chat-system {
-  max-width: 70%;
-  font-size: 12px;
-  color: var(--muted);
-  word-break: break-word;
-}
-
-.chat-ts {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.tool-card {
-  width: 100%;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  padding: 10px 12px;
-}
-.tool-card summary {
-  cursor: pointer;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-  list-style: none;
-}
-.tool-card summary::-webkit-details-marker {
-  display: none;
-}
-.tool-card-body {
-  margin-top: 8px;
-  text-align: left;
-}
-.tool-card-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.tool-card-label {
-  font-size: 12px;
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-.tool-json {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow: auto;
-  max-height: 240px;
-}
 
 .out-mark {
   background: var(--user-bubble-bg);
@@ -593,7 +499,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;
   }

@@ -120,58 +120,6 @@
       {#if title}
         <div class="detail-title-main">{title}</div>
       {/if}
-      <div class="detail-title-sub">
-        <span class="dot" data-online={host?.online ? "1" : "0"} aria-hidden="true"></span>
-        <span class="detail-host"><code>{selectedRun.host_id}</code></span>
-        <span class="subtle">最近 {formatRelativeTime(host?.last_seen_at ?? null)}</span>
-        <span class="subtle">活跃 {formatRelativeTime(selectedRun.last_active_at ?? selectedRun.started_at)}</span>
-      </div>
-      <div class="detail-meta">
-        <span class="meta-pill">
-          <span class="meta-k">tool</span>
-          <span class="meta-v">{selectedRun.tool}</span>
-        </span>
-        <span class="meta-pill">
-          <span class="meta-k">run</span>
-          <span class="meta-v"><code>{selectedRun.id}</code></span>
-        </span>
-        {#if selectedRun.tool === "opencode" && selectedRun.opencode_session_id}
-          <span class="meta-pill">
-            <span class="meta-k">opencode</span>
-            <span class="meta-v"><code>{selectedRun.opencode_session_id}</code></span>
-          </span>
-        {/if}
-        <span class="meta-pill meta-pill-cwd">
-          <span class="meta-k">cwd</span>
-          <span class="meta-v"><code>{selectedRun.cwd}</code></span>
-        </span>
-        {#if hostOpencodeModels.length > 0}
-          <span class="meta-pill meta-pill-model">
-            <span class="meta-k">model</span>
-            <select
-              class="model-select"
-              data-testid="host-default-model"
-              aria-label="默认模型"
-              disabled={modelSwitchBusy || status !== "connected"}
-              on:change={(e) => onSelectHostModel(e.currentTarget.value)}
-            >
-              {#each hostOpencodeModels as model (model)}
-                <option value={model} selected={model === (hostOpencodeDefaultModel || hostOpencodeModels[0])}>{model}</option>
-              {/each}
-            </select>
-          </span>
-        {:else if hostOpencodeModelsError}
-          <span class="meta-pill meta-pill-model" title={hostOpencodeModelsError}>模型列表不可用</span>
-        {/if}
-        {#if modelSwitchError}
-          <span class="model-switch-error" role="alert">{modelSwitchError}</span>
-        {/if}
-      </div>
-      <div class="ctx-bar" data-kind={uiBlocks.length < 80 ? "ok" : uiBlocks.length < 150 ? "warn" : "high"} title="当前上下文消息数（估算，非 token 精确值）">
-        <span class="ctx-label">上下文</span>
-        <span class="ctx-track"><span class="ctx-fill" style="width:{Math.min(uiBlocks.length / 200, 1) * 100}%"></span></span>
-        <span class="ctx-count">{uiBlocks.length}</span>
-      </div>
     </div>
     <div class="detail-actions">
       {#if isMobile}
@@ -182,6 +130,65 @@
       <button on:click={onOpenStopConfirm} disabled={!selectedRunId || status !== "connected"}>停止</button>
       <button class="secondary btn-continue" on:click={() => onContinueSession(selectedRun)} type="button">继续此会话</button>
     </div>
+  </div>
+
+  <div class="context-bar" data-testid="detail-context-bar" aria-label="会话上下文">
+    <span class="ctx-item ctx-host">
+      <span class="dot" data-online={host?.online ? "1" : "0"} aria-hidden="true"></span>
+      <code>{selectedRun.host_id}</code>
+      {#if host?.name && host.name !== selectedRun.host_id}
+        <span class="ctx-sub">{host.name}</span>
+      {/if}
+    </span>
+    <span class="ctx-item ctx-cwd">
+      <span class="ctx-k">cwd</span>
+      <code title={selectedRun.cwd}>{selectedRun.cwd}</code>
+    </span>
+    <span class="ctx-item ctx-run">
+      <span class="ctx-k">run</span>
+      <code>{selectedRun.id}</code>
+    </span>
+    <span class="ctx-item ctx-tool">
+      <span class="ctx-k">tool</span>
+      <span>{selectedRun.tool}</span>
+    </span>
+    {#if selectedRun.tool === "opencode" && selectedRun.opencode_session_id}
+      <span class="ctx-item ctx-session">
+        <span class="ctx-k">opencode</span>
+        <code>{selectedRun.opencode_session_id}</code>
+      </span>
+    {/if}
+    <span class="ctx-item ctx-time">
+      <span class="ctx-k">活跃</span>
+      <span>{formatRelativeTime(selectedRun.last_active_at ?? selectedRun.started_at)}</span>
+    </span>
+    {#if hostOpencodeModels.length > 0}
+      <span class="ctx-item ctx-model">
+        <span class="ctx-k">model</span>
+        <select
+          class="model-select"
+          data-testid="host-default-model"
+          aria-label="默认模型"
+          disabled={modelSwitchBusy || status !== "connected"}
+          on:change={(e) => onSelectHostModel(e.currentTarget.value)}
+        >
+          {#each hostOpencodeModels as model (model)}
+            <option value={model} selected={model === (hostOpencodeDefaultModel || hostOpencodeModels[0])}>{model}</option>
+          {/each}
+        </select>
+      </span>
+    {:else if hostOpencodeModelsError}
+      <span class="ctx-item ctx-model" title={hostOpencodeModelsError}>模型列表不可用</span>
+    {/if}
+    {#if modelSwitchError}
+      <span class="model-switch-error" role="alert">{modelSwitchError}</span>
+    {/if}
+    <div class="ctx-bar" data-kind={uiBlocks.length < 80 ? "ok" : uiBlocks.length < 150 ? "warn" : "high"} title="当前上下文消息数（估算，非 token 精确值）">
+      <span class="ctx-label">上下文</span>
+      <span class="ctx-track"><span class="ctx-fill" style="width:{Math.min(uiBlocks.length / 200, 1) * 100}%"></span></span>
+      <span class="ctx-count">{uiBlocks.length}</span>
+    </div>
+    <button class="ctx-refresh" type="button" on:click={onRefreshMessages} disabled={!selectedRunId || !token} title="刷新会话消息">刷新</button>
   </div>
 
   {#if token && status !== "connected"}
@@ -241,10 +248,6 @@
     </div>
   </details>
 
-  <div class="detail-tabs" role="tablist" aria-label="session detail tabs">
-    <button class="active" role="tab">事件</button>
-    <button on:click={onRefreshMessages} disabled={!selectedRunId || !token} style="margin-left:auto">刷新</button>
-  </div>
 
   {#if selectedAwaiting}
       <div class="pinned-actions">
@@ -346,107 +349,74 @@
     min-width: 0;
   }
 
-  .detail-title-sub {
+  .context-bar {
+    flex: 0 0 auto;
     display: flex;
-    gap: 8px;
     flex-wrap: wrap;
     align-items: center;
-    font-size: 12px;
-    color: var(--muted);
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  .detail-host {
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-  }
-
-  .detail-host code {
-    font-weight: 900;
-    color: var(--text-strong);
-    display: inline-block;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-    word-break: break-all;
-    white-space: normal;
-    vertical-align: bottom;
-  }
-
-  .detail-meta {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    align-items: center;
+    gap: var(--s-1) var(--s-3);
+    margin-top: var(--s-2);
+    padding: var(--s-2) var(--s-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
     font-size: 12px;
     min-width: 0;
-    max-width: 100%;
   }
 
-  .meta-pill {
+  .ctx-item {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 8px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    max-width: 100%;
     min-width: 0;
-    overflow: hidden;
+    max-width: 100%;
+    color: var(--text-dim);
   }
 
-  .meta-k {
-    color: var(--muted);
-    font-weight: 900;
+  .ctx-item code {
+    color: var(--text);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ctx-k {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    color: var(--text-dim);
     flex: 0 0 auto;
   }
 
-  .meta-v {
-    color: var(--text-strong);
-    font-weight: 900;
-    min-width: 0;
-    max-width: 100%;
+  .ctx-sub {
+    color: var(--text-dim);
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
-  .meta-v code {
-    display: inline-block;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-    word-break: break-all;
-    white-space: normal;
-    vertical-align: bottom;
+  .ctx-cwd {
+    flex: 1 1 220px;
+    min-width: 120px;
   }
 
-  .meta-pill-cwd {
-    flex: 1 1 200px;
-    min-width: 0;
-    max-width: 100%;
-    word-break: break-all;
-    overflow-wrap: anywhere;
-  }
-
-  .meta-pill-cwd code {
-    word-break: break-all;
-    overflow-wrap: anywhere;
+  .ctx-cwd code {
+    display: block;
     min-width: 0;
     max-width: 100%;
   }
 
-  .meta-pill-model {
+  .ctx-model {
     gap: 4px;
   }
 
   .model-select {
     border: none;
     background: transparent;
-    color: var(--text-strong);
+    color: var(--text);
     font-size: 12px;
-    font-weight: 800;
+    font-weight: 600;
     font-family: inherit;
     max-width: 180px;
     padding: 0;
@@ -461,7 +431,7 @@
   .model-switch-error {
     color: var(--danger);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
     overflow-wrap: anywhere;
   }
 
@@ -471,8 +441,38 @@
     gap: 8px;
     font-size: 11px;
     color: var(--muted);
+    margin-left: auto;
+    flex: 0 1 260px;
     max-width: 360px;
-    min-width: 0;
+    min-width: 140px;
+  }
+
+  .ctx-refresh {
+    flex: 0 0 auto;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .ctx-refresh:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .ctx-refresh:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .ctx-refresh:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 
   .ctx-label {
@@ -494,7 +494,6 @@
     height: 100%;
     border-radius: 999px;
     background: var(--success);
-    transition: width 0.3s ease, background 0.3s ease;
   }
 
   .ctx-bar[data-kind="warn"] .ctx-fill { background: var(--warning); }
@@ -631,34 +630,6 @@
     justify-content: flex-end;
   }
 
-  .detail-tabs {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 12px;
-    padding: 6px;
-    border-radius: var(--radius-lg);
-    background: rgba(148, 163, 184, 0.16);
-    border: 1px solid rgba(148, 163, 184, 0.24);
-    flex: 0 0 auto;
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  .detail-tabs button {
-    border: none;
-    background: transparent;
-    border-radius: 12px;
-    padding: 10px 10px;
-    font-weight: 800;
-    font-size: 13px;
-  }
-
-  .detail-tabs button.active {
-    background: color-mix(in srgb, var(--bg-surface) 80%, var(--accent));
-    box-shadow: var(--shadow-sm);
-    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-  }
 
   .detail-todo {
     flex: 0 0 auto;
@@ -761,10 +732,6 @@
 
   @media (max-width: 767px) {
     /* Slim mobile chat: header + messages + composer only. */
-    .detail-meta,
-    .ctx-bar,
-    .detail-title-sub,
-    .detail-tabs,
     .detail-actions .m-hide {
       display: none !important;
     }
@@ -774,6 +741,29 @@
     .detail-actions .run-state,
     .mobile-action-bar {
       display: none !important;
+    }
+    .context-bar {
+      margin-top: var(--s-1);
+      padding: var(--s-2);
+      gap: var(--s-1) var(--s-2);
+      font-size: 11px;
+    }
+    .ctx-item code {
+      font-size: 11px;
+    }
+    .ctx-cwd {
+      flex: 1 1 140px;
+      min-width: 100px;
+    }
+    .ctx-time,
+    .ctx-session {
+      display: none;
+    }
+    .ctx-bar {
+      margin-left: 0;
+      flex: 1 1 auto;
+      max-width: none;
+      min-width: 0;
     }
     .detail-head {
       gap: 6px;
