@@ -33,8 +33,8 @@
 
 - proposal/plan/frontend-plan：`.aiws/changes/archive/2026-12-17-pwa-refresh/proposal.md`、`.aiws/plan/2026-12-17_00-30-00-pwa-refresh.md`（含冻结 `## Frontend plan`）
 - review：2 files（`review/spec-review.md` SPEC PASS，`review/quality-review.md` QUALITY PASS；无 HIGH/CRITICAL）
-- evidence：8 篇验证记录 + `evidence/shots/`（15 张 PNG + `dom-probes.json`）
-- 需求合同：WEB-079 / WEB-080 / WEB-081 已实现并翻 DONE（Evidence: `.aiws/changes/pwa-refresh/evidence/verify-2026-12-17.md`）
+- evidence：10 篇验证记录 + `evidence/shots/`（15 张 PNG + `dom-probes.json`）
+- 需求合同：WEB-079 / WEB-080 / WEB-081 已实现并翻 DONE（Evidence: `.aiws/changes/archive/2026-12-17-pwa-refresh/evidence/verify-2026-12-17.md`）
 
 ## 验证摘要
 
