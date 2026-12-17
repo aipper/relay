@@ -65,7 +65,7 @@ test.describe("卡 3/6 布局骨架（4.1）", () => {
     await login(page);
     await expect(page.locator(".bottom-nav")).toBeHidden();
     await expect(page.locator(".topbar-nav")).toBeVisible();
-    await expect(page.locator(".empty-state")).toBeVisible();
+    await expect(page.locator(".overview-pane")).toBeVisible();
     await openRun(page);
     await expect(page.locator(".chat-feed")).toBeVisible();
 

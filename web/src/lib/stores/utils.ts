@@ -302,19 +302,20 @@ export function formatAbsTime(ts: string): string {
   return new Date(t).toLocaleString();
 }
 
-export function statusLabel(r: RunRow): { label: string; kind: "running" | "warning" | "error" | "done" } {
+export function statusLabel(r: RunRow): { label: string; kind: "running" | "warning" | "error" | "done"; state: string } {
+  if (r.status === "stale") return { label: "已结束", kind: "done", state: "ended" };
   if (r.status === "awaiting_approval") {
     const reason = (r.pending_reason ?? "").trim().toLowerCase();
-    if (reason === "prompt") return { label: "待输入", kind: "warning" };
-    return { label: "待审批", kind: "warning" };
+    if (reason === "prompt") return { label: "等待输入", kind: "warning", state: "awaiting_input" };
+    return { label: "待审批", kind: "warning", state: "awaiting_approval" };
   }
-  if (r.status === "awaiting_input") return { label: "待输入", kind: "warning" };
-  if (r.status === "running") return { label: "运行中", kind: "running" };
+  if (r.status === "awaiting_input") return { label: "等待输入", kind: "warning", state: "awaiting_input" };
+  if (r.status === "running") return { label: "运行中", kind: "running", state: "running" };
   if (r.status === "exited") {
-    if (typeof r.exit_code === "number" && r.exit_code !== 0) return { label: "错误", kind: "error" };
-    return { label: "已结束", kind: "done" };
+    if (typeof r.exit_code === "number" && r.exit_code !== 0) return { label: "错误", kind: "error", state: "error" };
+    return { label: "已结束", kind: "done", state: "ended" };
   }
-  return { label: r.status, kind: "done" };
+  return { label: r.status, kind: "done", state: "ended" };
 }
 
 export function connLabel(s: string): string {

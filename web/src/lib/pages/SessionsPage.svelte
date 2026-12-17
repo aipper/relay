@@ -15,6 +15,13 @@
   const totalRunCount = $derived(relay.runs.length);
   const onlineHostCount = $derived(relay.hosts.filter((h) => h.online).length);
   const totalHostCount = $derived(relay.hosts.length);
+  const pendingCount = $derived(relay.runs.filter((r) => r.status === "awaiting_approval" || r.status === "awaiting_input").length);
+  const pendingRuns = $derived(
+    relay.filteredRuns
+      .filter((r) => r.status === "awaiting_approval" || r.status === "awaiting_input")
+      .slice()
+      .sort((a, b) => (Date.parse(b.last_active_at ?? b.started_at ?? "") || 0) - (Date.parse(a.last_active_at ?? a.started_at ?? "") || 0)),
+  );
 
   function handleSessionSelect(e: CustomEvent<string>) {
     relay.selectSession(e.detail);
@@ -33,67 +40,78 @@
   }
 </script>
 
+{#snippet statsCards()}
+  <div class="stat-cards" role="status" aria-label="会话统计">
+    <div class="stat-card">
+      <span class="stat-card-label">总会话</span>
+      <span class="stat-card-value">{totalRunCount}</span>
+    </div>
+    <div class="stat-card" data-kind="active">
+      <span class="stat-card-label">活跃</span>
+      <span class="stat-card-value">{activeRunCount}</span>
+    </div>
+    <div class="stat-card" data-kind="online">
+      <span class="stat-card-label">在线主机</span>
+      <span class="stat-card-value">{onlineHostCount}<span class="stat-card-sub">/{totalHostCount}</span></span>
+    </div>
+    <div class="stat-card" data-kind="pending">
+      <span class="stat-card-label">待处理</span>
+      <span class="stat-card-value">{pendingCount}</span>
+    </div>
+  </div>
+{/snippet}
+
+{#snippet toolsBar()}
+  <div class="tools-bar">
+    <button class="icon-btn" class:active={showHostDiag} onclick={() => showHostDiag = !showHostDiag}>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
+        <line x1="8" y1="21" x2="16" y2="21"/>
+        <line x1="12" y1="17" x2="12" y2="21"/>
+      </svg>
+      主机诊断
+    </button>
+    <button class="icon-btn" class:active={showTaskBoard} onclick={() => showTaskBoard = !showTaskBoard} title="切换看板/列表视图">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1"/>
+        <rect x="14" y="3" width="7" height="7" rx="1"/>
+        <rect x="3" y="14" width="7" height="7" rx="1"/>
+        <rect x="14" y="14" width="7" height="7" rx="1"/>
+      </svg>
+      看板
+    </button>
+  </div>
+{/snippet}
+
 <div class="sessions-page">
-  {#if !mobileDetailOpen}
-    <div class="stats-strip" role="status" aria-label="会话统计">
-      <span class="stat">
-        <span class="stat-num" data-kind="active">{activeRunCount}</span>
-        <span class="stat-label">活跃</span>
-      </span>
-      <span class="stat-sep" aria-hidden="true"></span>
-      <span class="stat">
-        <span class="stat-num">{totalRunCount}</span>
-        <span class="stat-label">总会话</span>
-      </span>
-      <span class="stat-sep" aria-hidden="true"></span>
-      <span class="stat">
-        <span class="stat-num" data-kind={onlineHostCount > 0 ? "online" : "offline"}>{onlineHostCount}</span>
-        <span class="stat-label">在线 / {totalHostCount} 主机</span>
-      </span>
+  {#if !mobileDetailOpen && relay.isMobile}
+    <div class="mobile-overview-chrome">
+      {@render statsCards()}
+      {@render toolsBar()}
     </div>
+  {/if}
 
-    <div class="tools-bar">
-      <button class="icon-btn" class:active={showHostDiag} onclick={() => showHostDiag = !showHostDiag}>
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
-          <line x1="8" y1="21" x2="16" y2="21"/>
-          <line x1="12" y1="17" x2="12" y2="21"/>
-        </svg>
-        主机诊断
-      </button>
-      <button class="icon-btn" class:active={showTaskBoard} onclick={() => showTaskBoard = !showTaskBoard} title="切换看板/列表视图">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="3" width="7" height="7" rx="1"/>
-          <rect x="14" y="3" width="7" height="7" rx="1"/>
-          <rect x="3" y="14" width="7" height="7" rx="1"/>
-          <rect x="14" y="14" width="7" height="7" rx="1"/>
-        </svg>
-        看板
-      </button>
+  {#if showHostDiag && !relay.selectedRunId && !mobileDetailOpen}
+    <div class="diagnostics-panel">
+      <HostDiagnostics
+        hosts={relay.hosts}
+        bind:hostDiagHostId={relay.hostDiagHostId}
+        hostDiagError={relay.hostDiagError}
+        hostInfo={relay.hostInfo}
+        hostDoctor={relay.hostDoctor}
+        hostCapabilities={relay.hostCapabilities}
+        hostLogs={relay.hostLogs}
+        bind:hostLogsLines={relay.hostLogsLines}
+        bind:hostLogsMaxBytes={relay.hostLogsMaxBytes}
+        status={relay.status}
+        token={relay.token}
+        onRefreshHosts={() => relay.refreshHosts()}
+        onFetchHostInfo={() => relay.fetchHostInfo()}
+        onFetchHostDoctor={() => relay.fetchHostDoctor()}
+        onFetchHostCapabilities={() => relay.fetchHostCapabilities()}
+        onFetchHostLogs={() => relay.fetchHostLogs()}
+      />
     </div>
-
-    {#if showHostDiag}
-      <div class="diagnostics-panel">
-        <HostDiagnostics
-          hosts={relay.hosts}
-          bind:hostDiagHostId={relay.hostDiagHostId}
-          hostDiagError={relay.hostDiagError}
-          hostInfo={relay.hostInfo}
-          hostDoctor={relay.hostDoctor}
-          hostCapabilities={relay.hostCapabilities}
-          hostLogs={relay.hostLogs}
-          bind:hostLogsLines={relay.hostLogsLines}
-          bind:hostLogsMaxBytes={relay.hostLogsMaxBytes}
-          status={relay.status}
-          token={relay.token}
-          onRefreshHosts={() => relay.refreshHosts()}
-          onFetchHostInfo={() => relay.fetchHostInfo()}
-          onFetchHostDoctor={() => relay.fetchHostDoctor()}
-          onFetchHostCapabilities={() => relay.fetchHostCapabilities()}
-          onFetchHostLogs={() => relay.fetchHostLogs()}
-        />
-      </div>
-    {/if}
   {/if}
 
   <div
@@ -132,7 +150,6 @@
           deadSessionByRun={relay.deadSessionByRun}
           deadReasonText={(reason: string) => relay.deadReasonText(reason as "unknown_run" | "stale_run")}
           sessionTitle={relay.sessionTitle}
-          sessionSummary={relay.sessionSummary}
           formatRelativeTime={relay.formatRelativeTime}
           isMobile={relay.isMobile}
           status={relay.status}
@@ -268,14 +285,30 @@
           />
         </div>
       {:else if !relay.isMobile}
-        <div class="empty-state">
-          <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="3" width="7" height="7" rx="1"/>
-            <rect x="14" y="3" width="7" height="7" rx="1"/>
-            <rect x="3" y="14" width="7" height="7" rx="1"/>
-            <rect x="14" y="14" width="7" height="7" rx="1"/>
-          </svg>
-          <p>选择一个会话来查看详情</p>
+        <div class="overview-pane">
+          {@render toolsBar()}
+          {@render statsCards()}
+          {#if pendingRuns.length > 0}
+            <section class="pending-panel" aria-label="待你处理">
+              <div class="overview-heading">
+                <h2>待你处理</h2>
+                <span class="overview-count">{pendingRuns.length}</span>
+              </div>
+              <div class="pending-list">
+                {#each pendingRuns as r (r.id)}
+                  {@const st = relay.statusLabel(r)}
+                  {@const hostLabel = relay.hostDisplayName(relay.hostsById[r.host_id] ?? null, r.host_id)}
+                  <button class="pending-item" type="button" onclick={() => relay.selectSession(r.id)}>
+                    <span class="pending-main">
+                      <span class="pending-title">{relay.sessionTitle(r) || r.tool || r.id}</span>
+                      <span class="pending-meta">{hostLabel} · {r.tool} · {relay.formatRelativeTime(r.last_active_at ?? r.started_at)}</span>
+                    </span>
+                    <span class="run-state" data-state={st.state ?? "ended"}><span class="run-state-label">{st.label}</span></span>
+                  </button>
+                {/each}
+              </div>
+            </section>
+          {/if}
         </div>
       {/if}
     </div>
@@ -291,46 +324,70 @@
     gap: var(--s-2);
   }
 
-  .stats-strip {
+  .mobile-overview-chrome {
     flex: 0 0 auto;
     display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 12px;
-    border-radius: var(--radius-md);
+    flex-direction: column;
+    gap: var(--s-2);
+  }
+
+  .stat-cards {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--s-3);
+  }
+
+  .stat-card {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    padding: var(--s-3);
     border: 1px solid var(--border);
+    border-radius: var(--radius-md);
     background: var(--bg-surface);
-    font-size: 12px;
   }
 
-  .stat {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 5px;
+  .stat-card-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    color: var(--text-dim);
   }
 
-  .stat-num {
-    font-family: "Hanken Grotesk", sans-serif;
+  .stat-card-value {
+    font-family: "Hanken Grotesk", "SF Pro Display", sans-serif;
     font-weight: 800;
-    font-size: 15px;
+    font-size: 24px;
+    line-height: 1.1;
     color: var(--text-strong);
-    line-height: 1;
   }
 
-  .stat-num[data-kind="active"] { color: var(--accent); }
-  .stat-num[data-kind="online"] { color: var(--success); }
-  .stat-num[data-kind="offline"] { color: var(--muted); }
-
-  .stat-label {
-    color: var(--muted);
-    font-weight: 500;
+  .stat-card-sub {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-dim);
   }
 
-  .stat-sep {
-    width: 1px;
-    height: 14px;
-    background: var(--border);
-    flex: 0 0 auto;
+  .stat-card[data-kind="active"] .stat-card-value { color: var(--accent); }
+  .stat-card[data-kind="online"] .stat-card-value { color: var(--success); }
+  .stat-card[data-kind="pending"] .stat-card-value { color: var(--warning); }
+
+  .mobile-overview-chrome .stat-cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--s-2);
+  }
+
+  .mobile-overview-chrome .stat-card {
+    padding: var(--s-2);
+  }
+
+  .mobile-overview-chrome .stat-card-label {
+    font-size: 11px;
+  }
+
+  .mobile-overview-chrome .stat-card-value {
+    font-size: 18px;
   }
 
   .tools-bar {
@@ -412,32 +469,116 @@
     height: 100%;
   }
 
+  .overview-pane {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-4);
+    padding: var(--s-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+  }
+
+  .overview-heading {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+  }
+
+  .overview-heading h2 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .overview-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+    background: color-mix(in srgb, var(--warning) 14%, transparent);
+    color: var(--warning);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .pending-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+  }
+
+  .pending-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+  }
+
+  .pending-item {
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
+    width: 100%;
+    min-height: 56px;
+    box-sizing: border-box;
+    padding: var(--s-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .pending-item:hover {
+    background: var(--surface-2);
+  }
+
+  .pending-item:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .pending-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .pending-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pending-meta {
+    font-family: "Geist", "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .sessions-sidebar.hidden {
     display: none;
   }
 
   .sessions-main.hidden {
     display: none;
-  }
-
-  .empty-state {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--s-4);
-    padding: var(--s-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg);
-    color: var(--muted);
-  }
-
-  .empty-state p {
-    margin: 0;
-    font-size: 14px;
   }
 
   /* 768: compressed two-column layout with 280px rail. */
@@ -471,6 +612,12 @@
   @media (min-width: 1440px) {
     .sessions-layout {
       --rail-width: var(--rail-list);
+    }
+  }
+
+  @media (min-width: 641px) and (max-width: 1023px) {
+    .stat-cards {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 </style>

@@ -142,16 +142,27 @@ describe("basename", () => {
 
 describe("statusLabel", () => {
   it("running→运行中", () => {
-    expect(statusLabel(runRow({ status: "running" }))).toEqual({ label: "运行中", kind: "running" });
+    expect(statusLabel(runRow({ status: "running" }))).toEqual({ label: "运行中", kind: "running", state: "running" });
   });
   it("exited 非零→错误", () => {
-    expect(statusLabel(runRow({ status: "exited", exit_code: 1 }))).toEqual({ label: "错误", kind: "error" });
+    expect(statusLabel(runRow({ status: "exited", exit_code: 1 }))).toEqual({ label: "错误", kind: "error", state: "error" });
   });
-  it("awaiting_approval prompt 原因→待输入", () => {
+  it("awaiting_approval prompt 原因→等待输入", () => {
     expect(statusLabel(runRow({ status: "awaiting_approval", pending_reason: "prompt" }))).toEqual({
-      label: "待输入",
+      label: "等待输入",
       kind: "warning",
+      state: "awaiting_input",
     });
+  });
+  it("awaiting_approval→待审批", () => {
+    expect(statusLabel(runRow({ status: "awaiting_approval" }))).toEqual({
+      label: "待审批",
+      kind: "warning",
+      state: "awaiting_approval",
+    });
+  });
+  it("exited 0→已结束", () => {
+    expect(statusLabel(runRow({ status: "exited", exit_code: 0 }))).toEqual({ label: "已结束", kind: "done", state: "ended" });
   });
 });
 

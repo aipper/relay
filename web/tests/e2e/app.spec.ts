@@ -35,9 +35,9 @@ test.describe("会话列表", () => {
   });
 
   test("会话状态标签", async ({ page }) => {
-    await expect(page.locator('.sl-dot[data-kind="running"]')).toBeVisible({ timeout: 5000 });
-    await expect(page.locator('.sl-dot[data-kind="done"]')).toBeVisible({ timeout: 5000 });
-    await expect(page.getByText("待审批")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('button.sl-row .run-state[data-state="running"]')).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('button.sl-row .run-state[data-state="ended"]')).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('button.sl-row .run-state[data-state="awaiting_approval"]')).toBeVisible({ timeout: 5000 });
   });
 
   test("会话搜索过滤", async ({ page }) => {

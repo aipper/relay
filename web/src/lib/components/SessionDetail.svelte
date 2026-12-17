@@ -177,7 +177,7 @@
       {#if isMobile}
         <button class="secondary" on:click={onBack} type="button">返回</button>
       {/if}
-      <span class="session-status" data-kind={st.kind}>{st.label}</span>
+      <span class="run-state" data-state={st.state ?? "ended"}><span class="run-state-label">{st.label}</span></span>
       <button class="secondary" on:click={() => onSendStop("int")} disabled={!selectedRunId || status !== "connected"} type="button" title="Ctrl+C">中断</button>
       <button on:click={onOpenStopConfirm} disabled={!selectedRunId || status !== "connected"}>停止</button>
       <button class="secondary btn-continue" on:click={() => onContinueSession(selectedRun)} type="button">继续此会话</button>
@@ -771,7 +771,7 @@
     /* Single compact mobile action row: hide continue + bottom duplicate bar,
        keep only back/interrupt/stop in .detail-actions (sticky top). */
     .detail-actions .btn-continue,
-    .detail-actions .session-status,
+    .detail-actions .run-state,
     .mobile-action-bar {
       display: none !important;
     }

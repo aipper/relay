@@ -41,6 +41,26 @@ export const test = base.extend<TestFixtures>({
         { id: "proj-web", host_id: "host-dev", root_path: "/home/ab/projects/web", name: "web", kind: "folder", git_remote: null, default_branch: null, created_at: new Date(Date.now() - 1_000_000).toISOString(), last_active_at: new Date(Date.now() - 580_000).toISOString(), archived_at: null },
         { id: "proj-tmp", host_id: "host-dev", root_path: "/tmp", name: "tmp", kind: "folder", git_remote: null, default_branch: null, created_at: new Date(Date.now() - 1_000_000).toISOString(), last_active_at: new Date(Date.now() - 5_000).toISOString(), archived_at: null },
       ];
+      const seedMany = new URLSearchParams(window.location.search).get("e2e_many") === "1";
+      if (seedMany) {
+        const now = Date.now();
+        for (let i = 0; i < 14; i++) {
+          const project = i < 5 ? DEFAULT_PROJECTS[2] : i < 10 ? DEFAULT_PROJECTS[0] : DEFAULT_PROJECTS[1];
+          const mod = i % 4;
+          const status = mod === 0 ? "awaiting_approval" : mod === 1 ? "awaiting_input" : mod === 2 ? "running" : "exited";
+          DEFAULT_SESSIONS.push({
+            id: `run-seed-${i + 1}`,
+            host_id: "host-dev",
+            project_id: project.id,
+            tool: "opencode",
+            cwd: `${project.root_path}/seed-${i + 1}`,
+            status,
+            exit_code: status === "exited" ? 0 : undefined,
+            started_at: new Date(now - 300_000 - i * 60_000).toISOString(),
+            last_active_at: new Date(now - 120_000 - i * 60_000).toISOString(),
+          });
+        }
+      }
       const normalizeProject = (project: any) => {
         const runs = DEFAULT_SESSIONS.filter((r) => r.project_id === project.id);
         return {

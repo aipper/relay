@@ -19,7 +19,6 @@
 
   export let statusLabel: (r: any) => any = () => ({ kind: "", label: "" });
   export let sessionTitle: (r: any) => string = () => "";
-  export let sessionSummary: (r: any) => string = () => "";
   export let formatRelativeTime: (ts: string | null) => string = () => "";
   export let isMobile: boolean = false;
   export let status: string = "";
@@ -269,25 +268,36 @@
 
 <div class="sl-root">
 
-  <div class="sl-tabs" role="tablist" aria-label="侧栏视图">
+  <div class="sl-head-row">
+    <div class="sl-tabs" role="tablist" aria-label="侧栏视图">
+      <button
+        class="sl-tab"
+        class:active={activeTab === "sessions"}
+        role="tab"
+        aria-selected={activeTab === "sessions"}
+        data-testid="sidebar-tab-sessions"
+        on:click={() => setTab("sessions")}
+        type="button"
+      >Sessions</button>
+      <button
+        class="sl-tab"
+        class:active={activeTab === "files"}
+        role="tab"
+        aria-selected={activeTab === "files"}
+        data-testid="sidebar-tab-files"
+        on:click={() => setTab("files")}
+        type="button"
+      >Files</button>
+    </div>
     <button
-      class="sl-tab"
-      class:active={activeTab === "sessions"}
-      role="tab"
-      aria-selected={activeTab === "sessions"}
-      data-testid="sidebar-tab-sessions"
-      on:click={() => setTab("sessions")}
+      class="sl-new-compact"
       type="button"
-    >Sessions</button>
-    <button
-      class="sl-tab"
-      class:active={activeTab === "files"}
-      role="tab"
-      aria-selected={activeTab === "files"}
-      data-testid="sidebar-tab-files"
-      on:click={() => setTab("files")}
-      type="button"
-    >Files</button>
+      aria-label="+ New Session"
+      aria-expanded={showSessionSelector}
+      title={showSessionSelector ? "关闭会话选择" : "新建会话"}
+      on:click={() => { showSessionSelector = !showSessionSelector; }}
+      disabled={!token}
+    >{showSessionSelector ? "×" : "+"}</button>
   </div>
 
   {#if activeTab === "files"}
@@ -327,12 +337,10 @@
       />
     {/if}
 
-    {#snippet sessionCard(r)}
+    {#snippet sessionCard(r, hostLabel)}
       {@const deadReason = deadSessionByRun[r.id]?.reason}
-      {@const st = deadReason ? { label: deadReasonText(deadReason), kind: "stale" } : statusLabel(r)}
+      {@const st = deadReason ? { label: deadReasonText(deadReason), kind: "stale", state: "ended" } : statusLabel(r)}
       {@const title = sessionTitle(r)}
-      {@const summary = sessionSummary(r)}
-      {@const pending = r.status === "awaiting_approval" || r.status === "awaiting_input" || Boolean(deadReason)}
       {@const menuOpen = rowMenu?.run?.id === r.id}
       <div class="sl-row-wrap" class:selected={selectedRunId === r.id} class:menu-open={menuOpen}>
         <button
@@ -343,17 +351,14 @@
           on:click={() => onSelectSession(r.id)}
           on:contextmenu={(e) => openRowMenu(r, e)}
         >
-          <span class="sl-dot" data-kind={st.kind} aria-hidden="true"></span>
           <span class="sl-title">{title || r.tool || r.id}</span>
-          {#if !pending && summary}
-            <span class="sl-summary">{summary}</span>
-          {/if}
-          <span class="sl-right">
-            {#if pending}
-              <span class="sl-badge">{st.label}</span>
-            {:else}
-              <span class="sl-time">{formatRelativeTime(r.last_active_at ?? r.started_at)}</span>
-            {/if}
+          <span class="run-state" data-state={st.state ?? st.kind ?? "ended"}><span class="run-state-label">{st.label}</span></span>
+          <span class="sl-meta">
+            <span class="sl-meta-host">{hostLabel}</span>
+            <span class="sl-meta-sep" aria-hidden="true">·</span>
+            <span class="sl-meta-tool">{r.tool || "tool"}</span>
+            <span class="sl-meta-sep" aria-hidden="true">·</span>
+            <span class="sl-meta-time">{formatRelativeTime(r.last_active_at ?? r.started_at)}</span>
           </span>
         </button>
         <button
@@ -479,7 +484,7 @@
           {#if !collapsed}
             <div class="sl-rows">
               {#each g.sessions as r (r.id)}
-                {@render sessionCard(r)}
+                {@render sessionCard(r, g.host_label)}
               {/each}
             </div>
           {/if}
@@ -487,16 +492,6 @@
       {/each}
     </div>
 
-    <div class="sl-new-wrap">
-      <button
-        class="sl-new"
-        type="button"
-        on:click={() => { showSessionSelector = !showSessionSelector; }}
-        disabled={!token}
-      >
-        + {showSessionSelector ? "Close" : "New Session"}
-      </button>
-    </div>
   {/if}
 </div>
 
@@ -583,7 +578,17 @@
   }
 
 
+  .sl-head-row {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: stretch;
+    gap: var(--s-1);
+    min-width: 0;
+  }
+
   .sl-tabs {
+    flex: 1 1 auto;
+    min-width: 0;
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 4px;
@@ -591,6 +596,28 @@
     border-radius: 12px;
     border: 1px solid var(--border);
     background: var(--surface);
+  }
+
+  .sl-new-compact {
+    flex: 0 0 auto;
+    width: 44px;
+    border: none;
+    border-radius: 12px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .sl-new-compact:hover:not(:disabled) {
+    background: var(--accent-bright);
+  }
+
+  .sl-new-compact:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .sl-tab {
@@ -651,8 +678,8 @@
     overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    padding-bottom: var(--s-2);
+    gap: var(--s-1);
+    padding-bottom: 0;
   }
 
   .sl-project-head {
@@ -660,18 +687,18 @@
     align-items: center;
     gap: 4px;
     min-width: 0;
-    padding: 2px 0;
+    padding: 0;
   }
 
   .sl-project-select {
     flex: 1 1 auto;
     min-width: 0;
-    min-height: 32px;
+    min-height: 28px;
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 6px;
+    padding: 2px 6px;
     border: 1px solid transparent;
     border-radius: 8px;
     background: transparent;
@@ -696,11 +723,11 @@
   .sl-project-static {
     flex: 1 1 auto;
     min-width: 0;
-    min-height: 32px;
+    min-height: 28px;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 6px;
+    padding: 2px 6px;
   }
 
   .sl-project-name {
@@ -811,8 +838,8 @@
 
   .sl-project-more {
     flex: 0 0 auto;
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
     padding: 0;
     display: inline-flex;
     align-items: center;
@@ -991,8 +1018,8 @@
   .sl-rows {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    margin-top: 6px;
+    gap: 0;
+    margin-top: 2px;
   }
 
 
@@ -1004,18 +1031,20 @@
 
   .sl-row {
     width: 100%;
-    display: flex;
+    height: 56px;
+    min-height: 56px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 8px;
     text-align: left;
-    padding: 10px 34px 10px 10px;
-    min-height: 40px;
+    padding: 0 34px 0 12px;
     box-sizing: border-box;
-    border-radius: 12px;
+    border-radius: 10px;
     border: 1px solid var(--border);
     background: var(--surface);
     cursor: pointer;
-    transition: border-color 140ms ease, background-color 140ms ease;
+    transition: border-color 120ms ease, background-color 120ms ease;
     min-width: 0;
   }
 
@@ -1024,83 +1053,42 @@
   }
 
   .sl-row.selected {
-    border-color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
     background: var(--surface-2);
+    box-shadow: inset 3px 0 0 var(--accent);
   }
 
   .sl-row[data-stale="1"] {
     opacity: 0.55;
   }
 
-  .sl-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 999px;
-    background: #6b7280;
-    flex: 0 0 auto;
-  }
-
-  .sl-dot[data-kind="running"] {
-    background: #22c55e;
-  }
-
-  .sl-dot[data-kind="warning"] {
-    background: var(--warning);
-  }
-
-  .sl-dot[data-kind="error"] {
-    background: var(--danger);
-  }
-
-  .sl-dot[data-kind="done"],
-  .sl-dot[data-kind="stale"] {
-    background: #6b7280;
-  }
 
   .sl-title {
-    font-weight: 700;
+    font-weight: 500;
     font-size: 13px;
     line-height: 1.3;
     color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    flex: 0 1 auto;
     min-width: 0;
   }
 
-  .sl-summary {
-    font-size: 11px;
-    color: var(--text-dim);
+  .sl-meta {
+    display: block;
+    max-width: 170px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .sl-right {
-    flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    margin-left: auto;
-  }
-
-  .sl-time {
-    font-size: 11px;
     color: var(--text-dim);
-    white-space: nowrap;
+    font-size: 12px;
+    line-height: 1.45;
+    font-family: "Geist", "JetBrains Mono", "Fira Code", "Noto Sans Mono CJK SC", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   }
 
-  .sl-badge {
-    font-size: 10px;
-    font-weight: 800;
-    color: var(--warning);
-    background: color-mix(in srgb, var(--warning) 16%, transparent);
-    border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
-    border-radius: 999px;
-    padding: 1px 7px;
-    white-space: nowrap;
+  .sl-meta-sep {
+    opacity: 0.7;
   }
 
   .sl-more {
@@ -1142,33 +1130,6 @@
     padding-bottom: var(--s-2);
   }
 
-  .sl-new-wrap {
-    flex: 0 0 auto;
-    padding-top: var(--s-2);
-    background: var(--bg);
-    border-top: 1px solid var(--border);
-  }
-
-  .sl-new {
-    width: 100%;
-    border: none;
-    border-radius: 14px;
-    background: var(--accent);
-    color: #fff;
-    font-size: 14px;
-    font-weight: 800;
-    padding: 13px 16px;
-    cursor: pointer;
-  }
-
-  .sl-new:hover:not(:disabled) {
-    background: var(--accent-bright);
-  }
-
-  .sl-new:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
 
   .sl-menu-overlay {
     position: fixed;
@@ -1269,10 +1230,20 @@
   .sl-rename-cancel:focus-visible,
   .sl-retry:focus-visible,
   .sl-clear-filter:focus-visible,
-  .sl-new:focus-visible,
+  .sl-new-compact:focus-visible,
   .sl-search input:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  @media (min-width: 641px) and (max-width: 820px) {
+    .sl-meta {
+      max-width: 120px;
+    }
+    .sl-meta-host,
+    .sl-meta-host + .sl-meta-sep {
+      display: none;
+    }
   }
 
   @media (max-width: 640px) {

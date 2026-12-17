@@ -15,7 +15,7 @@ test.describe("审批流程", () => {
   });
 
   test("待审批会话显示警告标签", async ({ page }) => {
-    await expect(page.getByText("待审批")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('button.sl-row .run-state[data-state="awaiting_approval"]')).toBeVisible({ timeout: 10000 });
   });
 
   test("点击审批会话展示审批卡片", async ({ page }) => {
