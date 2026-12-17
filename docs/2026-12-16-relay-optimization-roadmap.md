@@ -1,6 +1,6 @@
 # Relay 本轮优化路线（2026-12-16）
 
-> 状态：已确认并执行（P0 完成 2026-12-16：`6a972d2`/`2315668`；P1 完成并归档 2026-12-17：`pwa-refresh`，WEB-079/080/081 DONE；P2 完成并归档 2026-12-17：`transport-hardening`，SRV-002 DONE；P4 待开始）
+> 状态：已确认并执行（P0 完成 2026-12-16：`6a972d2`/`2315668`；P1 完成并归档 2026-12-17：`pwa-refresh`，WEB-079/080/081 DONE；P2 完成并归档 2026-12-17：`transport-hardening`，SRV-002 DONE；P4 完成并归档 2026-12-17：`pwa-push`，SRV-003/WEB-082 DONE，真机 iPhone 人工 walkthrough 待上线前完成；P3 待开始）
 > 依据：本轮三家对标（stablyai/orca、pingdotgg/t3code、getpaseo/paseo）+ 本机实测（布局/性能/iOS PWA 能力）
 > 关联：`docs/2026-12-16-frontend-refresh.md`（已冻结 9 卡）、`docs/protocol.md`、`REQUIREMENTS.md`
 > 纪律：上线前协议可断式修订（同一 change 内同步改 `docs/protocol.md`、代码、测试），上线后只做 additive（字段可加、未知忽略、不改名）；协议先改 `docs/protocol.md` 再改 `protocol/src`；
