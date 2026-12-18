@@ -1,6 +1,6 @@
 # Relay 本轮优化路线（2026-12-16）
 
-> 状态：已确认并执行（P0 完成 2026-12-16：`6a972d2`/`2315668`；P1 完成并归档 2026-12-17：`pwa-refresh`，WEB-079/080/081 DONE；P2 完成并归档 2026-12-17：`transport-hardening`，SRV-002 DONE；P4 完成并归档 2026-12-17：`pwa-push`，SRV-003/WEB-082 DONE，真机 iPhone 人工 walkthrough 待上线前完成；P3 待开始）
+> 状态：已确认并执行（P0 完成 2026-12-16：`6a972d2`/`2315668`；P1 完成并归档 2026-12-17：`pwa-refresh`，WEB-079/080/081 DONE；P2 完成并归档 2026-12-17：`transport-hardening`，SRV-002 DONE；P4 完成并归档 2026-12-17：`pwa-push`，SRV-003/WEB-082 DONE，真机 iPhone 人工 walkthrough 待上线前完成；P3 拆分为 `thread-model` → `context-events`，grilling 设计已收敛（2026-12-18，见 `GLOSSARY.md` 与 `docs/adr/0001`–`0013`））
 > 依据：本轮三家对标（stablyai/orca、pingdotgg/t3code、getpaseo/paseo）+ 本机实测（布局/性能/iOS PWA 能力）
 > 关联：`docs/2026-12-16-frontend-refresh.md`（已冻结 9 卡）、`docs/protocol.md`、`REQUIREMENTS.md`
 > 纪律：上线前协议可断式修订（同一 change 内同步改 `docs/protocol.md`、代码、测试），上线后只做 additive（字段可加、未知忽略、不改名）；协议先改 `docs/protocol.md` 再改 `protocol/src`；
@@ -79,19 +79,32 @@
 
 完成标志：协议文档 + 常量表落地；新增测试通过。
 
-## P3 上下文层（change: `context-events`）
+## P3 会话模型与上下文层（先 `thread-model`，后 `context-events`）
 
-文档先行（此前已同意但尚未写入 docs/，属于欠账）：
+> 2026-12-18 grill-with-docs 已收敛设计：术语见 `GLOSSARY.md`，决策见 `docs/adr/0001-session-model.md` 至 `docs/adr/0013-context-validation-and-degradation.md`。本节取代 2026-12-16 旧 P3 草案中冲突的表述（旧的 `run.context.used`/`run.context.window` 双事件、`{boundary_seq}` 清空行、`rpc.sessions.*` 命名等均不再采用；2026-12-18 之前已写但未实现的通用 bounded head 约定与 `run.input.source` 未纳入本轮两个 change，保留为候选）。
 
-1. `run.context.used` / `run.context.window`：四态 `report | estimate | percentage | unknown` + `capturedAt`；按 payload 相等节流（不是按时间）。
-2. `run.compaction`：`{trigger: auto|provider-command|relay-command, tokensBefore, tokensAfter, turnsCovered}`；未知 trigger 读作 `auto`。
-3. `run.context_cleared`：`{boundary_seq}` 边界行；web 只画分隔线、旧历史仍可分页；**不做服务端总结**。
-4. 有界载荷约定：`head + byte_length(原始) + sha256 + truncated`；完整内容另走单独拉取。
-5. `rpc.sessions.list/search/resume` 带 provider 会话**文件路径**（bare id 不可 resume；opencode SQLite 行引用不可读时明说 not resumable）。
-6. `run.input` 增加 `source: human|rpc|automation`（与 `text_redacted`/`text_sha256` 并列）；attach-by-path（只传路径不内联）。
-7. hostd 采集（至少 opencode：/context 或最后一条响应 usage）→ server 透传/落库 → web 上下文条从"消息条数估算"换成真 usage。
+### 1. `thread-model`（ADR 0001–0011）
 
-完成标志：新事件 round-trip；旧客户端忽略新字段仍可用；hostd 采集测试；web 展示。
+1. 术语与模型：Thread（Project 下持久工作历史，UI“会话”）/ Run（一次执行实例与事件流）/ Provider Session（provider 原生可恢复句柄）/ App Session（仅认证）；同一 Thread 至多一个活动 Run；Thread 历史是事件行的查询投影，以全局 `events.id` 为游标，不建 thread 级事件表。
+2. 断式命名：用户可见路由改为 `/threads`、`/threads/recent`、`/threads/:thread_id`、`/threads/:thread_id/messages`，删除 `/sessions*` 别名；`/runs*` 保留执行流；`/auth/session` 仍为 App Session 端点。
+3. 数据与迁移：`threads` 表、`provider_sessions` 表（`ps_` id、`thread_id`、`host_id`、provider、`native_session_id`、provider-specific locator、唯一绑定约束）、`runs.thread_id NOT NULL` 不可变、`runs.provider_session_id`；存量 run 一次性每 run 建一 Thread，历史保留。
+4. Hostd 与 Provider Session：hostd 是 provider 原生会话扫描/搜索/恢复校验的唯一执行者；`rpc.provider_sessions.list/search/resume`；locator 区分 provider API id 与可读 transcript 文件路径，SQLite 行引用永不当作 transcript 文件；恢复失败硬失败，绝不静默新建。
+5. 发送与恢复：无活动 Run 的 Thread 直接发送即自动恢复最新 Provider Session（输入区提前提示“发送将恢复上次上下文”）；恢复失败明确报错并提供“开启新上下文”入口；有活动 Run 时聚焦该 Run，不允许同 Thread 并发活动 Run。
+6. Clear：同 Thread 内先停旧 Run 并等待终态（失败则中止无半成品）→ 新 Provider Session → 新 Run；旧历史与旧 Provider Session 只读保留；新 Run 事件流首事件 `run.context_cleared` 记录前序引用并画时间线分界；最新 Provider Session 才可被隐式继续。
+7. Fork：同 Project 新 Thread + 全新 Provider Session/Run + 有界只读上下文交接；源 Thread/Provider Session 不恢复、不复制、不分叉；server 生成 **Handoff Snapshot** 经 hostd 原子写入 Host 的 relay 状态目录（绝不写 Project 工作区），新 Run 只拿路径与固定只读安全说明；支持默认“当前最新可见事件”与可选 `through_event_id` 游标，半截 Run/工具状态显式标注；写快照或可读校验失败即失败，不退回内联；快照预算/截断进入 `RELAY_LIMITS` 与协议文档；`WEB-073` 同步重写为统一 Thread/Provider Session 语义。
+8. Web 与验收：侧栏主列表改列 Thread（Project 分组、活动/待审批徽标），Thread 详情时间线按 Run 边界展示并可跨 Run 分页，活动 Run 唯一确定输入/审批/停止目标；Thread 头部接 Fork 当前会话，无活动 Run 输入区显示恢复提示；前端按 ws-frontend-design 先冻结 `## Frontend plan` 再动标记；更新/新增单测、Playwright e2e、证据与 review。
+
+完成标志：`docs/protocol.md` 与 `docs/hostd-local-api.md` 先行更新；迁移/唯一约束/不可变约束/hostd 恢复校验/server RPC/web 流程测试全绿；全门禁通过；归档并把相关需求翻 DONE。
+
+### 2. `context-events`（ADR 0012–0013，roadmap P3 本体）
+
+1. 协议事件：`run.context` 状态联合快照（`report` / `estimate` / `percentage` / `unknown`，含 `captured_at`、可选 `model`/`auto_compact_at_tokens`/`categories[]`；事实相同去重）、`run.compaction`（`trigger`、可选 `tokens_before`/`tokens_after`/`turns_covered`，缺失省略不填 0）、`run.context_cleared` 已由 `thread-model` 落地并与上下文 reset 协同。
+2. 预算与校验：`model` ≤256 字节、`categories` ≤64 项、类别名 ≤80 字节（超限保留顺序丢尾部并记 `categories_omitted`）；`report` 必须 `used_tokens` + `window_tokens > 0`，`estimate` 必须 `used_tokens`，`percentage` 必须 `percent`，`unknown` 剔除数值字段；全部进入 `RELAY_LIMITS` pin 测试与 schema 校验。
+3. Hostd 采集与降级：至少 opencode（serve `/context` 或最后响应 usage；`estimate` 口径 `input + cache_read + cache_creation`，是上下文大小不是累计账单；percentage 不截断可 >100）；提取失败/不支持/模型切换/compaction/clear 后按 closed-set reason 去重降级 `unknown`；绝不本地字符估算兜底，日志只记聚合计数，不打印原始 usage/transcript。
+4. Server 与 Web：server 二次校验、坏事件不落库不广播、不打断输出流或 Run 终态；UI 删除 `uiBlocks.length` 假仪表，改为真实四态上下文仪表（`unknown` 显示“待上报/未知”，不沿用旧 Run 值）；Thread 顶部显示当前活动或最新 Run 上下文值，旧值随历史保留；前端按 ws-frontend-design 冻结 plan 后动标记。
+5. 验证：新事件 round-trip、hostd 采集与降级测试、server 校验/去重测试、web 单测与 e2e 四态展示、build；证据与 review 归档。
+
+完成标志：协议文档与 `RELAY_LIMITS` 落盘；hostd 真实 usage 采集测试；server 透传/校验/去重测试；web 真实上下文仪表替换假仪表；全门禁通过并归档。
 
 ## P4 移动访问：PWA + Web Push（change: `pwa-push`）
 
