@@ -12,8 +12,8 @@
 
 ## 1. 文档先行（协议改造设计）
 
-- [ ] 1.1 先改 `docs/protocol.md`：Thread/Run/Provider Session/App Session 术语与数据模型（`threads`/`provider_sessions`/`runs.thread_id` 不可改/单活动 Run）、`/threads*` 路由替换 `/sessions*`、Thread Messages 跨 Run 投影与全局 `events.id` 游标、`run.context_cleared` 首事件、`rpc.provider_sessions.list/search/resume`、Thread clear/Fork 与 Host Handoff Snapshot 写入 RPC、错误/幂等/限制
-- [ ] 1.2 更新 `docs/hostd-local-api.md`：provider session 列表/搜索/locator/恢复校验、`rpc.run.start` 新建/恢复语义、Handoff Snapshot 原子写入 Host relay 状态目录与权限/可读校验、新 Provider Session/clear 路径、本地 API 与 `supported_rpc`
+- [x] 1.1 先改 `docs/protocol.md`：Thread/Run/Provider Session/App Session 术语与数据模型（`threads`/`provider_sessions`/`runs.thread_id` 不可改/单活动 Run）、`/threads*` 路由替换 `/sessions*`、Thread Messages 跨 Run 投影与全局 `events.id` 游标、`run.context_cleared` 首事件、`rpc.provider_sessions.list/search/resume`、Thread clear/Fork 与 Host Handoff Snapshot 写入 RPC、错误/幂等/限制
+- [x] 1.2 更新 `docs/hostd-local-api.md`：provider session 列表/搜索/locator/恢复校验、`rpc.run.start` 新建/恢复语义、Handoff Snapshot 原子写入 Host relay 状态目录与权限/可读校验、新 Provider Session/clear 路径、本地 API 与 `supported_rpc`
 
 ## 2. protocol 共享契约
 

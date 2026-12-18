@@ -8,19 +8,21 @@ This document defines the minimal wire protocol between:
 ## Identifiers
 
 - `host_id`: unique host machine identifier
-- `run_id`: unique run/session identifier (scoped globally)
-- `opencode_session_id`: optional OpenCode-native session identifier (stable across continued/forked OpenCode runs)
+- `run_id`: unique execution-run identifier (scoped globally; a Run owns a `(run_id, seq)` event stream)
+- `opencode_session_id`: provider-native OpenCode session identifier kept as run/event metadata for compatibility; the first-class resumable handle is `provider_session_id` / `provider_session` (see Thread model)
 - `seq`: monotonically increasing per `run_id` event sequence
 - `input_id`: client-generated UUID to make inputs idempotent
 - `project_id`: unique project identifier (server-issued `proj_...`, scoped globally)
+- `thread_id`: unique Thread identifier (server-issued `thr_...`, scoped globally)
+- `provider_session_id`: relay-local Provider Session identifier (server-issued `ps_...`, scoped globally; owned by exactly one Thread)
 - `request_id`: client-generated UUID identifying an RPC request/response pair
 
 Identifier validation (P2, enforced on WebSocket entry):
 
-- `host_id`, `run_id`, `input_id`, and `request_id` MUST match `^[A-Za-z0-9_-]{1,64}$`.
+- `host_id`, `run_id`, `thread_id`, `provider_session_id`, `input_id`, and `request_id` MUST match `^[A-Za-z0-9_-]{1,64}$`; `through_event_id` (when present) MUST be a positive integer; `snapshot_id` MUST match `^[A-Za-z0-9_-]{1,64}$`.
 - An invalid `host_id` on `/ws/host` is rejected with HTTP 401 before any database access or log line containing the raw value.
-- Any WebSocket frame containing an invalid `host_id`, `run_id`, `input_id`, or `request_id` is dropped without persistence or logging; the raw value is never written to logs.
-- Host capability tokens in `host.hello` must match `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$` (1..=64 bytes, at most 16 tokens).
+- Any WebSocket frame containing an invalid `host_id`, `run_id`, `thread_id`, `provider_session_id`, `input_id`, or `request_id` is dropped without persistence or logging; the raw value is never written to logs.
+- Host capability tokens in `host.hello` must match `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$` (1..=64 bytes, at most 32 tokens; raised from 16 in thread-model for the new Provider Session/handoff RPCs).
 
 ## Event Envelope
 
@@ -41,7 +43,46 @@ Rules:
 
 - Fields may be added over time; unknown fields must be ignored.
 - `type` is a stable string; do not rename existing types.
+## Thread / Run / Provider Session model (thread-model)
 
+Pre-launch breaking rename (ADR 0001–0011). UI “session” means **Thread** only:
+
+- **Thread**: durable Project-scoped work history composed of one or more Runs; survives provider process exits. API id `thr_...`.
+- **Run**: one provider runtime execution instance owning a `(run_id, seq)` event stream; may receive multiple inputs before exit.
+- **Provider Session**: provider-owned persistent native session used as the resumable handle; relay id `ps_...` plus provider/native id and locator (ADR 0004/0011).
+- **App Session**: browser/device auth session (`relay_session` cookie) only; unrelated to Threads and Provider Sessions.
+
+Invariants:
+
+- A Thread has at most one active Run (`running`, `awaiting_input`, `awaiting_approval`) at any time. Input, approval, and stop target that unique Run; parallel work uses a separate Thread. The server serializes Run creation per Thread and a DB unique constraint/trigger backs it; CLI/WS calls cannot bypass.
+- Thread history is a query projection over existing `events` rows joined to Runs (`runs.thread_id = thread_id`), ordered by global `events.id` ascending; there is no thread-level event table. `events.id` is the stable cursor for Thread message pagination and Fork boundaries.
+- `/threads*` are the user-visible Thread APIs; `/sessions*` aliases are removed and return `404`. `/runs*` remain the execution-stream APIs; `/auth/session` remains the App Session endpoint. `rpc.sessions.*` is replaced by `rpc.provider_sessions.*`.
+- One-time migration creates one Thread per existing Run in the same Project (events preserved); existing `opencode_session_id` values bind to Provider Session rows when present. Runtime code never infers a Project or Provider Session from cwd/path strings.
+
+### Data model (server-side SQLite)
+
+`threads`:
+
+- `id TEXT PRIMARY KEY NOT NULL` (`thr_<uuid>`), `project_id TEXT NOT NULL`, `title TEXT` (nullable server display label), `created_at TEXT NOT NULL`, `last_active_at TEXT`.
+- `runs.thread_id TEXT NOT NULL` and immutable after creation (enforced by a DB trigger/constraint).
+- A partial unique constraint/trigger enforces at most one Run per Thread with status in `('running','awaiting_input','awaiting_approval')`.
+- One-time migration creates a Thread per existing Run (`created_at = run.started_at`, `last_active_at = COALESCE(run.last_active_at, run.started_at)`) and backfills `runs.thread_id`; migration is idempotent.
+
+`provider_sessions`:
+
+- `id TEXT PRIMARY KEY NOT NULL` (`ps_<uuid>`, relay-local id owned by exactly one `thread_id`), `thread_id TEXT NOT NULL`, `host_id TEXT NOT NULL`, `provider TEXT NOT NULL` (currently `opencode`), `native_session_id TEXT NOT NULL`, `locator_kind TEXT NOT NULL` (`provider_api | transcript_file`), `locator TEXT NOT NULL`, optional `title`, `cwd`, `created_at`, `last_seen_at`.
+- `UNIQUE(host_id, provider, native_session_id)` prevents the same provider-native session from binding to two Threads. Concurrent unbound resumes serialize and resolve to the same Thread.
+- Locator discrimination: `provider_api` means `locator` is a provider API session id (OpenCode `ses_...`, never treated as a readable path); `transcript_file` means `locator` is an absolute host-local regular transcript file path validated by hostd. A SQLite row/DB reference is never a transcript file and must be reported not resumable rather than converted to a path. Only hostd validates resumability/locators and performs restore.
+- `runs.provider_session_id` is a nullable relay reference to the Provider Session a Run attached to. Historical Runs keep their old Provider Session references; only the latest Provider Session of a Thread is implicitly resumable. Pre-clear Provider Sessions remain read-only history.
+
+Limits (added to `RELAY_LIMITS` in `protocol/src/limits.rs`):
+
+| Limit | Value | Enforcement |
+|---|---|---|
+| Handoff Snapshot content | 65536 bytes UTF-8 | Server bounds snapshot content with a declared omission marker; hostd rejects larger write requests and any non-owned path |
+| Thread clear stop wait | 15000 ms | Server waits bounded time for the active Run to reach a terminal status before clear fails with no new Run |
+| Host capability tokens | 32 | `host.hello` accepts at most 32 tokens (raised from 16 for new Provider Session/handoff RPCs) |
+ 
 ## WebSocket Endpoints (MVP)
 
 - App/PWA (browser): `GET /ws/app` authenticated by the HttpOnly `relay_session` cookie (P4; no token in URL)
@@ -105,7 +146,7 @@ After the `/ws/host` upgrade, `hostd` MUST send `host.hello` as its first JSON f
 ```
 
 - `protocol_version`: integer, must equal current `PROTOCOL_VERSION` (`1`).
-- `capabilities`: array of at most 16 capability tokens, each 1..=64 bytes matching the capability token pattern; `hostd` sends its `supported_rpc` list.
+- `capabilities`: array of at most 32 capability tokens, each 1..=64 bytes matching the capability token pattern; `hostd` sends its `supported_rpc` list (thread-model raises the cap from 16 to 32 for Provider Session and handoff RPCs).
 - The server validates before marking the host online or registering its socket. A missing/timeout first frame closes `4408` `first_frame_timeout`; a non-hello or invalid hello closes `1008` `protocol_error` and never registers/updates the host connection.
 - Accepted hello is persisted additively in `hosts.protocol_version` (INTEGER) and `hosts.capabilities_json` (JSON array text) and updates `last_seen_at`; `GET /hosts` includes `protocol_version` and `capabilities`. `host.hello` and `host.heartbeat` are control frames: they are never persisted into `events` or broadcast to apps.
 
@@ -151,7 +192,10 @@ All HTTP endpoints except `/health`, `/auth/login`, `/pair/complete`, `/push/con
 - `GET /push/config` (public) → `{enabled, public_key, subject}` (no secrets)
 - `POST /push/subscribe` (cookie session) → upserts a push subscription bound to the current app session
 - `POST /push/unsubscribe` (cookie session) → deletes the endpoint for the current session
-- `POST /runs/:run_id/input` → forwards `run.send_input` to the owning host
+- `POST /runs/:run_id/input` → forwards `run.send_input` to the owning host (execution-stream endpoint; web uses Thread input below)
+- `GET /threads`, `GET /threads/recent`, `GET /threads/:thread_id`, `GET /threads/:thread_id/messages` (cookie/Bearer) → Thread list/recent/detail and cross-Run message projection (see Threads & Provider Sessions)
+- `POST /threads/:thread_id/input` (cookie/Bearer) → sends input to the Thread's active Run or auto-resumes its latest Provider Session (see Threads & Provider Sessions)
+- `/sessions*` aliases are removed (404) — use `/threads*` for user-visible history and `/runs*` for execution streams
 - `GET /ws/app` and `GET /ws/host` share the pre-auth per-source rate limit (HTTP `429 Too Many Requests` before auth/DB).
 - `GET /hosts` returns additive optional `protocol_version` and `capabilities` fields from the host's accepted `host.hello`.
 
@@ -170,6 +214,9 @@ All HTTP endpoints except `/health`, `/auth/login`, `/pair/complete`, `/push/con
   - `opencode_session_id`: OpenCode-native session identifier when already known at run start; may be `null` initially and arrive later via `run.metadata`
   - `project_id`: server-bound project id; present on the server-broadcast `run.started` (hostd echoes it when the server injected a validated `project_id` into `rpc.run.start`; otherwise the server persists/upserts the project from `project` and injects the bound `project_id` before broadcasting)
   - `project`: host-resolved project descriptor `{ root_path, name, kind, git_remote, default_branch }` (same shape as `rpc.projects.ensure` result; `project_id` is not part of this descriptor); present on every run start emitted by hostd. The server persists/upserts the project by `(host_id, root_path)` and binds the run to it when `project_id` was not supplied.
+  - `thread_id`: server-bound Thread id; present on every server-persisted/broadcast `run.started` (hostd echoes a server-supplied `thread_id`; a hostd-local start without one is bound to a new server-created Thread before broadcast).
+  - `provider_session_id`: relay Provider Session id persisted/bound by the server (hostd echoes a supplied id; fresh hostd sessions receive the server-bound id).
+  - `provider_session`: host-resolved provider session descriptor `{ provider, native_session_id, locator_kind, locator, title?, cwd? }`; present on every run start. The server upserts/binds it to `provider_sessions` by `(host_id, provider, native_session_id)` and fails persistence if the binding conflicts.
 
 ### `run.metadata`
 
@@ -214,6 +261,17 @@ This is emitted after an input is accepted and written to the PTY.
 - `input_id`: UUID (for idempotency/auditing)
 - `text_redacted`: redacted input text for UI replay
 - `text_sha256`: sha256 of the raw input (hex)
+
+### `run.context_cleared` (clear boundary)
+
+Emitted by hostd as the FIRST event (`seq=1`) of the new Run created by a clear action, before `run.started` (`seq=2`). The server accepts and persists this event before the new Run row exists, then projects it in order once `run.started` binds the Run; old Thread history remains.
+
+`data`:
+
+- `previous_run_id`: previous Run id in the same Thread (required)
+- `previous_provider_session_id`: previous Provider Session relay id (nullable when none)
+
+Fork never emits `run.context_cleared` because it creates a new Thread.
 
 ## Commands (web/cli → server → hostd)
 
@@ -401,7 +459,7 @@ Run `git status` / `git diff` in the run's `cwd`.
 
 ### `rpc.run.start` (web/cli → server → hostd)
 
-Start a new run on a specific host. This RPC does **not** require `run_id` in the envelope.
+Start a new Run on a specific host. This RPC does **not** require `run_id` in the envelope. For app callers it starts a **new Thread** under the validated `project_id` with a fresh Provider Session and one Run; the server creates the Thread and binds `thread_id`/`provider_session_id` before broadcasting `run.started`. Existing-Thread operations use `POST /threads/:thread_id/input`, `rpc.threads.clear`, `rpc.threads.fork`, and `rpc.provider_sessions.resume`; app-supplied `thread_id`, `provider_session_id`, `provider_session`, `context_cleared`, `handoff_snapshot_path`, and `initial_input` fields are ignored/rejected and never trusted.
 
 `data`:
 
@@ -412,10 +470,11 @@ Start a new run on a specific host. This RPC does **not** require `run_id` in th
 - `cwd`: optional working directory on the host (string or null)
 - `model`: optional per-run model override (currently used by `opencode` structured runs)
 - `project_id`: optional server-validated project binding (WEB-080). When present, the server requires the project to exist, belong to `host_id`, and not be archived; `cwd` defaults to the project's `root_path` and, if provided, must be an absolute directory inside `root_path` (may be a subdirectory). When omitted, hostd resolves the project from `cwd` with the same rules as `rpc.projects.ensure` and reports the descriptor in `run.started.project`; the server persists/binds it when the run is recorded. The server never infers a project from cwd string matching on its own.
+- `thread_id` / `provider_session_id` / `provider_session` / `context_cleared` / `handoff_snapshot_path` / `initial_input`: **server-injected host fields only** (see `docs/hostd-local-api.md`); the server derives them from Thread/Provider Session state and never trusts client-supplied values. A host run start carrying `provider_session` MUST restore that exact Provider Session (hard failure, never a fresh fallback); `context_cleared` makes `run.context_cleared` the first event before `run.started`; `handoff_snapshot_path` validates a Host-state-dir Handoff Snapshot and delivers the fixed read-only template; `initial_input` is delivered only after a successful restore/start.
 
 Response:
 
-- `rpc.response` with `run_id` set in the envelope and `data.result.run_id`
+- `rpc.response` with `run_id` set in the envelope and `data.result` containing `{run_id, thread_id, provider_session_id}`; on failure `ok=false` with an error and no Thread/Run/Provider Session binding left behind
 
 ### `rpc.host.info` / `rpc.host.doctor` (web/cli → server → hostd)
 
@@ -523,6 +582,139 @@ Stop a run with an explicit ack response (request/response style).
 - `request_id`: UUID
 - `signal`: `int | term | kill` (default `term`; `int` ≈ Ctrl+C)
 - `actor`: `web | cli | system` (optional)
+
+## Threads & Provider Sessions (thread-model)
+
+### Thread summaries and HTTP endpoints
+
+`GET /threads` (cookie/Bearer auth) query parameters: optional `project_id`, `limit` (default 200, clamped 1..500). Returns a bare JSON array of Thread summaries sorted by `COALESCE(last_active_at, created_at)` descending, then `id` ascending.
+
+`GET /threads/recent` accepts optional `limit` (default 50, clamped 1..200) and returns the same shape sorted by activity descending.
+
+Thread summary:
+
+```json
+{
+  "id": "thr_...",
+  "project_id": "proj_...",
+  "host_id": "host-...",
+  "title": "web",
+  "created_at": "2026-01-01T00:00:00Z",
+  "last_active_at": "2026-01-02T00:00:00Z",
+  "active_run_id": "run-..." ,
+  "latest_run_id": "run-...",
+  "run_count": 2,
+  "current_run": { "...RunRow...": "..." }
+}
+```
+
+- `active_run_id` is the Thread's unique active Run (`running`/`awaiting_input`/`awaiting_approval`) or `null`; `latest_run_id` is the most recent Run by `(started_at DESC, id DESC)` or `null`; `current_run` is the active Run when present, else the latest Run, else `null`.
+- `host_id` is the owning Project's host. `runs` rows now include `thread_id` and `provider_session_id`; existing `opencode_session_id` remains provider metadata.
+- `GET /threads/:thread_id` returns the Thread summary object plus `"runs": [RunRow, ...]` ordered `(started_at ASC, id ASC)`. Unknown id returns `404`.
+
+`GET /threads/:thread_id/messages` (cookie/Bearer auth) is the cross-Run Thread projection:
+
+- Query: optional `limit` (default 200, clamped 1..500), `before_id` (only global `events.id < before_id`), `after_id` (only global `events.id > after_id`), `include_output` (default `true`; `false` excludes `run.output`). Returns a bare JSON array ordered by global `events.id` ascending.
+- Each message is the existing message shape plus `run_id` (owning Run) and the global `id` (`events.id`); `seq` remains the Run-local host sequence (nullable). Visible kinds are the existing messages-API set plus `run.context_cleared`. `before_id`/`after_id` are stable cursors across Runs.
+- `/sessions`, `/sessions/recent`, `/sessions/:id`, and `/sessions/:id/messages` are removed and return `404`. `/runs*` and `/runs/:run_id/messages` remain the execution-stream endpoints; `/auth/session` stays the App Session endpoint.
+
+`POST /threads/:thread_id/input` (cookie/Bearer auth) request body `{ "input_id": "<uuid>", "text": "...", "actor": "web" | "cli" }` (`actor` optional, default `web`):
+
+- Processing is serialized per Thread. If the Thread has an active Run, the server forwards `run.send_input` to that Run and returns `202 Accepted` with `{ "thread_id": "...", "run_id": "<active_run_id>", "resumed": false, "created_run": false }`.
+- If the Thread has no active Run, the server requires a latest Provider Session binding on the latest Run and host capability `rpc.provider_sessions.resume`. If none exists, it returns `409 Conflict` `{ "error": "no_resumable_provider_session", "thread_id": "..." }` and creates nothing.
+- Otherwise the server invokes the host Provider Session resume flow with the Thread, latest Provider Session, and this input as `initial_input`. Hostd validates the locator, restores that exact Provider Session (never a fresh fallback), and creates a new Run in the same Thread attached to the same Provider Session; only after a successful start is the input delivered. Success returns `202 Accepted` `{ "thread_id": "...", "run_id": "<new_run_id>", "resumed": true, "created_run": true }`.
+- Restore/start failure returns `409 Conflict` `{ "error": "provider_session_resume_failed", "message": "..." }` (or `502` when the host is offline/unreachable) and leaves no Run/Provider Session/Thread mutation and no empty Run. Retrying with the same `input_id` is idempotent; text is never logged.
+- The older `POST /runs/:run_id/input` remains available for direct execution-run clients; the PWA uses the Thread input endpoint.
+
+### `rpc.provider_sessions.list` and `rpc.provider_sessions.search` (web/cli → server → hostd)
+
+Host-level RPCs (no `run_id` in the envelope). `data`:
+
+- `request_id`: UUID
+- `host_id`: target host machine id (missing/offline hosts receive an explicit `rpc.response` error, never silent drop)
+- `provider`: optional string, default `"opencode"`
+- `q` (for `list`) / `query` (required for `search`): optional/required substring filter (1..=200 chars); host matches provider-reported title, native session id, and cwd
+- `limit`: optional integer (default 50, clamped 1..200)
+
+Hostd scans the provider-native session store/API with bounded results (no raw transcript contents), sorts `updated_at DESC, native_session_id ASC`, and returns `result.provider_sessions` of candidates:
+
+```json
+{
+  "provider": "opencode",
+  "native_session_id": "ses_...",
+  "locator_kind": "provider_api",
+  "locator": "ses_...",
+  "resumable": true,
+  "unavailable_reason": null,
+  "title": "fix login bug",
+  "cwd": "/home/me/repo",
+  "updated_at": "2026-01-02T00:00:00Z",
+  "project": {
+    "root_path": "/home/me/repo",
+    "name": "repo",
+    "kind": "git",
+    "git_remote": "https://github.com/example/repo.git",
+    "default_branch": "main"
+  }
+}
+```
+
+- `locator_kind`: `provider_api | transcript_file`. `provider_api` locator is a provider API session id (OpenCode `ses_...`); `transcript_file` locator is an absolute Host-local regular transcript file path. A SQLite row/DB reference is never a transcript file path and must be reported not resumable instead.
+- `unavailable_reason`: `null` or a closed token (`not_found`, `provider_unavailable`, `unsupported_locator`, `unreadable_locator`).
+- `project` is the Host-resolved Project descriptor from the provider session's recorded cwd (same shape as `rpc.projects.ensure`, no `project_id`), used only to prefill explicit Project selection in the UI.
+- The server post-processes each candidate by looking up `provider_sessions` on `(host_id, provider, native_session_id)` and injects binding fields: `bound` (bool), `unbound` (bool, inverse), `provider_session_id` (string|null), `thread_id` (string|null), `thread_title` (string|null), `project_id` (string|null), and `archived` (bool; owning Project archived). Bound entries retain the host-reported `resumable`/reason so the UI can show why a bound session cannot be restored.
+- Candidates never include transcript text, raw provider files, or secrets; logging is aggregate counts only.
+
+### `rpc.provider_sessions.resume` (web/cli → server; server-orchestrated host-level)
+
+`data`:
+
+- `request_id`: UUID
+- `host_id`: target host machine id
+- `provider`: string (currently `opencode`)
+- `native_session_id`: provider-native session id
+- `locator_kind`: `provider_api | transcript_file`
+- `locator`: locator string validated by hostd
+- `project_id`: required only for an unbound session; explicit Project on the same `host_id`
+
+Behavior:
+
+- Server serializes requests per `(host_id, provider, native_session_id)`.
+- If a `provider_sessions` binding already exists: resolve to its existing Thread and return `result` `{ "thread_id": "...", "provider_session_id": "...", "active_run_id": "..."|null, "latest_run_id": "..."|null, "created_thread": false, "created_run": false }`. It never creates a second Thread; if an active Run exists, clients focus that Run. No host call is required.
+- If unbound: `project_id` is required and the Project must exist, belong to `host_id`, and not be archived. Server allocates a new Thread (`thr_...`) and Provider Session id (`ps_...`), forwards a host-level resume execution to hostd with the Thread/Provider Session/Project context; hostd validates the locator, restores that exact Provider Session (failure is hard error, never fresh fallback), and starts a new Run in the new Thread. The server commits/binds Thread, Provider Session, and Run only for a successful start; failures return `ok=false` and leave no records or empty Run.
+- Success for an unbound resume returns `result` `{ "thread_id": "...", "provider_session_id": "...", "run_id": "...", "active_run_id": "<run_id>", "latest_run_id": "<run_id>", "created_thread": true, "created_run": true }`.
+- Concurrent duplicate resumes of the same unbound native session resolve to the same Thread (no duplicates, no second Run).
+- Pre-clear (historical) Provider Sessions are read-only history and are not resumable within the same Thread; only a Thread's latest Provider Session is resumable.
+
+### `rpc.threads.clear` (web/cli → server; server-orchestrated)
+
+`data`: `{ "request_id": UUID, "thread_id": "thr_..." }`
+
+Behavior (serialized per Thread):
+
+1. If the Thread has an active Run, the server sends `run.stop` with `signal=term` and waits up to `thread_clear_stop_timeout_ms` (15 s) for a terminal status. Stop failure or timeout returns `ok=false` and creates nothing.
+2. With no active Run, the Thread must have at least one prior Run. The server starts a new Run on the same host/Project using the latest Run's tool/cwd/model (errors if unavailable) with a **fresh** Provider Session (`ps_...` and new provider-native session) and `context_cleared` refs. Hostd emits `run.context_cleared` as the new Run's first event (`seq=1`) before `run.started` (`seq=2`).
+3. Old Runs and old Provider Sessions remain immutable read-only history bound to the same Thread; no server-side summary of old history is generated; only the latest Provider Session is implicitly resumable afterwards.
+4. Success returns `result { "thread_id", "run_id": "<new_run_id>", "provider_session_id": "<new_ps_id>", "previous_run_id", "previous_provider_session_id" }`. Failure leaves no new Run/Provider Session and the old Thread state unchanged (aside from a failed stop attempt).
+
+### `rpc.threads.fork` (web/cli → server; server-orchestrated)
+
+`data`: `{ "request_id": UUID, "thread_id": "thr_...", "through_event_id"?: positive integer }`
+
+Behavior (serialized per source Thread):
+
+- Validates the source Thread; if `through_event_id` is present it must be a visible event belonging to the source Thread (else `ok=false`). Omitted `through_event_id` freezes at the latest visible event at request arrival without waiting for an active Run; in-flight outputs are captured and partial Run/tool states are explicitly marked in the snapshot.
+- Builds a bounded read-only **Handoff Snapshot** Markdown document (UTF-8 ≤ `handoff_snapshot_max_bytes` = 65536 bytes) from the source Thread's visible history through the boundary. Selection prioritizes the original request, recent user/assistant turns, and key tool outcomes; omitted history is replaced by a declared marker such as `[Earlier history omitted: N events / M bytes]`, never silently dropped, and the user's new prompt is never shortened. The snapshot includes source Thread/Project/Run ids, boundary event id, generated timestamp, truncation metadata, and in-progress markers.
+- Calls host `rpc.handoff.write` to atomically write the snapshot under the target Host's relay state directory (never inside the Project workspace; directory 0700, file 0600, only owner readable; content/file path never logged), obtaining an absolute path.
+- Starts a **new Run in a new Thread** in the same Project on the same Host with a fresh Provider Session (`ps_...`) and `handoff_snapshot_path`; the new Run's initial input contains only the Host-readable snapshot path plus the fixed read-only safety template (never inline transcript). Source Thread and source Provider Session remain untouched; the new Thread's timeline does not copy source events; no provider session is resumed, copied, or branched.
+- Failures (snapshot write, readability check, host offline, run start) return `ok=false` and leave no new Thread/Provider Session/Run; an orphan snapshot file in the state directory may remain but is not workspace-visible and never contains secrets beyond what redacted history holds.
+- Success returns `result { "thread_id": "<new_thread_id>", "source_thread_id": "...", "run_id": "...", "provider_session_id": "...", "handoff_snapshot_id": "...", "handoff_snapshot_path": "..." }`. `through_event_id` is also accepted as a frozen UI boundary for future per-message Fork; current UI calls Fork without it.
+
+### `rpc.handoff.write` (server → hostd; internal host-level RPC)
+
+Host capability advertised in `host.hello` / `rpc.host.capabilities`. `data`: `{ "request_id": UUID, "host_id": "...", "snapshot_id": "hs_...", "content": "<UTF-8 markdown>" }`.
+
+Hostd validates `snapshot_id` (`^[A-Za-z0-9_-]{1,64}$`), `content.len() <= 65536` bytes, writes atomically (temp file + fsync + rename) to `<relay_state_dir>/handoffs/<snapshot_id>.md` (directory 0700, file 0600; never accepts a caller-supplied path; rejects symlinks/escape), verifies the file is readable by hostd, and returns `result { "snapshot_id", "absolute_path", "bytes" }`. Errors (`ok=false`) include invalid id, content too large, write/read failure. Content and path are never written to logs.
 
 ## Projects (M7 / WEB-080)
 
@@ -736,3 +928,5 @@ Rules:
 - `include_output`: default `true`; `false` excludes `run.output` (unchanged by `after_seq`).
 
 Each message carries `id`, `seq` (nullable for events without a host seq), `ts`, `role`, `kind`, `text`.
+
+Thread history uses `GET /threads/:thread_id/messages` (see Threads & Provider Sessions), which projects existing events across all Runs of a Thread using the global `events.id` cursor (`before_id`/`after_id`), and adds `run_id`/global `id` to each message. `/sessions*` routes are removed.
