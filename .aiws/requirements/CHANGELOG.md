@@ -1,5 +1,9 @@
 # Requirements Changelog
 
+## 2026-12-18
+- SRV-004：Thread / Provider Session 模型（ADR 0001–0011）：`threads`/`provider_sessions` 表与唯一绑定、`runs.thread_id` 不可改与单活动 Run、`/threads*` 取代 `/sessions*`、Thread 跨 Run 消息投影（全局 `events.id` 游标）、`rpc.provider_sessions.list/search/resume`、自动恢复/clear/`run.context_cleared` 边界、Fork + Host 状态目录 Handoff Snapshot 路径。
+- WEB-073：PWA Thread 生命周期重写：侧栏一 Thread 一行与跨 Run 时间线/Run 边界、无活动 Run 自动恢复提示与失败“开启新上下文”、clear/Fork 入口与状态、Provider Session 导入 UI（显式 Project，替换裸 Session ID 输入）。
+
 ## 2026-12-17
 - SRV-002：传输与协议硬化：limits 单表（首帧 2s、ping 15s/空闲 60s、1 MiB 帧、每 host 8 连接、pre-auth per-source 限速、有界队列 256、spool TTL 3 天）、scalars 标识校验、close codes 4401/4404/4408/4429 + `host_close_reason`、`run.host_offline` 与 web 三态、host hello 版本/能力落库、`rpc.host.rotate_token` 凭据双槽宽限、run.output 64 KiB / 结构化 8 KiB 幂等预算与 `truncated_bytes`。
 - SRV-003：移动访问服务端：一次性配对码（5 min/单次/hash）+ 30 天 HttpOnly `relay_session` Cookie 会话（浏览器 HTTP/WS Cookie 认证，CLI Bearer 兼容）、配对二维码、`app_sessions`/`pairing_codes`/`push_subscriptions` 表、VAPID env + `/push/config` + subscribe/unsubscribe、per-run 合并/15 min stale TTL/状态复检/404·410 清理、Declarative Web Push payload ≤4096 B 与聚合日志。

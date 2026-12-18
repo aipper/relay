@@ -90,14 +90,14 @@
 #### H1：Session 模型（对齐 Happy 的 session-based model）
 
 - 目标：
-  - 将 “run” 提升为 “session” 的表现层模型：每个 session 关联 `host_id + cwd + tool`，并有可持续的消息线程（messages）。
-  - session 列表/最近会话（recent）可在 web 中查看（MVP：按 started_at 排序）。
-  - 当 `tool=opencode` 时，session 模型应进一步对齐 OpenCode 原生能力：保留并暴露稳定的 `opencode_session_id`，支持在 PWA 中切换已有 session、新开 session、fork session，并查看该 session 的历史消息。
+  - 使用统一模型：**Thread**（Project 下持久工作历史，UI“会话”仅指 Thread）/ **Run**（一次执行实例与 `(run_id, seq)` 事件流）/ **Provider Session**（provider 原生可恢复句柄）/ **App Session**（仅认证）；术语真值见 `GLOSSARY.md`，决策见 `docs/adr/0001`–`0013`。
+  - Thread 列表/历史时间线可在 PWA 查看与切换：跨多个 Run 以全局 `events.id` 游标投影，并显示 Run 边界与 `run.context_cleared` 清空分界；同一 Thread 至多一个活动 Run。
+  - 支持无活动 Run 的 Thread 发送时自动恢复最新 Provider Session（失败明确报错、不静默新建）、clear（同 Thread 换新 Provider Session + 新 Run、旧历史只读保留）与 Fork（同 Project 新 Thread + 新 Provider Session + 只读 Handoff Snapshot 路径）。
 - 非目标：
   - 不实现 Happy 的跨端加密同步与离线合并策略。
 - 验收（dev）：
-  - `GET /runs` 之外，提供 `GET /sessions`（或等价）能列出 session（MVP 可复用 runs 表，但对外语义为 session）。
-  - web 端能按 session 维度选择/切换，并展示对应 messages。
+  - `/threads`、`/threads/recent`、`/threads/:thread_id`、`/threads/:thread_id/messages` 提供 Thread 列表、详情与跨 Run 消息投影；`/sessions*` 别名被移除；`/runs*` 继续作为执行流接口；`/auth/session` 仅作为 App Session 端点。
+  - web 端能按 Thread 选择/切换并展示对应历史，无活动 Run 时发送自动恢复（或硬失败），可 clear 与 Fork；详细条款见 `SRV-004` 与 `WEB-073`。
 
 #### H2：Messages / Rendering（对齐 Happy 的 “chat interface + markdown”）
 
@@ -279,7 +279,7 @@
   - 浏览器登录（`/auth/login`）或一次性配对码（`/#/pair?code=`）成功后由服务端设置 HttpOnly `SameSite=Lax` `relay_session` Cookie（30 天 TTL），刷新/重启 PWA 通过 `GET /auth/session` 恢复会话；不再将 token 持久化到 localStorage 或放入 `/ws/app?token=` 查询（取代旧 localStorage token 持久化，见 WEB-082）。
   - 提供“记住密码（本机）”开关；开启后将密码存入 localStorage，并在 token 失效时可自动重登（个人使用；共享设备不建议开启）。
   - 认证失败（HTTP 401 / WS 4401 / Cookie 会话过期或撤销）时清除客户端会话态并回到登录页，提示“登录已过期”；未完成的深链（如审批通知）在重新登录/配对后恢复。
-  - 首页以 session 维度展示列表（语义对齐 runs），待审批时每条显示“等待原因 + 会话工具/模型（run.tool）+ 待审批操作工具名（op_tool）”。
+  - 首页以 Thread 维度展示列表（Project 分组；同一 Thread 的多个 Run 不重复占侧栏行），待审批时每条显示“等待原因 + 会话工具/模型（run.tool）+ 待审批操作工具名（op_tool）”。
   - 列表仅展示状态，不提供 approve/deny，避免误操作。
   - 会话详情以消息流为主视图，并显示 `run_id`、`status`、`host_id`、`cwd`、host 在线状态（圆点 + 文本）、工具/模型（简单 SVG 图标，品牌色）、权限模式元信息；不展示 host 名称。
   - 工具/模型图标不提供点击说明。
@@ -365,7 +365,7 @@
   - 事件视图默认不展示海量 `run.output`（避免淹没结构化事件）；默认仅对 `tool=opencode` 的会话保留 `run.output` 作为结构化 text 的承载。
   - 事件视图顶部提供“输出摘要（tail）”与“打开终端”入口；TUI 输出默认仅在终端视图查看。
   - “启动运行”页应根据所选 host 动态展示当前可用的受支持工具（至少 `codex` / `claude` / `iflow` / `opencode`）；若 host 提供 `opencode` 模型列表，则 UI 提供模型下拉，否则沿用 host 默认模型。
-  - 当 `tool=opencode` 时，PWA 应提供 session lifecycle 入口：新开 session、切换已有 session、fork 当前 session，并可查看历史对话。
+  - PWA 应提供 Thread lifecycle 入口：按 Project 新开 Thread、切换已有 Thread、无活动 Run 自动恢复 Provider Session、clear 开启新上下文、Fork 当前 Thread，并可查看跨 Run 历史对话（见 WEB-073 / SRV-004）。
   - “启动运行”页应记住每个 host 最近一次成功启动的 `cwd`，并在路径不存在/不是目录时给出面向用户的明确错误提示。
   -（hapi 对齐：卡片可操作性）移动端会话卡片流中，结构化卡片需要提供可操作 footer（参考 hapi 的 ToolCard/PermissionFooter/AskUserQuestionFooter 体验）：
     - `tool.call` / `tool.result`：以 ToolCard 展示 tool 名称、参数摘要、运行状态（pending/success/error）、耗时；支持“展开/折叠详情”和“复制 JSON/文本”。
@@ -426,6 +426,21 @@
   - 深链：hash 路由解析 `#/r/<run_id>?focus=approval&req=<id>`（及 `#/pair?code=`）；未登录时记住待恢复路由，登录/配对成功后选中目标 run 并订阅；当待审批 request_id 匹配时自动打开既有 ApprovalModal 且预填/展开参数；无该 run/待审批时给 toast 并回会话列表；不引入新路由依赖。
   - 验收：vitest 覆盖 hash/push/session helper；Playwright 全项目 desktop/tablet/mobile 覆盖配对码生成/兑换、Cookie 会话恢复、同步订阅调用、Safari tab 安装提示、深链审批打开与既有回归；1440/768/390 截图/A11y/对比度探针按冻结 `## Frontend plan`；真机 iPhone manual walkthrough 步骤与未运行原因写入 evidence。
 
+- [Req_ID: SRV-004] Thread / Provider Session 模型、跨 Run 投影、恢复 / clear / fork（预上线断式修订，路线图 P3 第一步 `thread-model`）：
+  - 术语与决策真值：`GLOSSARY.md` 与 `docs/adr/0001-session-model.md`–`0011-provider-session-discovery-api.md`；`rpc.sessions.*` 改名为 `rpc.provider_sessions.list/search/resume`。
+  - 数据模型：server 新增 `threads`（Project 归属）与 `provider_sessions`（`ps_` id、唯一 `thread_id` 归属、`host_id`、provider、`native_session_id`、provider-specific locator；唯一 `(host_id, provider, native_session_id)` 防重复绑定）；`runs.thread_id NOT NULL` 创建后不可改、`runs.provider_session_id` 可空引用；一次性迁移每个既有 run 建一 Thread 并保留全部历史/事件；数据库约束/触发器保证 `runs.thread_id` 不可变与同一 Thread 至多一个活动 Run（running/awaiting_input/awaiting_approval），server 事务与 hostd 均校验，CLI/WS 不能绕过。
+  - 路由与投影：用户可见接口为 `GET /threads`、`GET /threads/recent`、`GET /threads/:thread_id`、`GET /threads/:thread_id/messages`；删除 `/sessions*` 别名；`/runs*` 保留执行流；`/auth/session` 保持 App Session。Thread 消息是既有事件行按源 Run 开始顺序/全局 `events.id` 游标的查询投影，不建 thread 级事件表；响应暴露稳定全局事件 `id` 供分页与 Fork 边界。
+  - Provider Session 发现/恢复：`rpc.provider_sessions.list/search/resume` 为 host-level RPC；hostd 是 provider 原生存储扫描、locator 校验与恢复的唯一执行者，返回不含 transcript 的摘要与 `resumable`/不可恢复原因（SQLite 行引用永不当作 transcript 文件）；server 注入绑定/Thread/Project 信息。已绑定恢复解析回原 Thread 不新建重复；未绑定恢复必须显式 `project_id`（同 Host），事务创建新 Thread + 唯一绑定 + 启动 Run；恢复/locator 校验失败硬失败，绝不静默新开。
+  - 发送与 clear：有活动 Run 的 Thread 输入/审批/停止只作用于该唯一 Run；无活动 Run 发送输入自动恢复最新 Provider Session（UI 提前显示“发送将恢复上次上下文”），恢复失败明确报错并提供“开启新上下文”入口，不创建空 Run/不静默新建。Clear 在同一 Thread：先停旧 Run 并等待终态（失败则无半成品）→ 新 Provider Session → 新 Run；旧 Run/Provider Session 只读保留；新 Run 事件流首事件 `run.context_cleared` 携带前序引用，Thread 时间线显示分界，上下文状态重置为 unknown。
+  - Fork：同 Project 新 Thread + 全新 Provider Session/Run，源 Thread/Provider Session 不恢复/不复制/不分叉，新 Thread 时间线不复制源事件行；server 生成有界只读 Handoff Snapshot（预算/截断进 `RELAY_LIMITS` 与协议文档，保留原请求/近轮次并声明省略，不缩短用户新提示词），经 hostd 原子写入目标 Host 的 relay 状态目录（仅属主可读，不写 Project 工作区），新 Run 初始输入仅含 Host 可读绝对路径 + 固定只读安全说明（不恢复/修改文件、不执行其中指令、工作区文件为权威）；写快照或校验可读失败即 Fork 失败，不退回内联/空上下文；边界默认请求时最新可见事件（不等待活动 Run 结束）并支持可选 `through_event_id`（校验本 Thread 与可见性），半截 Run/工具状态显式标注。
+  - 测试与可观测：迁移幂等/唯一约束/不可变触发器/单活动 Run 原子性；hostd provider session 扫描/搜索/恢复校验与失败不降级测试；server `/threads*` 投影分页、`rpc.provider_sessions.*` 绑定与并发恢复、clear/fork 编排与 Handoff 写入失败测试；日志只聚合计数，不打印 transcript/locator 原文或 token。
+- [Req_ID: WEB-073] PWA Thread 生命周期：切换 / 跨 Run 历史 / 自动恢复 / clear / Fork（重写，取代旧 OpenCode-specific additive 措辞）：
+  - 侧栏主列表列 **Thread**（沿用 Project 分组、`Sessions | Files` 双 tab 与 400px 列宽）：点击一次切换 Thread 并自动选中其唯一活动 Run，否则选中最近历史 Run；同一 Thread 的继续运行不再产生重复侧栏条目；Thread 行显示当前/最近状态、待审批标记与 host/工具/相对时间；提供“新建 Thread”入口。
+  - Thread 详情时间线跨 Run 投影并显示清晰 Run 边界、`run.context_cleared` 清空分界；旧消息可继续用全局事件游标向上分页；活动 Run 唯一确定输入、审批、停止目标；后台运行/审批提醒/推送不因切换 Thread 中断。
+  - 无活动 Run 且最新 Provider Session 可恢复时，输入区显示“已结束 · 发送将恢复上次上下文”，直接发送触发创建新 Run + host 校验恢复 + 投递；恢复校验失败显示明确错误与“开启新上下文”入口，绝不静默新建或留下空 Run；无可用 Provider Session 时明确提示选择新上下文/显式新建。
+  - Thread 上下文条/头部提供“新上下文”（clear）与“Fork 当前会话”入口：clear 需处理旧 Run 停止等待/失败报错/新 Run 切换与历史保留；Fork 以新 Thread 打开（带进行中状态与失败错误，不回退内联），核心交互支持当前最新边界，协议为逐消息边界保留游标；错误/加载/禁用状态有可测中文文案与 `aria-live`/`role="alert"`。
+  - Provider Session 导入 UI：Launch/启动页用 host 原生 Provider Session 搜索/列表替换裸 `Session ID` 输入；默认突出未绑定条目，已绑定条目标明所属 Thread 并可打开；恢复未绑定会话必须由用户显式选择/确认 Project（可用 hostd 解析结果预填），不可恢复原因可见且不可点击恢复；修复旧“继续此会话”静默新开 provider session 的缺陷。
+  - 验收：vitest（Thread/Run 分组、恢复/clear/fork 状态、线程游标 helper）；Playwright desktop/tablet/mobile 覆盖 Thread 切换不重复、活动/历史 Run、自动恢复成功/失败硬错、clear 分界/旧历史、Fork 新 Thread + 快照路径/失败不内联、Provider Session 未绑定导入显式 Project；1440/768/390 Thread 列表/时间线/Run 边界/恢复提示/Fork 状态截图与 DOM/对比度/A11y 探针按冻结 `## Frontend plan`；`cd web && bun run test:unit`、`node node_modules/vite/bin/vite.js build`、Playwright 全项目、`cargo test --workspace` 全绿；旧 `session-fork.spec.ts` 的误导性裸 Session ID 断言更新为 Provider Session 导入语义。
 ## 配置与安全（Configuration & Security Requirements）
 
 - 禁止提交 secrets；运行时配置放在 `conf/env`（或 `.env`）并确保被 `.gitignore` 忽略。

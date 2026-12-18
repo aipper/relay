@@ -1,0 +1,23 @@
+{
+  "ws_change_version": 2,
+  "id": "thread-model",
+  "title": "Thread / Provider Session 模型 + 恢复 / clear / Fork（ADR 0001–0011）",
+  "phase": "in-progress",
+  "created_at": "2026-12-18T03:30:42Z",
+  "base_truth_files": {
+    "AI_PROJECT.md": {
+      "mtime": 1785393132,
+      "sha256": "394d09dd6af812711bddd7219d4eb25954d4fde452ff9e3ca978d760c21f9af6"
+    },
+    "AI_WORKSPACE.md": {
+      "mtime": 1789634275,
+      "sha256": "d27fb1bca53205ea6ab8cff4af4e7dfbc1d91a612b2f0d5995732faf367bfb4e"
+    },
+    "REQUIREMENTS.md": {
+      "mtime": 1797564559,
+      "sha256": "62f18e70cb74e91c34f11758d40ebe6699c5b37fe6a5de3012666148806051f9"
+    }
+  },
+  "base_branch": "main",
+  "base_branch_set_at": "2026-12-18T03:30:42Z"
+}
