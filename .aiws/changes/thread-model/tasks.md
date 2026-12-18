@@ -17,8 +17,11 @@
 
 ## 2. protocol 共享契约
 
-- [ ] 2.1 `protocol/src` 增加 Thread/Provider Session/Handoff/`run.context_cleared` 所需共享类型、locator 判别与校验、事件/请求 payload schema、`RELAY_LIMITS` Handoff Snapshot 预算与 pin 测试
-- [ ] 2.2 协议 round-trip/边界/错误语义单测（含不可恢复 locator、非法 `through_event_id`、Handoff 预算/截断声明、事件首帧形状）
+- [ ] 2.1 `protocol/src/limits.rs`：新增 `handoff_snapshot_max_bytes = 65_536`、`thread_clear_stop_timeout_ms = 15_000`（含 `Duration` helper），并将 `max_host_capabilities` 由 16 改为 32；更新 pin 测试及 `HostHello` 16→32 边界测试，保持与 `docs/protocol.md` 一致（并同步 SRV-002 中旧 ≤16 文案）。
+- [ ] 2.2 `protocol/src/scalars.rs`：扩展 `validate_envelope_identifiers` 覆盖 data 内 `project_id`、`thread_id`、`provider_session_id`、`snapshot_id`（`^[A-Za-z0-9_-]{1,64}$`）与正整数 `through_event_id`（只返回字段名、不打印值），补缺省/非法/边界单测。
+- [ ] 2.3 在 `protocol/src/` 新增并导出 Thread/Provider Session 共享 wire 类型：`ProviderSessionLocatorKind`（`provider_api|transcript_file`）、`ProviderSessionUnavailableReason` 封闭集合、`ProviderSessionDescriptor`/候选摘要、`RunContextClearedData`、`ThreadInputRequestData`、`ProviderSessionsList/Search/ResumeRequestData`、`ThreadsClear/ForkRequestData`、`HandoffWriteRequestData`；可选共享 `ThreadSummary`/Thread detail 响应类型，统一 snake_case 与可选字段兼容。
+- [ ] 2.4 协议纯校验 helper：provider session locator 判别/非空与 provider_api 不作为文件路径的约束、provider 默认与长度、list/search query 长度与 limit clamp（列表 1..200，消息 1..500）、`through_event_id > 0`、`snapshot_id` 合法；Handoff Snapshot 预算 helper、固定安全模板常量与截断声明格式需与 `docs/hostd-local-api.md`/`docs/protocol.md` 完全一致，供 server/hostd 复用。
+- [ ] 2.5 协议 round-trip、边界与错误语义单测：旧 payload 兼容、未知 locator kind/unavailable reason 拒绝、非法 `through_event_id`/`snapshot_id`/标识符、Handoff 65536 字节预算与截断声明、`run.context_cleared` 首事件数据形状、`HostHello` 32 通过 / 33 拒绝；跑 `cargo test -p relay-protocol`、`cargo fmt --check`、`cargo clippy --all-targets --all-features` 全绿。
 
 ## 3. server DB 迁移与模型
 
