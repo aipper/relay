@@ -58,4 +58,4 @@
 - [x] 7.1 1440/768/390 Thread 列表、跨 Run 时间线/Run 边界/clear 分界、自动恢复提示/错误、clear/Fork 状态、Provider Session 导入截图 + DOM/对比度/A11y 探针（ui-gate 不适用说明）
 - [x] 7.2 全门禁：`cargo fmt --check`、`cargo clippy --all-targets --all-features`、`cargo test --workspace`、`cd web && node node_modules/vitest/vitest.mjs run`、`node node_modules/vite/bin/vite.js build`、Playwright 全项目、`requirements_contract.py validate`、`ws_change_check.py --strict --check-evidence --check-scope`
 - [x] 7.3 写 `evidence/backend-thread-model-2026-12-18.md`、`evidence/frontend-thread-model-2026-12-18.md`、`evidence/verify-2026-12-18.md`、`review/spec-review.md`、`review/quality-review.md`
-- [ ] 7.4 提交、ff 合并 main、归档并翻 SRV-004/WEB-073 DONE；确认旧 `/sessions*` 清理与 docs-first 同步无遗留
+- [x] 7.4 提交、ff 合并 main、归档并翻 SRV-004/WEB-073 DONE；确认旧 `/sessions*` 清理与 docs-first 同步无遗留
