@@ -8,6 +8,17 @@
 
   export let selectedRun: any = null;
   export let selectedRunId: string = "";
+  export let selectedThreadId: string = "";
+  export let selectedThreadTitle: string = "";
+  export let hasActiveRun: boolean = true;
+  export let resumeState: string = "active";
+  export let threadInputBusy: boolean = false;
+  export let threadInputError: string = "";
+  export let threadClearBusy: boolean = false;
+  export let threadForkBusy: boolean = false;
+  export let threadActionError: string = "";
+  export let onClearThread: () => void = () => {};
+  export let onForkThread: () => void = () => {};
   export let isMobile: boolean = false;
   export let authenticated: boolean = false;
   export let status: string = "";
@@ -99,7 +110,6 @@
 
   export let onResumeSession: () => void = () => {};
   export let onRefreshSelectedSession: () => void = () => {};
-  export let onContinueSession: (run: any) => void = () => {};
 
   export let deadInfo: { reason: string } | null = null;
   export let deadText: string = "";
@@ -116,7 +126,7 @@
 {:else}
   {@const st = statusLabel(selectedRun)}
   {@const host = hostsById[selectedRun.host_id] ?? null}
-  {@const title = sessionTitle(selectedRun)}
+  {@const title = selectedThreadTitle || sessionTitle(selectedRun)}
   <div class="chat-tab-layout">
   <div class="detail-head">
     <div class="detail-title">
@@ -129,9 +139,8 @@
         <button class="secondary" on:click={onBack} type="button">返回</button>
       {/if}
       <span class="run-state" data-state={st.state ?? "ended"}><span class="run-state-label">{st.label}</span></span>
-      <button class="secondary" on:click={() => onSendStop("int")} disabled={!selectedRunId || status !== "connected"} type="button" title="Ctrl+C">中断</button>
-      <button on:click={onOpenStopConfirm} disabled={!selectedRunId || status !== "connected"}>停止</button>
-      <button class="secondary btn-continue" on:click={() => onContinueSession(selectedRun)} type="button">继续此会话</button>
+      <button class="secondary" on:click={() => onSendStop("int")} disabled={!selectedRunId || !hasActiveRun || status !== "connected"} type="button" title="Ctrl+C">中断</button>
+      <button on:click={onOpenStopConfirm} disabled={!selectedRunId || !hasActiveRun || status !== "connected"}>停止</button>
     </div>
   </div>
 
@@ -147,6 +156,12 @@
       <span class="ctx-k">cwd</span>
       <code title={selectedRun.cwd}>{selectedRun.cwd}</code>
     </span>
+    {#if selectedThreadId}
+      <span class="ctx-item ctx-thread">
+        <span class="ctx-k">thread</span>
+        <code data-testid="thread-id">{selectedThreadId}</code>
+      </span>
+    {/if}
     <span class="ctx-item ctx-run">
       <span class="ctx-k">run</span>
       <code>{selectedRun.id}</code>
@@ -155,10 +170,10 @@
       <span class="ctx-k">tool</span>
       <span>{selectedRun.tool}</span>
     </span>
-    {#if selectedRun.tool === "opencode" && selectedRun.opencode_session_id}
-      <span class="ctx-item ctx-session">
-        <span class="ctx-k">opencode</span>
-        <code>{selectedRun.opencode_session_id}</code>
+    {#if selectedRun.provider_session_id}
+      <span class="ctx-item ctx-provider-session">
+        <span class="ctx-k">provider session</span>
+        <code data-testid="provider-session-id">{selectedRun.provider_session_id}</code>
       </span>
     {/if}
     <span class="ctx-item ctx-time">
@@ -192,7 +207,27 @@
       <span class="ctx-count">{uiBlocks.length}</span>
     </div>
     <button class="ctx-refresh" type="button" on:click={onRefreshMessages} disabled={!selectedRunId || !authenticated} title="刷新会话消息">刷新</button>
+    {#if selectedThreadId}
+      <button
+        class="secondary thread-action-btn"
+        type="button"
+        data-testid="thread-clear-btn"
+        disabled={!selectedThreadId || status !== "connected" || threadClearBusy || threadForkBusy}
+        on:click={onClearThread}
+      >{threadClearBusy ? "正在开启新上下文…" : "新上下文"}</button>
+      <button
+        class="secondary thread-action-btn"
+        type="button"
+        data-testid="thread-fork-btn"
+        disabled={!selectedThreadId || status !== "connected" || threadClearBusy || threadForkBusy}
+        on:click={onForkThread}
+      >{threadForkBusy ? "正在 Fork…" : "Fork 当前会话"}</button>
+    {/if}
   </div>
+
+  {#if threadActionError}
+    <div class="thread-action-error" role="alert" data-testid="thread-action-error">{threadActionError}</div>
+  {/if}
 
   {#if authenticated && status !== "connected"}
     <div class="offline-banner">
@@ -276,6 +311,23 @@
       </div>
     {/if}
 
+     {#if !hasActiveRun && selectedThreadId}
+       <div class="resume-state" role="status" aria-live="polite" data-testid="thread-resume-state">
+         {#if resumeState === "resumable"}
+           <span>已结束 · 发送将恢复上次上下文</span>
+         {:else}
+           <span>已结束 · 当前没有可恢复的上次上下文</span>
+         {/if}
+       </div>
+     {/if}
+     {#if threadInputError}
+       <div class="thread-input-error" role="alert" data-testid="thread-input-error">
+         <span>{threadInputError}</span>
+         <button class="secondary" type="button" on:click={onClearThread} disabled={threadClearBusy || threadForkBusy}>
+           {threadClearBusy ? "正在开启新上下文…" : "开启新上下文"}
+         </button>
+       </div>
+     {/if}
      <ChatFeed
        {uiBlocks}
        {selectedRun}
@@ -293,8 +345,8 @@
      />
      {#if isMobile}
        <div class="mobile-action-bar">
-         <button class="secondary" on:click={() => onSendStop("int")} disabled={!selectedRunId || status !== "connected"} type="button" title="Ctrl+C">中断</button>
-         <button on:click={onOpenStopConfirm} disabled={!selectedRunId || status !== "connected"} type="button">停止</button>
+         <button class="secondary" on:click={() => onSendStop("int")} disabled={!selectedRunId || !hasActiveRun || status !== "connected"} type="button" title="Ctrl+C">中断</button>
+         <button on:click={onOpenStopConfirm} disabled={!selectedRunId || !hasActiveRun || status !== "connected"} type="button">停止</button>
        </div>
      {/if}
        <ChatInput
@@ -305,6 +357,8 @@
         {awaitingIsApproval}
         {awaitingWantsYesNo}
         isStale={isStale}
+        threadBusy={threadInputBusy}
+        endedHint={threadInputBusy ? (resumeState === "resumable" ? "恢复并发送中…" : "发送中…") : ""}
         onSendChatInput={onSendChatInput}
         onOpenInputModal={onOpenInputModal}
       />
@@ -800,4 +854,38 @@
       border-radius: 10px;
     }
   }
+
+  .thread-action-btn { min-height: 32px; padding: 4px 10px; font-size: 12px; white-space: nowrap; }
+  .thread-action-error, .thread-input-error {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .resume-state {
+    flex: 0 0 auto;
+    margin-top: 8px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-dim);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  @media (max-width: 640px) {
+    .thread-action-btn { min-height: 44px; }
+  }
+
 </style>

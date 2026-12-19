@@ -10,7 +10,6 @@
   export let currentStartOpencodeModelsError: string = "";
   export let currentStartOpencodeDefaultModel: string = "";
   export let currentStartOpencodeModelsNote: string = "";
-  export let startOpencodeSessionId: string = "";
   export let startCwd: string = "";
   export let lastSuggestedStartCwd: string = "";
   export let startCmd: string = "";
@@ -84,10 +83,6 @@
         <br />{currentStartOpencodeModelsNote}
       {/if}
     </div>
-    <label>
-      Session ID（可选，续接已有会话）
-      <input bind:value={startOpencodeSessionId} placeholder="ses_xxx 或留空新建" />
-    </label>
   {/if}
   <label>
     CWD（可选，主机路径）

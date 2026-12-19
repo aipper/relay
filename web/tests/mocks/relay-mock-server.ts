@@ -5,8 +5,8 @@
  * - GET /health
  * - POST /auth/login
  * - GET /hosts
- * - GET /sessions/recent
- * - GET /sessions/:id/messages
+ * - GET /threads/recent
+ * - GET /threads/:id/messages
  * - WS /ws/app?token=...
  * 
  * Run: bun run tests/mocks/relay-mock-server.ts
@@ -29,7 +29,8 @@ interface RunRow {
   id: string;
   host_id: string;
   tool: string;
-  opencode_session_id?: string | null;
+  thread_id?: string | null;
+  provider_session_id?: string | null;
   cwd: string;
   status: string;
   started_at: string;
@@ -84,7 +85,8 @@ const state: Scenario = {
       id: "run-001",
       host_id: "host-dev",
       tool: "opencode",
-      opencode_session_id: "oc-session-001",
+      thread_id: "thr-001",
+      provider_session_id: "ps-001",
       cwd: "/home/user/project",
       status: "running",
       started_at: new Date(Date.now() - 60000).toISOString(),
@@ -92,6 +94,8 @@ const state: Scenario = {
     },
     {
       id: "run-002",
+      thread_id: "thr-002",
+      provider_session_id: "ps-002",
       host_id: "host-dev",
       tool: "opencode",
       cwd: "/home/user/other",
@@ -179,7 +183,8 @@ function handleWsMessage(ws: ServerWebSocket<{ token: string }>, rawMsg: string)
             makeEnvelope("run.started", {
               tool: run.tool,
               cwd: run.cwd,
-              opencode_session_id: run.opencode_session_id,
+              thread_id: run.thread_id ?? `thr-${run.id}`,
+              provider_session_id: run.provider_session_id ?? null,
             }, { run_id: runId, host_id: run.host_id })
           )
         );
@@ -253,8 +258,12 @@ function handleWsMessage(ws: ServerWebSocket<{ token: string }>, rawMsg: string)
     if (msg.type === "rpc.run.start") {
       const tool = (msg.data as { tool?: string })?.tool ?? "opencode";
       const cwd = (msg.data as { cwd?: string })?.cwd ?? "/tmp";
+      const runId = `run-${Date.now()}`;
+      const threadId = `thr-${Date.now()}`;
       const newRun: RunRow = {
-        id: `run-${Date.now()}`,
+        id: runId,
+        thread_id: threadId,
+        provider_session_id: `ps-${runId}`,
         host_id: (msg.data as { host_id?: string })?.host_id ?? "host-dev",
         tool,
         cwd,
@@ -269,14 +278,14 @@ function handleWsMessage(ws: ServerWebSocket<{ token: string }>, rawMsg: string)
         JSON.stringify(
           makeEnvelope("rpc.response", {
             ok: true,
-            result: { run_id: newRun.id },
+            result: { run_id: newRun.id, thread_id: threadId },
             request_id: (msg.data as { request_id?: string })?.request_id,
           })
         )
       );
 
       broadcastToClients(
-        makeEnvelope("run.started", { tool, cwd }, { run_id: newRun.id, host_id: newRun.host_id })
+        makeEnvelope("run.started", { tool, cwd, thread_id: threadId, provider_session_id: newRun.provider_session_id }, { run_id: newRun.id, host_id: newRun.host_id })
       );
     }
 
@@ -354,23 +363,34 @@ const server = Bun.serve({
       return Response.json(state.hosts);
     }
 
-    if ((path === "/sessions" || path === "/sessions/recent") && req.method === "GET") {
-      const auth = req.headers.get("Authorization");
-      if (!auth?.startsWith("Bearer ")) {
-        return Response.json({ error: "Unauthorized" }, { status: 401 });
-      }
-      const limit = parseInt(url.searchParams.get("limit") ?? "200", 10);
-      return Response.json(state.runs.slice(0, limit));
+    if (path.startsWith("/sessions")) {
+      return Response.json({ error: "Not found" }, { status: 404 });
     }
 
-    if (path.startsWith("/sessions/") && path.endsWith("/messages") && req.method === "GET") {
-      const auth = req.headers.get("Authorization");
-      if (!auth?.startsWith("Bearer ")) {
-        return Response.json({ error: "Unauthorized" }, { status: 401 });
-      }
+    const summarizeThread = (run: RunRow) => {
+      const tid = run.thread_id ?? `thr-${run.id}`;
+      const active = run.status === "running" || run.status === "awaiting_approval" || run.status === "awaiting_input";
+      return {
+        id: tid, project_id: (run as RunRow & { project_id?: string }).project_id ?? null, host_id: run.host_id,
+        title: run.cwd.split("/").filter(Boolean).slice(-1)[0] || run.id,
+        created_at: run.started_at, last_active_at: run.last_active_at ?? run.started_at,
+        active_run_id: active ? run.id : null, latest_run_id: run.id, run_count: 1, current_run: run,
+      };
+    };
 
-      const runId = path.split("/")[2];
-      const messages = state.messages[runId ?? ""] ?? [];
+    if ((path === "/threads" || path === "/threads/recent") && req.method === "GET") {
+      const auth = req.headers.get("Authorization");
+      if (!auth?.startsWith("Bearer ")) return Response.json({ error: "Unauthorized" }, { status: 401 });
+      const limit = parseInt(url.searchParams.get("limit") ?? "200", 10);
+      return Response.json(state.runs.slice(0, limit).map(summarizeThread));
+    }
+
+    if (path.startsWith("/threads/") && path.endsWith("/messages") && req.method === "GET") {
+      const auth = req.headers.get("Authorization");
+      if (!auth?.startsWith("Bearer ")) return Response.json({ error: "Unauthorized" }, { status: 401 });
+      const tid = decodeURIComponent(path.split("/")[2] ?? "");
+      const run = state.runs.find((r) => (r.thread_id ?? `thr-${r.id}`) === tid);
+      const messages = (state.messages[run?.id ?? ""] ?? []).map((m) => ({ ...m, run_id: run?.id ?? null }));
       return Response.json(messages);
     }
 
@@ -387,7 +407,8 @@ const server = Bun.serve({
           id: "run-001",
           host_id: "host-dev",
           tool: "opencode",
-          opencode_session_id: "oc-session-001",
+          thread_id: "thr-001",
+      provider_session_id: "ps-001",
           cwd: "/home/user/project",
           status: "running",
           started_at: new Date(Date.now() - 60000).toISOString(),
@@ -430,7 +451,8 @@ const server = Bun.serve({
             makeEnvelope("run.started", {
               tool: run.tool,
               cwd: run.cwd,
-              opencode_session_id: run.opencode_session_id,
+              thread_id: run.thread_id ?? `thr-${run.id}`,
+              provider_session_id: run.provider_session_id ?? null,
             }, { run_id: run.id, host_id: run.host_id })
           )
         );

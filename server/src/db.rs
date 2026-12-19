@@ -95,6 +95,8 @@ CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY NOT NULL,
   host_id TEXT NOT NULL,
   project_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  provider_session_id TEXT,
   tool TEXT NOT NULL,
   opencode_session_id TEXT,
   cwd TEXT NOT NULL,
@@ -250,6 +252,7 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
             .await;
     ensure_host_guards(pool).await?;
     ensure_project_schema(pool).await?;
+    ensure_thread_schema(pool).await?;
 
     Ok(())
 }
@@ -378,6 +381,829 @@ async fn ensure_project_schema(pool: &Db) -> anyhow::Result<()> {
     tx.commit().await?;
     sqlx::query(IMMUTABLE_TRIGGER_SQL).execute(pool).await?;
     Ok(())
+}
+
+const IMMUTABLE_THREAD_TRIGGER_SQL: &str = "CREATE TRIGGER IF NOT EXISTS runs_thread_id_immutable BEFORE UPDATE OF thread_id ON runs WHEN OLD.thread_id != NEW.thread_id BEGIN SELECT RAISE(ABORT, 'runs.thread_id is immutable'); END;";
+const THREAD_REQUIRED_INSERT_TRIGGER_SQL: &str = "CREATE TRIGGER IF NOT EXISTS runs_thread_id_required_insert BEFORE INSERT ON runs WHEN NEW.thread_id IS NULL OR TRIM(NEW.thread_id) = '' BEGIN SELECT RAISE(ABORT, 'runs.thread_id is required'); END;";
+const SINGLE_ACTIVE_RUN_INDEX_SQL: &str = "CREATE UNIQUE INDEX IF NOT EXISTS runs_thread_single_active ON runs(thread_id) WHERE status IN ('running','awaiting_input','awaiting_approval');";
+
+fn new_thread_id() -> String {
+    format!("thr_{}", uuid::Uuid::new_v4().simple())
+}
+
+fn new_provider_session_id() -> String {
+    format!("ps_{}", uuid::Uuid::new_v4().simple())
+}
+
+async fn ensure_thread_schema(pool: &Db) -> anyhow::Result<()> {
+    sqlx::query(
+        r#"
+CREATE TABLE IF NOT EXISTS threads (
+  id TEXT PRIMARY KEY NOT NULL,
+  project_id TEXT NOT NULL,
+  title TEXT,
+  created_at TEXT NOT NULL,
+  last_active_at TEXT
+);
+"#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+CREATE TABLE IF NOT EXISTS provider_sessions (
+  id TEXT PRIMARY KEY NOT NULL,
+  thread_id TEXT NOT NULL,
+  host_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  native_session_id TEXT NOT NULL,
+  locator_kind TEXT NOT NULL CHECK(locator_kind IN ('provider_api','transcript_file')),
+  locator TEXT NOT NULL,
+  title TEXT,
+  cwd TEXT,
+  created_at TEXT NOT NULL,
+  last_seen_at TEXT,
+  UNIQUE(host_id, provider, native_session_id)
+);
+"#,
+    )
+    .execute(pool)
+    .await?;
+    let _ = sqlx::query("CREATE INDEX IF NOT EXISTS threads_project_id ON threads(project_id);")
+        .execute(pool)
+        .await;
+    let _ = sqlx::query(
+        "CREATE INDEX IF NOT EXISTS provider_sessions_thread_id ON provider_sessions(thread_id);",
+    )
+    .execute(pool)
+    .await;
+    let _ = sqlx::query(
+        r#"
+CREATE TABLE IF NOT EXISTS thread_inputs (
+  thread_id TEXT NOT NULL,
+  input_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  result_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (thread_id, input_id)
+);
+"#,
+    )
+    .execute(pool)
+    .await;
+
+    let has_ps_col: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = 'provider_session_id'",
+    )
+    .fetch_one(pool)
+    .await?;
+    if has_ps_col == 0 {
+        sqlx::query("ALTER TABLE runs ADD COLUMN provider_session_id TEXT;")
+            .execute(pool)
+            .await?;
+    }
+    let has_thread_col: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = 'thread_id'",
+    )
+    .fetch_one(pool)
+    .await?;
+    if has_thread_col == 0 {
+        sqlx::query("ALTER TABLE runs ADD COLUMN thread_id TEXT NOT NULL DEFAULT ''")
+            .execute(pool)
+            .await?;
+    }
+
+    let now = Utc::now().to_rfc3339();
+    let mut tx = pool.begin().await?;
+    sqlx::query("DROP TRIGGER IF EXISTS runs_thread_id_immutable")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DROP TRIGGER IF EXISTS runs_thread_id_required_insert")
+        .execute(&mut *tx)
+        .await?;
+
+    // One-time (idempotent) migration: every legacy Run gets its own Thread.
+    let unthreaded = sqlx::query_as::<_, (String, String, String, String, Option<String>)>(
+        "SELECT id, project_id, started_at, COALESCE(project_id, ''), last_active_at FROM runs WHERE thread_id IS NULL OR TRIM(thread_id) = '' ORDER BY started_at ASC, id ASC",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (run_id, project_id, started_at, _project2, last_active_at) in unthreaded {
+        let thread_id = new_thread_id();
+        let created_at = if started_at.trim().is_empty() {
+            now.clone()
+        } else {
+            started_at.clone()
+        };
+        let thread_active = last_active_at
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| created_at.clone());
+        sqlx::query(
+            "INSERT INTO threads (id, project_id, title, created_at, last_active_at) VALUES (?1, ?2, NULL, ?3, ?4)",
+        )
+        .bind(&thread_id)
+        .bind(&project_id)
+        .bind(&created_at)
+        .bind(&thread_active)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE runs SET thread_id=?2 WHERE id=?1")
+            .bind(&run_id)
+            .bind(&thread_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    // Backfill Provider Session bindings from legacy opencode_session_id values
+    // where no binding conflict exists.
+    let legacy_sessions = sqlx::query_as::<_, (String, String, String, String, String, Option<String>)>(
+        "SELECT id, thread_id, host_id, opencode_session_id, started_at, last_active_at FROM runs WHERE opencode_session_id IS NOT NULL AND TRIM(opencode_session_id) != '' AND (provider_session_id IS NULL OR TRIM(provider_session_id) = '') ORDER BY started_at ASC, id ASC",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (run_id, thread_id, host_id, native_session_id, started_at, last_active_at) in
+        legacy_sessions
+    {
+        let existing = sqlx::query_as::<_, (String, String)>(
+            "SELECT id, thread_id FROM provider_sessions WHERE host_id=?1 AND provider='opencode' AND native_session_id=?2",
+        )
+        .bind(&host_id)
+        .bind(&native_session_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let ps_id = match existing {
+            Some((id, bound_thread)) => {
+                if bound_thread != thread_id {
+                    continue;
+                }
+                id
+            }
+            None => {
+                let ps_id = new_provider_session_id();
+                let created = if started_at.trim().is_empty() {
+                    now.clone()
+                } else {
+                    started_at.clone()
+                };
+                let last_seen = last_active_at
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| created.clone());
+                sqlx::query(
+                    "INSERT INTO provider_sessions (id, thread_id, host_id, provider, native_session_id, locator_kind, locator, title, cwd, created_at, last_seen_at) VALUES (?1, ?2, ?3, 'opencode', ?4, 'provider_api', ?4, NULL, NULL, ?5, ?6)",
+                )
+                .bind(&ps_id)
+                .bind(&thread_id)
+                .bind(&host_id)
+                .bind(&native_session_id)
+                .bind(&created)
+                .bind(&last_seen)
+                .execute(&mut *tx)
+                .await?;
+                ps_id
+            }
+        };
+        sqlx::query("UPDATE runs SET provider_session_id=?2 WHERE id=?1")
+            .bind(&run_id)
+            .bind(&ps_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+
+    sqlx::query(IMMUTABLE_THREAD_TRIGGER_SQL)
+        .execute(pool)
+        .await?;
+    sqlx::query(THREAD_REQUIRED_INSERT_TRIGGER_SQL)
+        .execute(pool)
+        .await?;
+    sqlx::query(SINGLE_ACTIVE_RUN_INDEX_SQL)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+#[derive(sqlx::FromRow, serde::Serialize, Clone, Debug)]
+pub struct ThreadRow {
+    pub id: String,
+    pub project_id: String,
+    pub title: Option<String>,
+    pub created_at: String,
+    pub last_active_at: Option<String>,
+}
+
+#[derive(sqlx::FromRow, serde::Serialize, Clone, Debug)]
+pub struct ProviderSessionRow {
+    pub id: String,
+    pub thread_id: String,
+    pub host_id: String,
+    pub provider: String,
+    pub native_session_id: String,
+    pub locator_kind: String,
+    pub locator: String,
+    pub title: Option<String>,
+    pub cwd: Option<String>,
+    pub created_at: String,
+    pub last_seen_at: Option<String>,
+}
+
+#[derive(sqlx::FromRow, Debug, Clone)]
+pub struct ProviderSessionBindingRow {
+    pub id: String,
+    pub thread_id: String,
+    pub host_id: String,
+    pub provider: String,
+    pub native_session_id: String,
+    pub locator_kind: String,
+    pub locator: String,
+    pub title: Option<String>,
+    pub cwd: Option<String>,
+    pub thread_title: Option<String>,
+    pub project_id: String,
+    pub archived_at: Option<String>,
+}
+
+pub async fn find_provider_session_binding(
+    pool: &Db,
+    host_id: &str,
+    provider: &str,
+    native_session_id: &str,
+) -> anyhow::Result<Option<ProviderSessionBindingRow>> {
+    let row = sqlx::query_as::<_, ProviderSessionBindingRow>(
+        r#"
+SELECT ps.id, ps.thread_id, ps.host_id, ps.provider, ps.native_session_id,
+       ps.locator_kind, ps.locator, ps.title, ps.cwd,
+       t.title AS thread_title, t.project_id AS project_id, p.archived_at AS archived_at
+FROM provider_sessions ps
+JOIN threads t ON t.id = ps.thread_id
+JOIN projects p ON p.id = t.project_id
+WHERE ps.host_id=?1 AND ps.provider=?2 AND ps.native_session_id=?3
+LIMIT 1
+"#,
+    )
+    .bind(host_id)
+    .bind(provider)
+    .bind(native_session_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+pub async fn get_thread(pool: &Db, thread_id: &str) -> anyhow::Result<Option<ThreadRow>> {
+    let row = sqlx::query_as::<_, ThreadRow>(
+        "SELECT id, project_id, title, created_at, last_active_at FROM threads WHERE id=?1 LIMIT 1",
+    )
+    .bind(thread_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+pub async fn create_thread(
+    pool: &Db,
+    project_id: &str,
+    title: Option<&str>,
+    created_at: DateTime<Utc>,
+) -> anyhow::Result<ThreadRow> {
+    let id = new_thread_id();
+    let ts = created_at.to_rfc3339();
+    sqlx::query(
+        "INSERT INTO threads (id, project_id, title, created_at, last_active_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+    )
+    .bind(&id)
+    .bind(project_id)
+    .bind(title)
+    .bind(&ts)
+    .execute(pool)
+    .await?;
+    Ok(ThreadRow {
+        id,
+        project_id: project_id.to_string(),
+        title: title.map(|s| s.to_string()),
+        created_at: ts.clone(),
+        last_active_at: Some(ts),
+    })
+}
+
+pub const ACTIVE_RUN_STATUSES: [&str; 3] = ["running", "awaiting_input", "awaiting_approval"];
+
+pub fn is_active_run_status(status: &str) -> bool {
+    ACTIVE_RUN_STATUSES.contains(&status)
+}
+
+pub async fn list_runs_for_thread(pool: &Db, thread_id: &str) -> anyhow::Result<Vec<RunRow>> {
+    let rows = sqlx::query_as::<_, RunRow>(
+        r#"
+SELECT
+  id,
+  host_id,
+  project_id,
+  thread_id,
+  provider_session_id,
+  tool,
+  opencode_session_id,
+  cwd,
+  status,
+  started_at,
+  last_active_at,
+  pending_request_id,
+  pending_reason,
+  pending_prompt,
+  pending_op_tool,
+  pending_op_args_summary,
+  ended_at,
+  exit_code
+FROM runs
+WHERE thread_id = ?1
+ORDER BY started_at ASC, id ASC
+"#,
+    )
+    .bind(thread_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct ThreadSummary {
+    pub id: String,
+    pub project_id: String,
+    pub host_id: Option<String>,
+    pub title: Option<String>,
+    pub created_at: String,
+    pub last_active_at: Option<String>,
+    pub active_run_id: Option<String>,
+    pub latest_run_id: Option<String>,
+    pub run_count: i64,
+    pub current_run: Option<RunRow>,
+}
+
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct ThreadDetail {
+    #[serde(flatten)]
+    pub summary: ThreadSummary,
+    pub runs: Vec<RunRow>,
+}
+
+fn summarize_thread(
+    id: String,
+    project_id: String,
+    host_id: Option<String>,
+    title: Option<String>,
+    created_at: String,
+    last_active_at: Option<String>,
+    runs: Vec<RunRow>,
+) -> (ThreadSummary, Vec<RunRow>) {
+    let active_run_id = runs
+        .iter()
+        .find(|r| is_active_run_status(&r.status))
+        .map(|r| r.id.clone());
+    let latest_run_id = runs.last().map(|r| r.id.clone());
+    let current_run = active_run_id
+        .as_ref()
+        .and_then(|id| runs.iter().find(|r| &r.id == id))
+        .or_else(|| runs.last())
+        .cloned();
+    let run_count = runs.len() as i64;
+    let summary = ThreadSummary {
+        id,
+        project_id,
+        host_id,
+        title,
+        created_at,
+        last_active_at,
+        active_run_id,
+        latest_run_id,
+        run_count,
+        current_run,
+    };
+    (summary, runs)
+}
+
+#[derive(sqlx::FromRow)]
+struct ThreadBaseRow {
+    id: String,
+    project_id: String,
+    host_id: Option<String>,
+    title: Option<String>,
+    created_at: String,
+    last_active_at: Option<String>,
+}
+
+pub async fn list_thread_summaries(
+    pool: &Db,
+    project_id: Option<&str>,
+    include_archived: bool,
+    q: Option<&str>,
+    limit: i64,
+) -> anyhow::Result<Vec<ThreadSummary>> {
+    let limit = limit.clamp(1, 500);
+    let q_pattern = q
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("%{}%", s.to_lowercase()));
+    let rows = sqlx::query_as::<_, ThreadBaseRow>(
+        r#"
+SELECT t.id, t.project_id, p.host_id, t.title, t.created_at, t.last_active_at
+FROM threads t
+JOIN projects p ON p.id = t.project_id
+WHERE (?1 IS NULL OR t.project_id = ?1)
+  AND (?2 OR p.archived_at IS NULL)
+  AND (?3 IS NULL OR LOWER(COALESCE(t.title, '')) LIKE ?3)
+ORDER BY COALESCE(t.last_active_at, t.created_at) DESC, t.id ASC
+LIMIT ?4
+"#,
+    )
+    .bind(project_id)
+    .bind(include_archived)
+    .bind(q_pattern.as_deref())
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let runs = list_runs_for_thread(pool, &row.id).await?;
+        let (summary, _) = summarize_thread(
+            row.id,
+            row.project_id,
+            row.host_id,
+            row.title,
+            row.created_at,
+            row.last_active_at,
+            runs,
+        );
+        out.push(summary);
+    }
+    Ok(out)
+}
+
+pub async fn get_thread_detail(pool: &Db, thread_id: &str) -> anyhow::Result<Option<ThreadDetail>> {
+    let row = sqlx::query_as::<_, ThreadBaseRow>(
+        r#"
+SELECT t.id, t.project_id, p.host_id, t.title, t.created_at, t.last_active_at
+FROM threads t
+JOIN projects p ON p.id = t.project_id
+WHERE t.id = ?1
+LIMIT 1
+"#,
+    )
+    .bind(thread_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let runs = list_runs_for_thread(pool, thread_id).await?;
+    let (summary, runs) = summarize_thread(
+        row.id,
+        row.project_id,
+        row.host_id,
+        row.title,
+        row.created_at,
+        row.last_active_at,
+        runs,
+    );
+    Ok(Some(ThreadDetail { summary, runs }))
+}
+
+#[derive(sqlx::FromRow)]
+pub struct ThreadMessageEventRow {
+    pub id: i64,
+    pub run_id: String,
+    pub seq: Option<i64>,
+    pub ts: String,
+    pub r#type: String,
+    pub actor: Option<String>,
+    pub input_id: Option<String>,
+    pub text: Option<String>,
+    pub text_redacted: Option<String>,
+    pub data_json: Option<String>,
+}
+
+/// Cross-Run Thread message projection ordered by global `events.id` ascending.
+/// Uses `before_id`/`after_id` as stable global cursors.
+pub async fn list_thread_message_events(
+    pool: &Db,
+    thread_id: &str,
+    include_output: bool,
+    before_id: Option<i64>,
+    after_id: Option<i64>,
+    limit: i64,
+) -> anyhow::Result<Vec<ThreadMessageEventRow>> {
+    let limit = limit.clamp(1, 500);
+    let rows = sqlx::query_as::<_, ThreadMessageEventRow>(
+        r#"
+SELECT e.id AS id,
+       e.run_id AS run_id,
+       e.seq AS seq,
+       e.ts AS ts,
+       e.type AS type,
+       e.actor AS actor,
+       e.input_id AS input_id,
+       e.text AS text,
+       e.text_redacted AS text_redacted,
+       e.data_json AS data_json
+FROM events e
+JOIN runs r ON r.id = e.run_id
+WHERE r.thread_id = ?1
+  AND (?2 OR e.type != 'run.output')
+  AND e.type IN (
+    'run.started',
+    'run.output',
+    'run.permission_requested',
+    'run.permission_decided',
+    'run.input',
+    'run.exited',
+    'run.context_cleared',
+    'tool.call',
+    'tool.result'
+  )
+  AND (?4 IS NULL OR e.id < ?4)
+  AND (?5 IS NULL OR e.id > ?5)
+ORDER BY e.id DESC
+LIMIT ?3
+"#,
+    )
+    .bind(thread_id)
+    .bind(include_output)
+    .bind(limit)
+    .bind(before_id)
+    .bind(after_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+#[derive(Debug, Clone)]
+pub struct RunStartedRecord {
+    pub thread_id: String,
+    pub provider_session_id: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn record_run_started(
+    pool: &Db,
+    run_id: &str,
+    project_id: &str,
+    host_id: &str,
+    tool: &str,
+    opencode_session_id: Option<&str>,
+    cwd: &str,
+    started_at: DateTime<Utc>,
+    requested_thread_id: Option<&str>,
+    requested_provider_session_id: Option<&str>,
+    provider_session: Option<&relay_protocol::ProviderSessionDescriptor>,
+) -> anyhow::Result<RunStartedRecord> {
+    let started_str = started_at.to_rfc3339();
+    let mut tx = pool.begin().await?;
+
+    // Existing run: keep its immutable project/thread binding (idempotent retries).
+    let existing_run = sqlx::query_as::<_, (String, String, Option<String>)>(
+        "SELECT project_id, thread_id, provider_session_id FROM runs WHERE id=?1",
+    )
+    .bind(run_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let (bound_project_id, thread_id) = match existing_run.as_ref() {
+        Some((existing_project, existing_thread, _)) if !existing_project.is_empty() => {
+            if existing_thread.trim().is_empty() {
+                return Err(anyhow::anyhow!("existing run has no thread_id"));
+            }
+            (existing_project.clone(), existing_thread.clone())
+        }
+        _ => {
+            let thread_id = if let Some(requested) =
+                requested_thread_id.map(str::trim).filter(|s| !s.is_empty())
+            {
+                let row = sqlx::query_as::<_, (String, String)>(
+                    "SELECT id, project_id FROM threads WHERE id=?1",
+                )
+                .bind(requested)
+                .fetch_optional(&mut *tx)
+                .await?;
+                match row {
+                    Some((id, thread_project_id)) => {
+                        if thread_project_id != project_id {
+                            anyhow::bail!("thread {id} belongs to another project");
+                        }
+                        id
+                    }
+                    None => {
+                        // Server-preallocated Thread (unbound Provider Session resume):
+                        // commit the Thread only when the host actually reports run.started.
+                        if !relay_protocol::scalars::is_valid_identifier(requested) {
+                            anyhow::bail!("invalid thread_id: {requested}");
+                        }
+                        sqlx::query(
+                            "INSERT INTO threads (id, project_id, title, created_at, last_active_at) VALUES (?1, ?2, NULL, ?3, ?3)",
+                        )
+                        .bind(requested)
+                        .bind(project_id)
+                        .bind(&started_str)
+                        .execute(&mut *tx)
+                        .await?;
+                        requested.to_string()
+                    }
+                }
+            } else {
+                let new_id = new_thread_id();
+                sqlx::query(
+                    "INSERT INTO threads (id, project_id, title, created_at, last_active_at) VALUES (?1, ?2, NULL, ?3, ?3)",
+                )
+                .bind(&new_id)
+                .bind(project_id)
+                .bind(&started_str)
+                .execute(&mut *tx)
+                .await?;
+                new_id
+            };
+            (project_id.to_string(), thread_id)
+        }
+    };
+
+    // Resolve/attach Provider Session when a descriptor is known (or legacy opencode id).
+    let descriptor: Option<relay_protocol::ProviderSessionDescriptor> = match provider_session {
+        Some(desc) => {
+            relay_protocol::validate_provider_session_descriptor(desc)
+                .map_err(|field| anyhow::anyhow!("invalid provider_session: {field}"))?;
+            Some(desc.clone())
+        }
+        None => opencode_session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|native| relay_protocol::ProviderSessionDescriptor {
+                provider: relay_protocol::DEFAULT_PROVIDER.to_string(),
+                native_session_id: native.to_string(),
+                locator_kind: relay_protocol::ProviderSessionLocatorKind::ProviderApi,
+                locator: native.to_string(),
+                title: None,
+                cwd: Some(cwd.to_string()),
+            }),
+    };
+
+    let mut provider_session_id: Option<String> = match existing_run.as_ref() {
+        Some((_, _, existing_ps)) => existing_ps.clone(),
+        None => None,
+    };
+    if let Some(desc) = descriptor.as_ref() {
+        let locator_kind = desc.locator_kind.as_str();
+        let existing = sqlx::query_as::<_, (String, String)>(
+            "SELECT id, thread_id FROM provider_sessions WHERE host_id=?1 AND provider=?2 AND native_session_id=?3",
+        )
+        .bind(host_id)
+        .bind(&desc.provider)
+        .bind(&desc.native_session_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let ps_id = match existing {
+            Some((id, bound_thread)) => {
+                if bound_thread != thread_id {
+                    anyhow::bail!("provider session already bound to another thread");
+                }
+                if let Some(requested) = requested_provider_session_id
+                    && requested != id
+                {
+                    anyhow::bail!("provider_session_id does not match existing binding");
+                }
+                sqlx::query(
+                    "UPDATE provider_sessions SET last_seen_at=?2, title=COALESCE(?3, title), cwd=COALESCE(?4, cwd) WHERE id=?1",
+                )
+                .bind(&id)
+                .bind(&started_str)
+                .bind(desc.title.as_deref())
+                .bind(desc.cwd.as_deref())
+                .execute(&mut *tx)
+                .await?;
+                id
+            }
+            None => {
+                let ps_id = requested_provider_session_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(new_provider_session_id);
+                if !relay_protocol::scalars::is_valid_identifier(&ps_id) {
+                    anyhow::bail!("invalid provider_session_id");
+                }
+                let exists_id: i64 =
+                    sqlx::query_scalar("SELECT COUNT(*) FROM provider_sessions WHERE id=?1")
+                        .bind(&ps_id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                if exists_id > 0 {
+                    anyhow::bail!("provider_session_id already exists");
+                }
+                sqlx::query(
+                    "INSERT INTO provider_sessions (id, thread_id, host_id, provider, native_session_id, locator_kind, locator, title, cwd, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                )
+                .bind(&ps_id)
+                .bind(&thread_id)
+                .bind(host_id)
+                .bind(&desc.provider)
+                .bind(&desc.native_session_id)
+                .bind(locator_kind)
+                .bind(&desc.locator)
+                .bind(desc.title.as_deref())
+                .bind(desc.cwd.as_deref())
+                .bind(&started_str)
+                .execute(&mut *tx)
+                .await?;
+                ps_id
+            }
+        };
+        provider_session_id = Some(ps_id);
+    } else if let Some(requested) = requested_provider_session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let row = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT id, thread_id, host_id FROM provider_sessions WHERE id=?1",
+        )
+        .bind(requested)
+        .fetch_optional(&mut *tx)
+        .await?;
+        match row {
+            Some((id, bound_thread, bound_host))
+                if bound_thread == thread_id && bound_host == host_id =>
+            {
+                provider_session_id = Some(id);
+            }
+            Some(_) => anyhow::bail!("provider session binding conflict"),
+            None => anyhow::bail!("unknown provider_session_id"),
+        }
+    }
+
+    sqlx::query(
+        r#"
+INSERT INTO runs (
+  id,
+  project_id,
+  host_id,
+  thread_id,
+  provider_session_id,
+  tool,
+  opencode_session_id,
+  cwd,
+  status,
+  started_at,
+  last_active_at,
+  pending_request_id,
+  pending_reason,
+  pending_prompt,
+  pending_op_tool,
+  pending_op_args_summary,
+  ended_at,
+  exit_code
+)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running', ?9, ?9, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+ON CONFLICT(id) DO UPDATE SET
+  host_id=excluded.host_id,
+  tool=excluded.tool,
+  opencode_session_id=COALESCE(excluded.opencode_session_id, runs.opencode_session_id),
+  provider_session_id=COALESCE(excluded.provider_session_id, runs.provider_session_id),
+  cwd=excluded.cwd,
+  status='running',
+  started_at=excluded.started_at,
+  last_active_at=excluded.last_active_at,
+  ended_at=NULL,
+  exit_code=NULL,
+  pending_request_id=NULL,
+  pending_reason=NULL,
+  pending_prompt=NULL,
+  pending_op_tool=NULL,
+  pending_op_args_summary=NULL
+"#,
+    )
+    .bind(run_id)
+    .bind(&bound_project_id)
+    .bind(host_id)
+    .bind(&thread_id)
+    .bind(provider_session_id.as_deref())
+    .bind(tool)
+    .bind(opencode_session_id)
+    .bind(cwd)
+    .bind(&started_str)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE threads SET last_active_at = CASE WHEN last_active_at IS NULL OR last_active_at < ?2 THEN ?2 ELSE last_active_at END WHERE id=?1",
+    )
+    .bind(&thread_id)
+    .bind(&started_str)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE projects SET last_active_at = CASE WHEN last_active_at IS NULL OR last_active_at < ?2 THEN ?2 ELSE last_active_at END WHERE id=?1",
+    )
+    .bind(&bound_project_id)
+    .bind(&started_str)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(RunStartedRecord {
+        thread_id,
+        provider_session_id,
+    })
 }
 
 #[derive(sqlx::FromRow, serde::Serialize, Clone, Debug)]
@@ -742,62 +1568,20 @@ pub async fn upsert_run_started(
     cwd: &str,
     started_at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
-    let started_str = started_at.to_rfc3339();
-    sqlx::query(
-        r#"
-INSERT INTO runs (
-  id,
-  project_id,
-  host_id,
-  tool,
-  opencode_session_id,
-  cwd,
-  status,
-  started_at,
-  last_active_at,
-  pending_request_id,
-  pending_reason,
-  pending_prompt,
-  pending_op_tool,
-  pending_op_args_summary,
-  ended_at,
-  exit_code
-)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'running', ?7, ?7, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
-ON CONFLICT(id) DO UPDATE SET
-  host_id=excluded.host_id,
-  tool=excluded.tool,
-  opencode_session_id=COALESCE(excluded.opencode_session_id, runs.opencode_session_id),
-  cwd=excluded.cwd,
-  status='running',
-  started_at=excluded.started_at,
-  last_active_at=excluded.last_active_at,
-  ended_at=NULL,
-  exit_code=NULL,
-  pending_request_id=NULL,
-  pending_reason=NULL,
-  pending_prompt=NULL,
-  pending_op_tool=NULL,
-  pending_op_args_summary=NULL
-"#,
+    record_run_started(
+        pool,
+        run_id,
+        project_id,
+        host_id,
+        tool,
+        opencode_session_id,
+        cwd,
+        started_at,
+        None,
+        None,
+        None,
     )
-    .bind(run_id)
-    .bind(project_id)
-    .bind(host_id)
-    .bind(tool)
-    .bind(opencode_session_id)
-    .bind(cwd)
-    .bind(&started_str)
-    .execute(pool)
     .await?;
-    // Track activity on the run's authoritative project_id (never rebound on conflict).
-    let _ = sqlx::query(
-        "UPDATE projects SET last_active_at = CASE WHEN last_active_at IS NULL OR last_active_at < ?2 THEN ?2 ELSE last_active_at END WHERE id = (SELECT project_id FROM runs WHERE id=?1)",
-    )
-    .bind(run_id)
-    .bind(&started_str)
-    .execute(pool)
-    .await;
     Ok(())
 }
 
@@ -807,7 +1591,8 @@ pub async fn set_run_opencode_session_id(
     opencode_session_id: &str,
     ts: DateTime<Utc>,
 ) -> anyhow::Result<()> {
-    let ts = ts.to_rfc3339();
+    let ts_str = ts.to_rfc3339();
+    let mut tx = pool.begin().await?;
     sqlx::query(
         r#"
 UPDATE runs
@@ -821,9 +1606,58 @@ WHERE id=?1
     )
     .bind(run_id)
     .bind(opencode_session_id)
-    .bind(ts)
-    .execute(pool)
+    .bind(&ts_str)
+    .execute(&mut *tx)
     .await?;
+
+    if let Some((thread_id, host_id, current_ps)) =
+        sqlx::query_as::<_, (String, String, Option<String>)>(
+            "SELECT thread_id, host_id, provider_session_id FROM runs WHERE id=?1",
+        )
+        .bind(run_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        && current_ps
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        && relay_protocol::scalars::is_valid_identifier(opencode_session_id)
+    {
+        let existing = sqlx::query_as::<_, (String, String)>(
+            "SELECT id, thread_id FROM provider_sessions WHERE host_id=?1 AND provider='opencode' AND native_session_id=?2",
+        )
+        .bind(&host_id)
+        .bind(opencode_session_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let ps_id = match existing {
+            Some((id, bound_thread)) if bound_thread == thread_id => Some(id),
+            Some(_) => None,
+            None => {
+                let ps_id = new_provider_session_id();
+                sqlx::query(
+                    "INSERT INTO provider_sessions (id, thread_id, host_id, provider, native_session_id, locator_kind, locator, title, cwd, created_at, last_seen_at) VALUES (?1, ?2, ?3, 'opencode', ?4, 'provider_api', ?4, NULL, NULL, ?5, ?5)",
+                )
+                .bind(&ps_id)
+                .bind(&thread_id)
+                .bind(&host_id)
+                .bind(opencode_session_id)
+                .bind(&ts_str)
+                .execute(&mut *tx)
+                .await?;
+                Some(ps_id)
+            }
+        };
+        if let Some(ps_id) = ps_id {
+            sqlx::query("UPDATE runs SET provider_session_id=?2 WHERE id=?1")
+                .bind(run_id)
+                .bind(&ps_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -844,9 +1678,16 @@ WHERE id=?1
 "#,
     )
     .bind(run_id)
-    .bind(ts)
+    .bind(&ts)
     .execute(pool)
     .await?;
+    let _ = sqlx::query(
+        "UPDATE threads SET last_active_at = CASE WHEN last_active_at IS NULL OR last_active_at < ?2 THEN ?2 ELSE last_active_at END WHERE id=(SELECT thread_id FROM runs WHERE id=?1)",
+    )
+    .bind(run_id)
+    .bind(&ts)
+    .execute(pool)
+    .await;
     Ok(())
 }
 
@@ -1399,11 +2240,13 @@ pub async fn count_awaiting_approval(pool: &Db) -> anyhow::Result<i64> {
     Ok(count)
 }
 
-#[derive(sqlx::FromRow, serde::Serialize)]
+#[derive(sqlx::FromRow, serde::Serialize, Clone, Debug)]
 pub struct RunRow {
     pub id: String,
     pub host_id: String,
     pub project_id: String,
+    pub thread_id: String,
+    pub provider_session_id: Option<String>,
     pub tool: String,
     pub opencode_session_id: Option<String>,
     pub cwd: String,
@@ -1426,6 +2269,8 @@ SELECT
   id,
   host_id,
   project_id,
+  thread_id,
+  provider_session_id,
   tool,
   opencode_session_id,
   cwd,
@@ -1456,6 +2301,8 @@ SELECT
   id,
   host_id,
   project_id,
+  thread_id,
+  provider_session_id,
   tool,
   opencode_session_id,
   cwd,
@@ -1488,6 +2335,8 @@ SELECT
   id,
   host_id,
   project_id,
+  thread_id,
+  provider_session_id,
   tool,
   opencode_session_id,
   cwd,
@@ -2296,4 +3145,601 @@ CREATE TABLE IF NOT EXISTS runs (
         .unwrap();
         assert_eq!(count_awaiting_approval(&db).await.unwrap(), 1);
     }
+
+    #[tokio::test]
+    async fn legacy_runs_migrate_to_threads_and_provider_sessions_idempotently() {
+        let db = legacy_db().await;
+        sqlx::query("UPDATE runs SET opencode_session_id='ses_legacy_a' WHERE id='run-a'")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO events (run_id, seq, ts, type, text) VALUES ('run-a', 1, '2026-01-01T00:00:00Z', 'run.output', 'hello')",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        init(&db).await.unwrap();
+        init(&db).await.unwrap();
+
+        let thread_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM threads")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(thread_count, 4);
+        let distinct_threads: i64 = sqlx::query_scalar(
+            "SELECT COUNT(DISTINCT thread_id) FROM runs WHERE thread_id IS NOT NULL AND thread_id != ''",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(distinct_threads, 4);
+
+        let run_a = get_run(&db, "run-a").await.unwrap().unwrap();
+        assert!(run_a.thread_id.starts_with("thr_"));
+        let thread = get_thread(&db, &run_a.thread_id).await.unwrap().unwrap();
+        assert_eq!(thread.project_id, run_a.project_id);
+        let ps_id = run_a
+            .provider_session_id
+            .clone()
+            .expect("backfilled provider session");
+        assert!(ps_id.starts_with("ps_"));
+        let ps = sqlx::query_as::<_, ProviderSessionRow>(
+            "SELECT id, thread_id, host_id, provider, native_session_id, locator_kind, locator, title, cwd, created_at, last_seen_at FROM provider_sessions WHERE id=?1",
+        )
+        .bind(&ps_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(ps.thread_id, run_a.thread_id);
+        assert_eq!(ps.host_id, "host-1");
+        assert_eq!(ps.provider, "opencode");
+        assert_eq!(ps.native_session_id, "ses_legacy_a");
+        assert_eq!(ps.locator_kind, "provider_api");
+        assert_eq!(ps.locator, "ses_legacy_a");
+
+        let events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM events")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(events, 1);
+
+        // Second init must be idempotent (no extra threads/sessions, same bindings).
+        let threads_again: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM threads")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        let ps_again: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM provider_sessions")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(threads_again, 4);
+        assert_eq!(ps_again, 1);
+        let run_a_again = get_run(&db, "run-a").await.unwrap().unwrap();
+        assert_eq!(run_a_again.thread_id, run_a.thread_id);
+        assert_eq!(
+            run_a_again.provider_session_id.as_deref(),
+            Some(ps_id.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn thread_id_is_immutable_and_single_active_run_is_enforced() {
+        let db = connect("sqlite::memory:").await.unwrap();
+        init(&db).await.unwrap();
+        let now = Utc::now();
+        let project = upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/repo",
+            "repo",
+            "folder",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+
+        let first = record_run_started(
+            &db,
+            "run-1",
+            &project.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/repo",
+            now,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(first.thread_id.starts_with("thr_"));
+
+        let err = sqlx::query("UPDATE runs SET thread_id='thr_other' WHERE id='run-1'")
+            .execute(&db)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("immutable"));
+
+        let err = record_run_started(
+            &db,
+            "run-2",
+            &project.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/repo",
+            now,
+            Some(&first.thread_id),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("UNIQUE") || err.to_string().contains("single active"));
+
+        finish_run(&db, "run-1", now, 0).await.unwrap();
+        let second = record_run_started(
+            &db,
+            "run-2",
+            &project.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/repo",
+            now,
+            Some(&first.thread_id),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(second.thread_id, first.thread_id);
+
+        // Inserting without thread_id is rejected by the DB guard.
+        let err = sqlx::query(
+            "INSERT INTO runs (id, host_id, project_id, thread_id, tool, cwd, status, started_at) VALUES ('run-bad','host-1',?1,'','opencode','/work/repo','exited',?2)",
+        )
+        .bind(&project.id)
+        .bind(now.to_rfc3339())
+        .execute(&db)
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("thread_id is required"));
+    }
+
+    #[tokio::test]
+    async fn record_run_started_binds_provider_session_and_rejects_conflicts() {
+        let db = connect("sqlite::memory:").await.unwrap();
+        init(&db).await.unwrap();
+        let now = Utc::now();
+        let p1 =
+            upsert_project_from_resolved(&db, "host-1", "/work/a", "a", "folder", None, None, now)
+                .await
+                .unwrap();
+        let p2 =
+            upsert_project_from_resolved(&db, "host-1", "/work/b", "b", "folder", None, None, now)
+                .await
+                .unwrap();
+        let descriptor = relay_protocol::ProviderSessionDescriptor {
+            provider: "opencode".into(),
+            native_session_id: "ses_native_1".into(),
+            locator_kind: relay_protocol::ProviderSessionLocatorKind::ProviderApi,
+            locator: "ses_native_1".into(),
+            title: Some("fix login".into()),
+            cwd: Some("/work/a".into()),
+        };
+
+        let descriptor_pre = relay_protocol::ProviderSessionDescriptor {
+            provider: "opencode".into(),
+            native_session_id: "ses_pre_1".into(),
+            locator_kind: relay_protocol::ProviderSessionLocatorKind::ProviderApi,
+            locator: "ses_pre_1".into(),
+            title: None,
+            cwd: Some("/work/a".into()),
+        };
+        // Server-preallocated Thread/Provider Session ids commit together with run.started.
+        let pre = record_run_started(
+            &db,
+            "run-pre",
+            &p1.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/a",
+            now,
+            Some("thr_preallocated"),
+            Some("ps_preallocated"),
+            Some(&descriptor_pre),
+        )
+        .await
+        .unwrap();
+        assert_eq!(pre.thread_id, "thr_preallocated");
+        assert_eq!(pre.provider_session_id.as_deref(), Some("ps_preallocated"));
+        assert!(get_thread(&db, "thr_preallocated").await.unwrap().is_some());
+        finish_run(&db, "run-pre", now, 0).await.unwrap();
+
+        // A second preallocated thread cannot duplicate the same native Provider Session.
+        let dup = record_run_started(
+            &db,
+            "run-pre-dup",
+            &p1.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/a",
+            now,
+            Some("thr_preallocated_2"),
+            Some("ps_preallocated_2"),
+            Some(&descriptor_pre),
+        )
+        .await;
+        assert!(dup.is_err());
+        let first = record_run_started(
+            &db,
+            "run-a",
+            &p1.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/a",
+            now,
+            None,
+            None,
+            Some(&descriptor),
+        )
+        .await
+        .unwrap();
+        let ps_id = first
+            .provider_session_id
+            .clone()
+            .expect("provider session bound");
+        let row = get_run(&db, "run-a").await.unwrap().unwrap();
+        assert_eq!(row.thread_id, first.thread_id);
+        assert_eq!(row.provider_session_id.as_deref(), Some(ps_id.as_str()));
+
+        // Same thread + same provider session after run ended reuses the binding.
+        finish_run(&db, "run-a", now, 0).await.unwrap();
+        let second = record_run_started(
+            &db,
+            "run-a2",
+            &p1.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/a",
+            now,
+            Some(&first.thread_id),
+            Some(&ps_id),
+            Some(&descriptor),
+        )
+        .await
+        .unwrap();
+        assert_eq!(second.thread_id, first.thread_id);
+        assert_eq!(second.provider_session_id.as_deref(), Some(ps_id.as_str()));
+        let ps_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM provider_sessions")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(ps_count, 2);
+
+        // The same native provider session cannot bind to a second Thread.
+        let conflict = record_run_started(
+            &db,
+            "run-b",
+            &p2.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/b",
+            now,
+            None,
+            None,
+            Some(&descriptor),
+        )
+        .await
+        .unwrap_err();
+        assert!(conflict.to_string().contains("another thread"));
+        assert!(get_run(&db, "run-b").await.unwrap().is_none());
+
+        // Invalid preallocated Thread id is rejected without persisting a Run.
+        let bad_thread = record_run_started(
+            &db,
+            "run-x",
+            &p1.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/a",
+            now,
+            Some("thr bad"),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(bad_thread.to_string().contains("invalid thread_id"));
+        assert!(get_run(&db, "run-x").await.unwrap().is_none());
+
+        // Direct duplicate insert violates the unique binding constraint.
+        let err = sqlx::query(
+            "INSERT INTO provider_sessions (id, thread_id, host_id, provider, native_session_id, locator_kind, locator, created_at) VALUES ('ps_dup', 'thr_other', 'host-1', 'opencode', 'ses_native_1', 'provider_api', 'ses_native_1', ?1)",
+        )
+        .bind(now.to_rfc3339())
+        .execute(&db)
+        .await
+        .unwrap_err();
+        assert!(err.to_string().to_lowercase().contains("unique"));
+    }
+
+    #[tokio::test]
+    async fn late_opencode_session_id_binds_provider_session_once() {
+        let db = connect("sqlite::memory:").await.unwrap();
+        init(&db).await.unwrap();
+        let now = Utc::now();
+        let project =
+            upsert_project_from_resolved(&db, "host-1", "/work/a", "a", "folder", None, None, now)
+                .await
+                .unwrap();
+        let rec = record_run_started(
+            &db,
+            "run-late",
+            &project.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/a",
+            now,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(rec.provider_session_id.is_none());
+        set_run_opencode_session_id(&db, "run-late", "ses_late_1", now)
+            .await
+            .unwrap();
+        set_run_opencode_session_id(&db, "run-late", "ses_late_1", now)
+            .await
+            .unwrap();
+        let row = get_run(&db, "run-late").await.unwrap().unwrap();
+        let ps_id = row.provider_session_id.expect("late binding");
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM provider_sessions")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        let thread_id: String =
+            sqlx::query_scalar("SELECT thread_id FROM provider_sessions WHERE id=?1")
+                .bind(&ps_id)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(thread_id, rec.thread_id);
+    }
+}
+
+/// Commit the Thread + Provider Session binding for a successful unbound
+/// resume before returning to the client (closes the concurrent-resume race
+/// while host `run.started` may still be in flight; idempotent with it).
+#[allow(clippy::too_many_arguments)]
+pub async fn ensure_provider_session_binding(
+    pool: &Db,
+    thread_id: &str,
+    project_id: &str,
+    provider_session_id: &str,
+    host_id: &str,
+    provider_session: &relay_protocol::ProviderSessionDescriptor,
+    ts: DateTime<Utc>,
+    thread_title: Option<&str>,
+) -> anyhow::Result<()> {
+    let ts_str = ts.to_rfc3339();
+    let mut tx = pool.begin().await?;
+    let existing_thread: Option<(String,)> =
+        sqlx::query_as("SELECT project_id FROM threads WHERE id=?1")
+            .bind(thread_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    match existing_thread {
+        Some((existing_project,)) if existing_project != project_id => {
+            anyhow::bail!("thread {thread_id} belongs to another project");
+        }
+        Some(_) => {}
+        None => {
+            sqlx::query(
+                "INSERT INTO threads (id, project_id, title, created_at, last_active_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+            )
+            .bind(thread_id)
+            .bind(project_id)
+            .bind(thread_title)
+            .bind(&ts_str)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    let locator_kind = match provider_session.locator_kind {
+        relay_protocol::ProviderSessionLocatorKind::ProviderApi => "provider_api",
+        relay_protocol::ProviderSessionLocatorKind::TranscriptFile => "transcript_file",
+    };
+    sqlx::query(
+        r#"
+INSERT OR IGNORE INTO provider_sessions
+  (id, thread_id, host_id, provider, native_session_id, locator_kind, locator, title, cwd, created_at, last_seen_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
+"#,
+    )
+    .bind(provider_session_id)
+    .bind(thread_id)
+    .bind(host_id)
+    .bind(&provider_session.provider)
+    .bind(&provider_session.native_session_id)
+    .bind(locator_kind)
+    .bind(&provider_session.locator)
+    .bind(provider_session.title.as_deref())
+    .bind(provider_session.cwd.as_deref())
+    .bind(&ts_str)
+    .execute(&mut *tx)
+    .await?;
+    let bound: Option<(String, String, String, String)> = sqlx::query_as(
+        "SELECT thread_id, host_id, provider, native_session_id FROM provider_sessions WHERE id=?1",
+    )
+    .bind(provider_session_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match bound {
+        Some((tid, hid, prov, native))
+            if tid == thread_id
+                && hid == host_id
+                && prov == provider_session.provider
+                && native == provider_session.native_session_id => {}
+        Some(_) => anyhow::bail!("provider_session binding conflict"),
+        None => anyhow::bail!("provider_session binding was not created"),
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn get_provider_session(
+    pool: &Db,
+    provider_session_id: &str,
+) -> anyhow::Result<Option<ProviderSessionRow>> {
+    let row = sqlx::query_as::<_, ProviderSessionRow>(
+        r#"
+SELECT id, thread_id, host_id, provider, native_session_id, locator_kind, locator, title, cwd, created_at, last_seen_at
+FROM provider_sessions WHERE id=?1 LIMIT 1
+"#,
+    )
+    .bind(provider_session_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+pub async fn get_thread_input_result(
+    pool: &Db,
+    thread_id: &str,
+    input_id: &str,
+) -> anyhow::Result<Option<(String, String)>> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT run_id, result_json FROM thread_inputs WHERE thread_id=?1 AND input_id=?2",
+    )
+    .bind(thread_id)
+    .bind(input_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+pub async fn store_thread_input_result(
+    pool: &Db,
+    thread_id: &str,
+    input_id: &str,
+    run_id: &str,
+    result_json: &str,
+    ts: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO thread_inputs (thread_id, input_id, run_id, result_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )
+    .bind(thread_id)
+    .bind(input_id)
+    .bind(run_id)
+    .bind(result_json)
+    .bind(ts.to_rfc3339())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Validate an optional `through_event_id` boundary for Fork. `Ok(Some(id))`
+/// resolves the frozen boundary (explicit valid visible event or the latest
+/// visible event of the Thread); `Ok(None)` means the Thread has no visible
+/// events; `Err` means an explicit id was invalid/not in this Thread.
+pub async fn resolve_thread_event_boundary(
+    pool: &Db,
+    thread_id: &str,
+    through_event_id: Option<i64>,
+) -> anyhow::Result<Result<Option<i64>, &'static str>> {
+    if let Some(id) = through_event_id {
+        if id <= 0 {
+            return Ok(Err("invalid_through_event_id"));
+        }
+        let found: Option<i64> = sqlx::query_scalar(
+            r#"
+SELECT e.id FROM events e
+JOIN runs r ON r.id = e.run_id
+WHERE r.thread_id = ?1 AND e.id = ?2
+  AND e.type IN (
+    'run.started','run.output','run.permission_requested','run.permission_decided',
+    'run.input','run.exited','run.context_cleared','tool.call','tool.result'
+  )
+LIMIT 1
+"#,
+        )
+        .bind(thread_id)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+        return Ok(match found {
+            Some(id) => Ok(Some(id)),
+            None => Err("through_event_id_not_in_thread"),
+        });
+    }
+    let latest: Option<i64> = sqlx::query_scalar(
+        r#"
+SELECT e.id FROM events e
+JOIN runs r ON r.id = e.run_id
+WHERE r.thread_id = ?1
+  AND e.type IN (
+    'run.started','run.output','run.permission_requested','run.permission_decided',
+    'run.input','run.exited','run.context_cleared','tool.call','tool.result'
+  )
+ORDER BY e.id DESC LIMIT 1
+"#,
+    )
+    .bind(thread_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(Ok(latest))
+}
+
+/// All visible Thread events up to and including `through_event_id` ordered by
+/// global event id ascending.
+pub async fn list_thread_visible_events_through(
+    pool: &Db,
+    thread_id: &str,
+    through_event_id: i64,
+) -> anyhow::Result<Vec<ThreadMessageEventRow>> {
+    let rows = sqlx::query_as::<_, ThreadMessageEventRow>(
+        r#"
+SELECT e.id AS id,
+       e.run_id AS run_id,
+       e.seq AS seq,
+       e.ts AS ts,
+       e.type AS type,
+       e.actor AS actor,
+       e.input_id AS input_id,
+       e.text AS text,
+       e.text_redacted AS text_redacted,
+       e.data_json AS data_json
+FROM events e
+JOIN runs r ON r.id = e.run_id
+WHERE r.thread_id = ?1 AND e.id <= ?2
+  AND e.type IN (
+    'run.started','run.output','run.permission_requested','run.permission_decided',
+    'run.input','run.exited','run.context_cleared','tool.call','tool.result'
+  )
+ORDER BY e.id ASC
+"#,
+    )
+    .bind(thread_id)
+    .bind(through_event_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
 }

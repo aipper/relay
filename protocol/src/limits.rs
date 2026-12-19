@@ -53,6 +53,10 @@ pub struct RelayLimits {
     pub push_stale_ttl_secs: u64,
     /// Outbound push HTTP request timeout (P4).
     pub push_send_timeout_secs: u64,
+    /// Handoff Snapshot content byte budget (UTF-8, thread-model).
+    pub handoff_snapshot_max_bytes: usize,
+    /// Bounded wait for the active Run to reach a terminal status on Thread clear.
+    pub thread_clear_stop_timeout_ms: u64,
 }
 
 pub const RELAY_LIMITS: RelayLimits = RelayLimits {
@@ -69,7 +73,7 @@ pub const RELAY_LIMITS: RelayLimits = RelayLimits {
     run_output_max_bytes: 64 * 1024,
     structured_payload_max_bytes: 8 * 1024,
     protected_string_max_bytes: 1024,
-    max_host_capabilities: 16,
+    max_host_capabilities: 32,
     max_capability_token_bytes: 64,
     pairing_code_ttl_secs: 300,
     app_session_ttl_secs: 30 * 24 * 60 * 60,
@@ -78,6 +82,8 @@ pub const RELAY_LIMITS: RelayLimits = RelayLimits {
     push_queue_capacity: 256,
     push_stale_ttl_secs: 15 * 60,
     push_send_timeout_secs: 10,
+    handoff_snapshot_max_bytes: 65_536,
+    thread_clear_stop_timeout_ms: 15_000,
 };
 
 impl RelayLimits {
@@ -114,6 +120,9 @@ impl RelayLimits {
     pub fn push_send_timeout(&self) -> Duration {
         Duration::from_secs(self.push_send_timeout_secs)
     }
+    pub fn thread_clear_stop_timeout(&self) -> Duration {
+        Duration::from_millis(self.thread_clear_stop_timeout_ms)
+    }
 }
 
 #[cfg(test)]
@@ -136,7 +145,7 @@ mod tests {
         assert_eq!(l.run_output_max_bytes, 65_536);
         assert_eq!(l.structured_payload_max_bytes, 8_192);
         assert_eq!(l.protected_string_max_bytes, 1_024);
-        assert_eq!(l.max_host_capabilities, 16);
+        assert_eq!(l.max_host_capabilities, 32);
         assert_eq!(l.max_capability_token_bytes, 64);
         assert_eq!(l.pairing_code_ttl_secs, 300);
         assert_eq!(l.app_session_ttl_secs, 2_592_000);
@@ -145,5 +154,8 @@ mod tests {
         assert_eq!(l.push_stale_ttl_secs, 900);
         assert_eq!(l.push_queue_capacity, 256);
         assert_eq!(l.push_send_timeout_secs, 10);
+        assert_eq!(l.handoff_snapshot_max_bytes, 65_536);
+        assert_eq!(l.thread_clear_stop_timeout_ms, 15_000);
+        assert_eq!(l.thread_clear_stop_timeout(), Duration::from_millis(15_000));
     }
 }

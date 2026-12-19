@@ -333,6 +333,34 @@ pub async fn create_session(
         .context("session.create response missing id")
 }
 
+/// `GET /session` metadata list (no message contents).
+pub async fn list_sessions(ep: &ServeEndpoint) -> anyhow::Result<Vec<JsonValue>> {
+    let (status, resp) = http_request(ep, "GET", "/session", None).await?;
+    ensure_ok(status, &resp, "session.list")?;
+    let v: JsonValue = serde_json::from_slice(&resp).context("decode session.list")?;
+    v.as_array()
+        .cloned()
+        .context("session.list response was not an array")
+}
+
+/// Fetch a session, distinguishing a missing session (`Ok(None)`) from a
+/// provider/transport failure (`Err`). Used by resume so a missing native
+/// session is a hard error and never triggers a fresh `create_session`.
+pub async fn get_session_optional(
+    ep: &ServeEndpoint,
+    session_id: &str,
+) -> anyhow::Result<Option<JsonValue>> {
+    let path = format!("/session/{}", url_encode(session_id));
+    let (status, resp) = http_request(ep, "GET", &path, None).await?;
+    if status == 404 {
+        return Ok(None);
+    }
+    ensure_ok(status, &resp, "session.get")?;
+    Ok(Some(
+        serde_json::from_slice(&resp).context("decode session.get")?,
+    ))
+}
+
 pub async fn get_session(ep: &ServeEndpoint, session_id: &str) -> anyhow::Result<JsonValue> {
     let path = format!("/session/{}", url_encode(session_id));
     let (status, resp) = http_request(ep, "GET", &path, None).await?;

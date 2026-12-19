@@ -33,6 +33,7 @@ use relay_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+use serde_json::json;
 use sqlx::Executor;
 use std::{
     collections::HashMap,
@@ -74,6 +75,9 @@ struct AppState {
     metrics: Arc<transport::RelayMetrics>,
     limits: RelayLimits,
     push: push::PushService,
+    pending_host_rpcs:
+        Arc<tokio::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<WsEnvelope>>>>,
+    provider_resume_locks: Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 #[derive(Deserialize)]
@@ -591,36 +595,6 @@ async fn http_list_runs(State(state): State<AppState>, headers: HeaderMap) -> im
     }
 }
 
-async fn http_list_sessions(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
-    // MVP: sessions are backed by the runs table. Expose a stable semantic alias to align with
-    // session-based clients (e.g. hapi/happy) while keeping existing /runs compatibility.
-    http_list_runs(State(state), headers).await
-}
-
-#[derive(Deserialize)]
-struct SessionsQuery {
-    #[serde(default)]
-    limit: Option<i64>,
-}
-
-async fn http_list_recent_sessions(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(q): Query<SessionsQuery>,
-) -> impl IntoResponse {
-    if let Err(err) = authenticate_request(&state, &headers).await {
-        return err.into_response();
-    }
-    let limit = q.limit.unwrap_or(50);
-    match db::list_recent_runs(&state.db, limit).await {
-        Ok(rows) => Json(rows).into_response(),
-        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
-    }
-}
-
 #[derive(Deserialize)]
 struct ProjectsQuery {
     #[serde(default)]
@@ -652,21 +626,6 @@ async fn http_list_projects(
     .await
     {
         Ok(rows) => Json(rows).into_response(),
-        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
-    }
-}
-
-async fn http_get_session(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    axum::extract::Path(session_id): axum::extract::Path<String>,
-) -> impl IntoResponse {
-    if let Err(err) = authenticate_request(&state, &headers).await {
-        return err.into_response();
-    }
-    match db::get_run(&state.db, &session_id).await {
-        Ok(Some(row)) => Json(row).into_response(),
-        Ok(None) => (StatusCode::NOT_FOUND, "unknown session_id").into_response(),
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
     }
 }
@@ -770,6 +729,8 @@ struct MessagesQuery {
 #[derive(Serialize)]
 struct ChatMessage {
     id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_id: Option<String>,
     seq: Option<i64>,
     ts: String,
     role: &'static str,
@@ -828,133 +789,567 @@ async fn http_list_messages(
 
     let mut out = Vec::with_capacity(rows.len());
     for row in rows.into_iter().rev() {
-        let parsed_data = row
-            .data_json
-            .as_deref()
-            .and_then(|s| serde_json::from_str::<JsonValue>(s).ok());
-
-        let (role, text, request_id, data) = match row.r#type.as_str() {
-            "run.output" => ("assistant", row.text.unwrap_or_default(), None, None),
-            "run.input" => (
-                "user",
-                row.text_redacted.or(row.text).unwrap_or_default(),
-                row.input_id.clone(),
-                None,
-            ),
-            "run.permission_requested" => {
-                let parsed = parsed_data.clone().unwrap_or(JsonValue::Null);
-                let prompt = parsed
-                    .get("prompt")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_string();
-                let req = parsed
-                    .get("request_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                ("system", prompt, req, parsed_data)
-            }
-            "tool.call" => {
-                let parsed = parsed_data.clone().unwrap_or(JsonValue::Null);
-                let tool = parsed
-                    .get("tool")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown");
-                let req = parsed
-                    .get("request_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let args = parsed.get("args").unwrap_or(&JsonValue::Null);
-                let args = truncate_text(&json_compact(args), 2000);
-                (
-                    "system",
-                    format!("tool.call {tool} {args}"),
-                    req,
-                    parsed_data,
-                )
-            }
-            "tool.result" => {
-                let parsed = parsed_data.clone().unwrap_or(JsonValue::Null);
-                let tool = parsed
-                    .get("tool")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown");
-                let req = parsed
-                    .get("request_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let ok = parsed.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-                let duration_ms = parsed
-                    .get("duration_ms")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
-                let mut text = format!("tool.result {tool} ok={ok} duration_ms={duration_ms}");
-                if ok {
-                    if let Some(result) = parsed.get("result") {
-                        let res = truncate_text(&json_compact(result), 2000);
-                        text.push(' ');
-                        text.push_str(&res);
-                    }
-                } else {
-                    let err = parsed
-                        .get("error")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("unknown error");
-                    text.push(' ');
-                    text.push_str(&truncate_text(err, 2000));
-                }
-                ("system", text, req, parsed_data)
-            }
-            "run.permission_decided" => {
-                let parsed = parsed_data.clone().unwrap_or(JsonValue::Null);
-                let req = parsed
-                    .get("request_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let decision = parsed
-                    .get("decision")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown");
-                let text = format!(
-                    "permission.decided decision={decision} request_id={}",
-                    req.clone().unwrap_or_else(|| "unknown".to_string())
-                );
-                ("system", text, req, parsed_data)
-            }
-            "run.started" => ("system", "run started".to_string(), None, parsed_data),
-            "run.exited" => ("system", "run exited".to_string(), None, parsed_data),
-            _ => continue,
-        };
-
-        out.push(ChatMessage {
-            id: row.id,
-            seq: row.seq,
-            ts: row.ts,
-            role,
-            kind: row.r#type,
-            actor: row.actor,
-            request_id,
-            text,
-            data,
-        });
+        if let Some(msg) = build_chat_message(
+            row.id,
+            Some(run_id.clone()),
+            row.seq,
+            row.ts,
+            &row.r#type,
+            row.actor,
+            row.input_id,
+            row.text,
+            row.text_redacted,
+            row.data_json,
+        ) {
+            out.push(msg);
+        }
     }
 
     Json(out).into_response()
 }
 
-async fn http_list_session_messages(
+fn build_chat_message(
+    id: i64,
+    run_id: Option<String>,
+    seq: Option<i64>,
+    ts: String,
+    r#type: &str,
+    actor: Option<String>,
+    input_id: Option<String>,
+    text: Option<String>,
+    text_redacted: Option<String>,
+    data_json: Option<String>,
+) -> Option<ChatMessage> {
+    let parsed_data = data_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<JsonValue>(s).ok());
+
+    let (role, text, request_id, data) = match r#type {
+        "run.output" => ("assistant", text.unwrap_or_default(), None, None),
+        "run.input" => (
+            "user",
+            text_redacted.or(text).unwrap_or_default(),
+            input_id.clone(),
+            None,
+        ),
+        "run.permission_requested" => {
+            let parsed = parsed_data.clone().unwrap_or(JsonValue::Null);
+            let prompt = parsed
+                .get("prompt")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let req = parsed
+                .get("request_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            ("system", prompt, req, parsed_data)
+        }
+        "tool.call" => {
+            let parsed = parsed_data.clone().unwrap_or(JsonValue::Null);
+            let tool = parsed
+                .get("tool")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            let req = parsed
+                .get("request_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let args = parsed.get("args").unwrap_or(&JsonValue::Null);
+            let args = truncate_text(&json_compact(args), 2000);
+            (
+                "system",
+                format!("tool.call {tool} {args}"),
+                req,
+                parsed_data,
+            )
+        }
+        "tool.result" => {
+            let parsed = parsed_data.clone().unwrap_or(JsonValue::Null);
+            let tool = parsed
+                .get("tool")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            let req = parsed
+                .get("request_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let ok = parsed.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            let duration_ms = parsed
+                .get("duration_ms")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let mut text = format!("tool.result {tool} ok={ok} duration_ms={duration_ms}");
+            if ok {
+                if let Some(result) = parsed.get("result") {
+                    let res = truncate_text(&json_compact(result), 2000);
+                    text.push(' ');
+                    text.push_str(&res);
+                }
+            } else {
+                let err = parsed
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown error");
+                text.push(' ');
+                text.push_str(&truncate_text(err, 2000));
+            }
+            ("system", text, req, parsed_data)
+        }
+        "run.permission_decided" => {
+            let parsed = parsed_data.clone().unwrap_or(JsonValue::Null);
+            let req = parsed
+                .get("request_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let decision = parsed
+                .get("decision")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            let text = format!(
+                "permission.decided decision={decision} request_id={}",
+                req.clone().unwrap_or_else(|| "unknown".to_string())
+            );
+            ("system", text, req, parsed_data)
+        }
+        "run.started" => ("system", "run started".to_string(), None, parsed_data),
+        "run.exited" => ("system", "run exited".to_string(), None, parsed_data),
+        "run.context_cleared" => ("system", "context cleared".to_string(), None, parsed_data),
+        _ => return None,
+    };
+
+    Some(ChatMessage {
+        id,
+        run_id,
+        seq,
+        ts,
+        role,
+        kind: r#type.to_string(),
+        actor,
+        request_id,
+        text,
+        data,
+    })
+}
+
+#[derive(Deserialize)]
+struct ThreadsQuery {
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    include_archived: Option<bool>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+async fn http_list_threads(
     State(state): State<AppState>,
     headers: HeaderMap,
-    axum::extract::Path(session_id): axum::extract::Path<String>,
-    Query(q): Query<MessagesQuery>,
+    Query(q): Query<ThreadsQuery>,
 ) -> impl IntoResponse {
-    http_list_messages(
-        State(state),
-        headers,
-        axum::extract::Path(session_id),
-        Query(q),
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
+    }
+    let limit = q.limit.unwrap_or(200).clamp(1, 500);
+    match db::list_thread_summaries(
+        &state.db,
+        q.project_id.as_deref(),
+        q.include_archived.unwrap_or(false),
+        q.q.as_deref(),
+        limit,
     )
     .await
+    {
+        Ok(rows) => Json(rows).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct RecentThreadsQuery {
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+async fn http_list_recent_threads(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<RecentThreadsQuery>,
+) -> impl IntoResponse {
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
+    }
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    match db::list_thread_summaries(&state.db, None, false, None, limit).await {
+        Ok(rows) => Json(rows).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+    }
+}
+
+async fn http_get_thread(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(thread_id): axum::extract::Path<String>,
+) -> impl IntoResponse {
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
+    }
+    match db::get_thread_detail(&state.db, &thread_id).await {
+        Ok(Some(detail)) => Json(detail).into_response(),
+        Ok(None) => (StatusCode::NOT_FOUND, "unknown thread_id").into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ThreadMessagesQuery {
+    limit: Option<i64>,
+    before_id: Option<i64>,
+    after_id: Option<i64>,
+    include_output: Option<bool>,
+}
+
+async fn http_list_thread_messages(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(thread_id): axum::extract::Path<String>,
+    Query(q): Query<ThreadMessagesQuery>,
+) -> impl IntoResponse {
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
+    }
+    match db::get_thread(&state.db, &thread_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return (StatusCode::NOT_FOUND, "unknown thread_id").into_response(),
+        Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+    }
+    let limit = q.limit.unwrap_or(200).clamp(1, 500);
+    let include_output = q.include_output.unwrap_or(true);
+    let rows = match db::list_thread_message_events(
+        &state.db,
+        &thread_id,
+        include_output,
+        q.before_id,
+        q.after_id,
+        limit,
+    )
+    .await
+    {
+        Ok(rows) => rows,
+        Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows.into_iter().rev() {
+        if let Some(msg) = build_chat_message(
+            row.id,
+            Some(row.run_id),
+            row.seq,
+            row.ts,
+            &row.r#type,
+            row.actor,
+            row.input_id,
+            row.text,
+            row.text_redacted,
+            row.data_json,
+        ) {
+            out.push(msg);
+        }
+    }
+    Json(out).into_response()
+}
+
+#[derive(Deserialize)]
+struct ThreadInputBody {
+    input_id: String,
+    text: String,
+    #[serde(default)]
+    actor: Option<String>,
+}
+
+async fn http_thread_input(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(thread_id): axum::extract::Path<String>,
+    Json(body): Json<ThreadInputBody>,
+) -> impl IntoResponse {
+    if let Err(err) = authenticate_request(&state, &headers).await {
+        return err.into_response();
+    }
+    if !relay_protocol::scalars::is_valid_identifier(&thread_id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid_thread_id"})),
+        )
+            .into_response();
+    }
+    let actor = body.actor.clone().unwrap_or_else(|| "web".to_string());
+    let validation = relay_protocol::ThreadInputRequestData {
+        input_id: body.input_id.clone(),
+        text: body.text.clone(),
+        actor: Some(actor.clone()),
+    };
+    if let Err(field) = relay_protocol::validate_thread_input(&validation) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("invalid_{field}")})),
+        )
+            .into_response();
+    }
+
+    let lock = thread_orchestration_lock(&state, &format!("thread|{thread_id}")).await;
+    let _guard = lock.lock().await;
+
+    match db::get_thread(&state.db, &thread_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "unknown_thread_id"})),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response();
+        }
+    }
+
+    if let Ok(Some((_run_id, stored))) =
+        db::get_thread_input_result(&state.db, &thread_id, &body.input_id).await
+    {
+        if let Ok(value) = serde_json::from_str::<JsonValue>(&stored) {
+            return (StatusCode::ACCEPTED, Json(value)).into_response();
+        }
+    }
+
+    let detail = match db::get_thread_detail(&state.db, &thread_id).await {
+        Ok(Some(d)) => d,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "unknown_thread_id"})),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response();
+        }
+    };
+    let Some(host_id) = detail.summary.host_id.clone() else {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "project_not_found", "thread_id": thread_id})),
+        )
+            .into_response();
+    };
+    let host_online = state.hosts_tx.read().await.is_online(&host_id);
+
+    if let Some(active_run_id) = detail.summary.active_run_id.clone() {
+        if !host_online {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "host_offline"})),
+            )
+                .into_response();
+        }
+        let mut env = WsEnvelope::new(
+            "run.send_input",
+            json!({
+                "input_id": body.input_id,
+                "text": body.text,
+                "actor": actor,
+            }),
+        );
+        env.run_id = Some(active_run_id.clone());
+        if !send_host_event(&state, &host_id, env).await {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "host_offline"})),
+            )
+                .into_response();
+        }
+        let result = json!({
+            "thread_id": thread_id,
+            "run_id": active_run_id,
+            "resumed": false,
+            "created_run": false,
+        });
+        let _ = db::store_thread_input_result(
+            &state.db,
+            &thread_id,
+            &body.input_id,
+            &active_run_id,
+            &result.to_string(),
+            Utc::now(),
+        )
+        .await;
+        return (StatusCode::ACCEPTED, Json(result)).into_response();
+    }
+
+    let Some(latest) = detail.runs.iter().max_by(|a, b| {
+        a.started_at
+            .cmp(&b.started_at)
+            .then_with(|| a.id.cmp(&b.id))
+    }) else {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "no_resumable_provider_session", "thread_id": thread_id})),
+        )
+            .into_response();
+    };
+    let Some(ps_id) = latest.provider_session_id.clone() else {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "no_resumable_provider_session", "thread_id": thread_id})),
+        )
+            .into_response();
+    };
+    let ps = match db::get_provider_session(&state.db, &ps_id).await {
+        Ok(Some(ps)) if ps.thread_id == thread_id => ps,
+        Ok(_) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({"error": "no_resumable_provider_session", "thread_id": thread_id})),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response();
+        }
+    };
+    let project = match db::get_project(&state.db, &detail.summary.project_id).await {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({"error": "provider_session_resume_failed", "message": "project_not_found"})),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response();
+        }
+    };
+    if !host_online {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": "provider_session_resume_failed", "message": "host_offline"})),
+        )
+            .into_response();
+    }
+    if !host_has_capability(&state, &host_id, "rpc.provider_sessions.resume").await {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "provider_session_resume_failed", "message": "host_capability_missing"})),
+        )
+            .into_response();
+    }
+    let locator_kind: relay_protocol::ProviderSessionLocatorKind = match serde_json::from_str::<
+        relay_protocol::ProviderSessionLocatorKind,
+    >(&format!(
+        "\"{}\"",
+        ps.locator_kind
+    )) {
+        Ok(k) => k,
+        Err(_) => {
+            return (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error": "provider_session_resume_failed", "message": "invalid_locator"})),
+                )
+                    .into_response();
+        }
+    };
+    let resume_req_id = format!("rr_{}", uuid::Uuid::new_v4().simple());
+    let forward = json!({
+        "request_id": resume_req_id,
+        "host_id": host_id,
+        "thread_id": thread_id,
+        "provider_session_id": ps.id,
+        "provider": ps.provider,
+        "native_session_id": ps.native_session_id,
+        "locator_kind": locator_kind,
+        "locator": ps.locator,
+        "project_id": project.id,
+        "project_root": project.root_path,
+        "initial_input": {
+            "input_id": body.input_id,
+            "actor": actor,
+            "text": body.text,
+        },
+    });
+    match call_host_rpc(
+        &state,
+        &host_id,
+        "rpc.provider_sessions.resume",
+        forward,
+        20_000,
+    )
+    .await
+    {
+        Ok(resp) => {
+            if !resp
+                .data
+                .get("ok")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
+                let err = resp
+                    .data
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("provider_session_resume_failed")
+                    .to_string();
+                tracing::warn!(thread_id = %thread_id, error = %err, "thread input resume rejected by host");
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error": "provider_session_resume_failed", "message": err})),
+                )
+                    .into_response();
+            }
+            let result = resp.data.get("result").cloned().unwrap_or(JsonValue::Null);
+            let Some(run_id) = result
+                .get("run_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+            else {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error": "provider_session_resume_failed", "message": "missing_run_id"})),
+                )
+                    .into_response();
+            };
+            let result = json!({
+                "thread_id": thread_id,
+                "run_id": run_id,
+                "resumed": true,
+                "created_run": true,
+            });
+            let _ = db::store_thread_input_result(
+                &state.db,
+                &thread_id,
+                &body.input_id,
+                result["run_id"].as_str().unwrap_or(""),
+                &result.to_string(),
+                Utc::now(),
+            )
+            .await;
+            (StatusCode::ACCEPTED, Json(result)).into_response()
+        }
+        Err(err) => {
+            let code = clean_error_code(&err);
+            let status = if matches!(code, "host_offline" | "host_timeout" | "host_disconnected") {
+                StatusCode::BAD_GATEWAY
+            } else {
+                StatusCode::CONFLICT
+            };
+            (
+                status,
+                Json(json!({"error": "provider_session_resume_failed", "message": err})),
+            )
+                .into_response()
+        }
+    }
 }
 
 fn bearer_token(headers: &HeaderMap) -> Option<String> {
@@ -1702,6 +2097,1068 @@ async fn broadcast_host_offline(state: &AppState, host_id: &str) {
     }
 }
 
+async fn host_has_capability(state: &AppState, host_id: &str, capability: &str) -> bool {
+    let caps_json =
+        sqlx::query_scalar::<_, Option<String>>("SELECT capabilities_json FROM hosts WHERE id=?1")
+            .bind(host_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+    let Some(caps_json) = caps_json else {
+        return false;
+    };
+    let caps: Vec<String> = serde_json::from_str(&caps_json).unwrap_or_default();
+    caps.iter().any(|c| c == capability)
+}
+
+async fn call_host_rpc(
+    state: &AppState,
+    host_id: &str,
+    rpc_type: &str,
+    data: JsonValue,
+    timeout_ms: u64,
+) -> Result<WsEnvelope, String> {
+    let request_id = data
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if request_id.is_empty() {
+        return Err("missing_request_id".to_string());
+    }
+    let tx = {
+        let hosts = state.hosts_tx.read().await;
+        hosts.primary_tx(host_id)
+    };
+    let Some(tx) = tx else {
+        return Err("host_offline".to_string());
+    };
+    let (wait_tx, wait_rx) = tokio::sync::oneshot::channel();
+    state
+        .pending_host_rpcs
+        .lock()
+        .await
+        .insert(request_id.clone(), wait_tx);
+    let mut cmd = WsEnvelope::new(rpc_type, data);
+    cmd.host_id = Some(host_id.to_string());
+    let payload = match serde_json::to_string(&cmd) {
+        Ok(p) => p,
+        Err(_) => {
+            state.pending_host_rpcs.lock().await.remove(&request_id);
+            return Err("encode_failed".to_string());
+        }
+    };
+    if tx.send(Message::Text(payload)).await.is_err() {
+        state.pending_host_rpcs.lock().await.remove(&request_id);
+        return Err("host_offline".to_string());
+    }
+    match tokio::time::timeout(StdDuration::from_millis(timeout_ms), wait_rx).await {
+        Ok(Ok(env)) => Ok(env),
+        Ok(Err(_)) => Err("host_disconnected".to_string()),
+        Err(_) => {
+            state.pending_host_rpcs.lock().await.remove(&request_id);
+            Err("host_timeout".to_string())
+        }
+    }
+}
+
+fn rpc_response_ok(request_id: &str, rpc_type: &str, result: JsonValue) -> WsEnvelope {
+    WsEnvelope::new(
+        "rpc.response",
+        serde_json::json!({
+            "request_id": request_id,
+            "ok": true,
+            "rpc_type": rpc_type,
+            "result": result,
+        }),
+    )
+}
+
+fn rpc_response_err(request_id: &str, rpc_type: &str, error: &str) -> WsEnvelope {
+    WsEnvelope::new(
+        "rpc.response",
+        serde_json::json!({
+            "request_id": request_id,
+            "ok": false,
+            "rpc_type": rpc_type,
+            "error": error,
+        }),
+    )
+}
+
+fn clean_error_code(raw: &str) -> &'static str {
+    match raw {
+        "host_offline" => "host_offline",
+        "host_timeout" => "host_timeout",
+        "host_disconnected" => "host_disconnected",
+        "host_capability_missing" => "host_capability_missing",
+        _ => "provider_session_resume_failed",
+    }
+}
+
+/// Validate host-reported candidates and inject server-side binding fields.
+async fn postprocess_provider_candidates(
+    state: &AppState,
+    host_id: &str,
+    raw_candidates: &[JsonValue],
+) -> Vec<JsonValue> {
+    let mut out = Vec::with_capacity(raw_candidates.len());
+    for raw in raw_candidates {
+        let provider = match raw.get("provider").and_then(|v| v.as_str()) {
+            Some(p) => match relay_protocol::normalize_provider(Some(p)) {
+                Ok(p) => p,
+                Err(_) => continue,
+            },
+            None => relay_protocol::DEFAULT_PROVIDER.to_string(),
+        };
+        let Some(native_session_id) = raw.get("native_session_id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if !relay_protocol::scalars::is_valid_identifier(native_session_id) {
+            continue;
+        }
+        let Some(locator_kind) = raw.get("locator_kind").cloned().and_then(|v| {
+            serde_json::from_value::<relay_protocol::ProviderSessionLocatorKind>(v).ok()
+        }) else {
+            continue;
+        };
+        let Some(locator) = raw.get("locator").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if relay_protocol::validate_locator(locator_kind, locator).is_err() {
+            continue;
+        }
+        let resumable = raw
+            .get("resumable")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let unavailable_reason = match raw.get("unavailable_reason") {
+            None | Some(JsonValue::Null) => None,
+            Some(v) => match serde_json::from_value::<
+                relay_protocol::ProviderSessionUnavailableReason,
+            >(v.clone())
+            {
+                Ok(reason) => Some(reason.as_str()),
+                Err(_) => continue,
+            },
+        };
+        let binding =
+            db::find_provider_session_binding(&state.db, host_id, &provider, native_session_id)
+                .await
+                .ok()
+                .flatten();
+        let title = raw
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(|t| truncate_text(t, 200));
+        let cwd = raw.get("cwd").and_then(|v| v.as_str()).map(str::to_string);
+        let updated_at = raw
+            .get("updated_at")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let project = raw.get("project").cloned().filter(|v| v.is_object());
+        let mut cand = serde_json::json!({
+            "provider": provider,
+            "native_session_id": native_session_id,
+            "locator_kind": locator_kind.as_str(),
+            "locator": locator,
+            "resumable": resumable,
+            "unavailable_reason": unavailable_reason,
+            "bound": binding.is_some(),
+            "unbound": binding.is_none(),
+            "provider_session_id": binding.as_ref().map(|b| b.id.clone()),
+            "thread_id": binding.as_ref().map(|b| b.thread_id.clone()),
+            "thread_title": binding.as_ref().and_then(|b| b.thread_title.clone()),
+            "project_id": binding.as_ref().map(|b| b.project_id.clone()),
+            "archived": binding.as_ref().map(|b| b.archived_at.is_some()).unwrap_or(false),
+        });
+        if let Some(map) = cand.as_object_mut() {
+            if let Some(t) = title {
+                map.insert("title".to_string(), JsonValue::String(t));
+            }
+            if let Some(c) = cwd {
+                map.insert("cwd".to_string(), JsonValue::String(c));
+            }
+            if let Some(u) = updated_at {
+                map.insert("updated_at".to_string(), JsonValue::String(u));
+            }
+            if let Some(p) = project {
+                map.insert("project".to_string(), p);
+            }
+        }
+        out.push(cand);
+    }
+    out
+}
+
+async fn handle_provider_sessions_rpc(state: &AppState, env: &WsEnvelope) -> WsEnvelope {
+    let rpc_type = env.r#type.as_str();
+    let request_id = env
+        .data
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if request_id.is_empty() {
+        return rpc_response_err("", rpc_type, "missing_request_id");
+    }
+    let Some(host_id) = env
+        .data
+        .get("host_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return rpc_response_err(&request_id, rpc_type, "host_id_required");
+    };
+    let host_online = state.hosts_tx.read().await.is_online(&host_id);
+    if !host_online {
+        return rpc_response_err(&request_id, rpc_type, "host_offline");
+    }
+    if !host_has_capability(state, &host_id, rpc_type).await {
+        return rpc_response_err(&request_id, rpc_type, "host_capability_missing");
+    }
+
+    match rpc_type {
+        "rpc.provider_sessions.list" | "rpc.provider_sessions.search" => {
+            let provider = match relay_protocol::normalize_provider(
+                env.data.get("provider").and_then(|v| v.as_str()),
+            ) {
+                Ok(p) => p,
+                Err(_) => return rpc_response_err(&request_id, rpc_type, "invalid_provider"),
+            };
+            let is_search = rpc_type == "rpc.provider_sessions.search";
+            let query = if is_search {
+                let Some(q) = env.data.get("query").and_then(|v| v.as_str()) else {
+                    return rpc_response_err(&request_id, rpc_type, "invalid_query");
+                };
+                if relay_protocol::validate_provider_query(q, true, "query").is_err() {
+                    return rpc_response_err(&request_id, rpc_type, "invalid_query");
+                }
+                Some(q.to_string())
+            } else {
+                match env.data.get("q") {
+                    None | Some(JsonValue::Null) => None,
+                    Some(v) => match v.as_str() {
+                        Some(q) => {
+                            if relay_protocol::validate_provider_query(q, false, "q").is_err() {
+                                return rpc_response_err(&request_id, rpc_type, "invalid_query");
+                            }
+                            Some(q.to_string())
+                        }
+                        None => return rpc_response_err(&request_id, rpc_type, "invalid_query"),
+                    },
+                }
+            };
+            let limit = relay_protocol::clamp_provider_sessions_limit(
+                env.data
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as u32),
+            );
+            let mut forward = serde_json::json!({
+                "request_id": request_id,
+                "host_id": host_id,
+                "provider": provider,
+                "limit": limit,
+            });
+            if is_search {
+                forward["query"] = JsonValue::String(query.unwrap_or_default());
+            } else if let Some(q) = query {
+                forward["q"] = JsonValue::String(q);
+            }
+            match call_host_rpc(state, &host_id, rpc_type, forward, 8_000).await {
+                Ok(resp) => {
+                    if !resp
+                        .data
+                        .get("ok")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    {
+                        let err = resp
+                            .data
+                            .get("error")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("host_error");
+                        return rpc_response_err(&request_id, rpc_type, err);
+                    }
+                    let result = resp.data.get("result").cloned().unwrap_or(JsonValue::Null);
+                    let raw_candidates = result
+                        .get("provider_sessions")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let candidates =
+                        postprocess_provider_candidates(state, &host_id, &raw_candidates).await;
+                    tracing::info!(
+                        rpc_type,
+                        host_id = %host_id,
+                        provider = %provider,
+                        returned = candidates.len(),
+                        "provider session scan completed"
+                    );
+                    rpc_response_ok(
+                        &request_id,
+                        rpc_type,
+                        serde_json::json!({
+                            "provider_sessions": candidates,
+                            "truncated": result.get("truncated").and_then(|v| v.as_bool()).unwrap_or(false),
+                        }),
+                    )
+                }
+                Err(err) => rpc_response_err(&request_id, rpc_type, &clean_error_code(&err)),
+            }
+        }
+        "rpc.provider_sessions.resume" => {
+            let provider = match relay_protocol::normalize_provider(
+                env.data.get("provider").and_then(|v| v.as_str()),
+            ) {
+                Ok(p) => p,
+                Err(_) => return rpc_response_err(&request_id, rpc_type, "invalid_provider"),
+            };
+            let Some(native_session_id) = env
+                .data
+                .get("native_session_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| relay_protocol::scalars::is_valid_identifier(s))
+                .map(str::to_string)
+            else {
+                return rpc_response_err(&request_id, rpc_type, "invalid_request");
+            };
+            let Some(locator_kind) = env.data.get("locator_kind").cloned().and_then(|v| {
+                serde_json::from_value::<relay_protocol::ProviderSessionLocatorKind>(v).ok()
+            }) else {
+                return rpc_response_err(&request_id, rpc_type, "invalid_request");
+            };
+            let Some(locator) = env
+                .data
+                .get("locator")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+            else {
+                return rpc_response_err(&request_id, rpc_type, "invalid_request");
+            };
+            if relay_protocol::validate_locator(locator_kind, &locator).is_err() {
+                return rpc_response_err(&request_id, rpc_type, "invalid_request");
+            }
+
+            let key = format!("{host_id}|{provider}|{native_session_id}");
+            let lock = {
+                let mut locks = state.provider_resume_locks.lock().await;
+                locks
+                    .entry(key)
+                    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                    .clone()
+            };
+            let _guard = lock.lock().await;
+
+            if let Ok(Some(binding)) = db::find_provider_session_binding(
+                &state.db,
+                &host_id,
+                &provider,
+                &native_session_id,
+            )
+            .await
+            {
+                let (active_run_id, latest_run_id) =
+                    match db::get_thread_detail(&state.db, &binding.thread_id).await {
+                        Ok(Some(detail)) => {
+                            (detail.summary.active_run_id, detail.summary.latest_run_id)
+                        }
+                        _ => (None, None),
+                    };
+                return rpc_response_ok(
+                    &request_id,
+                    rpc_type,
+                    serde_json::json!({
+                        "thread_id": binding.thread_id,
+                        "provider_session_id": binding.id,
+                        "active_run_id": active_run_id,
+                        "latest_run_id": latest_run_id,
+                        "created_thread": false,
+                        "created_run": false,
+                    }),
+                );
+            }
+
+            let Some(project_id) = env
+                .data
+                .get("project_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+            else {
+                return rpc_response_err(&request_id, rpc_type, "project_id_required");
+            };
+            let project = match db::get_project(&state.db, &project_id).await {
+                Ok(Some(p)) => p,
+                Ok(None) => return rpc_response_err(&request_id, rpc_type, "project_not_found"),
+                Err(_) => return rpc_response_err(&request_id, rpc_type, "internal_error"),
+            };
+            if project.host_id != host_id {
+                return rpc_response_err(&request_id, rpc_type, "project_wrong_host");
+            }
+            if project.archived_at.is_some() {
+                return rpc_response_err(&request_id, rpc_type, "project_archived");
+            }
+
+            let thread_id = format!("thr_{}", uuid::Uuid::new_v4().simple());
+            let provider_session_id = format!("ps_{}", uuid::Uuid::new_v4().simple());
+            let resume = relay_protocol::ProviderSessionHostResumeData {
+                request_id: request_id.clone(),
+                host_id: host_id.clone(),
+                thread_id: thread_id.clone(),
+                provider_session_id: provider_session_id.clone(),
+                provider: provider.clone(),
+                native_session_id: native_session_id.clone(),
+                locator_kind,
+                locator,
+                project_id: project.id.clone(),
+                project_root: project.root_path.clone(),
+                model: None,
+                initial_input: None,
+            };
+            let forward = match serde_json::to_value(&resume) {
+                Ok(v) => v,
+                Err(_) => return rpc_response_err(&request_id, rpc_type, "internal_error"),
+            };
+            match call_host_rpc(state, &host_id, rpc_type, forward, 20_000).await {
+                Ok(resp) => {
+                    if !resp
+                        .data
+                        .get("ok")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    {
+                        let err = resp
+                            .data
+                            .get("error")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("provider_session_resume_failed");
+                        tracing::warn!(
+                            host_id = %host_id,
+                            provider = %provider,
+                            "provider session resume rejected by host"
+                        );
+                        return rpc_response_err(&request_id, rpc_type, err);
+                    }
+                    let result = resp.data.get("result").cloned().unwrap_or(JsonValue::Null);
+                    let run_id = result
+                        .get("run_id")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    let Some(run_id) = run_id else {
+                        return rpc_response_err(
+                            &request_id,
+                            rpc_type,
+                            "provider_session_resume_failed",
+                        );
+                    };
+                    let desc = result
+                        .get("provider_session")
+                        .cloned()
+                        .and_then(|v| {
+                            serde_json::from_value::<relay_protocol::ProviderSessionDescriptor>(v)
+                                .ok()
+                        })
+                        .unwrap_or(relay_protocol::ProviderSessionDescriptor {
+                            provider: provider.clone(),
+                            native_session_id: native_session_id.clone(),
+                            locator_kind,
+                            locator: resume.locator.clone(),
+                            title: None,
+                            cwd: Some(project.root_path.clone()),
+                        });
+                    if let Err(err) = db::ensure_provider_session_binding(
+                        &state.db,
+                        &thread_id,
+                        &project.id,
+                        &provider_session_id,
+                        &host_id,
+                        &desc,
+                        Utc::now(),
+                        desc.title.as_deref(),
+                    )
+                    .await
+                    {
+                        tracing::error!(error = %format!("{err:#}"), "resume binding commit failed");
+                        return rpc_response_err(&request_id, rpc_type, "internal_error");
+                    }
+                    rpc_response_ok(
+                        &request_id,
+                        rpc_type,
+                        serde_json::json!({
+                            "thread_id": thread_id,
+                            "provider_session_id": provider_session_id,
+                            "run_id": run_id,
+                            "active_run_id": run_id,
+                            "latest_run_id": run_id,
+                            "created_thread": true,
+                            "created_run": true,
+                        }),
+                    )
+                }
+                Err(err) => rpc_response_err(&request_id, rpc_type, &clean_error_code(&err)),
+            }
+        }
+        _ => rpc_response_err(&request_id, rpc_type, "unsupported_rpc"),
+    }
+}
+
+async fn thread_orchestration_lock(state: &AppState, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let mut locks = state.provider_resume_locks.lock().await;
+    locks
+        .entry(key.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+async fn send_host_event(state: &AppState, host_id: &str, mut env: WsEnvelope) -> bool {
+    env.host_id = Some(host_id.to_string());
+    let tx = {
+        let hosts = state.hosts_tx.read().await;
+        hosts.primary_tx(host_id)
+    };
+    let Some(tx) = tx else { return false };
+    match serde_json::to_string(&env) {
+        Ok(payload) => tx.send(Message::Text(payload)).await.is_ok(),
+        Err(_) => false,
+    }
+}
+
+fn host_result_descriptor(
+    result: &JsonValue,
+    fallback: relay_protocol::ProviderSessionDescriptor,
+) -> relay_protocol::ProviderSessionDescriptor {
+    result
+        .get("provider_session")
+        .cloned()
+        .and_then(|v| serde_json::from_value::<relay_protocol::ProviderSessionDescriptor>(v).ok())
+        .unwrap_or(fallback)
+}
+
+async fn handle_threads_clear_rpc(state: &AppState, env: &WsEnvelope) -> WsEnvelope {
+    let rpc_type = "rpc.threads.clear";
+    let request_id = env
+        .data
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if request_id.is_empty() {
+        return rpc_response_err("", rpc_type, "missing_request_id");
+    }
+    let Some(thread_id) = env
+        .data
+        .get("thread_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| relay_protocol::scalars::is_valid_identifier(s))
+        .map(str::to_string)
+    else {
+        return rpc_response_err(&request_id, rpc_type, "invalid_thread_id");
+    };
+
+    let lock = thread_orchestration_lock(state, &format!("thread|{thread_id}")).await;
+    let _guard = lock.lock().await;
+
+    let detail = match db::get_thread_detail(&state.db, &thread_id).await {
+        Ok(Some(d)) => d,
+        Ok(None) => return rpc_response_err(&request_id, rpc_type, "unknown_thread_id"),
+        Err(_) => return rpc_response_err(&request_id, rpc_type, "internal_error"),
+    };
+    let Some(host_id) = detail.summary.host_id.clone() else {
+        return rpc_response_err(&request_id, rpc_type, "project_not_found");
+    };
+    let host_online = state.hosts_tx.read().await.is_online(&host_id);
+    if !host_online {
+        return rpc_response_err(&request_id, rpc_type, "host_offline");
+    }
+    if !host_has_capability(state, &host_id, "rpc.run.start").await {
+        return rpc_response_err(&request_id, rpc_type, "host_capability_missing");
+    }
+    let project = match db::get_project(&state.db, &detail.summary.project_id).await {
+        Ok(Some(p)) => p,
+        Ok(None) => return rpc_response_err(&request_id, rpc_type, "project_not_found"),
+        Err(_) => return rpc_response_err(&request_id, rpc_type, "internal_error"),
+    };
+    if project.host_id != host_id {
+        return rpc_response_err(&request_id, rpc_type, "project_wrong_host");
+    }
+    if project.archived_at.is_some() {
+        return rpc_response_err(&request_id, rpc_type, "project_archived");
+    }
+
+    // Stop an active Run with a bounded wait for a terminal status.
+    if let Some(active_run_id) = detail.summary.active_run_id.clone() {
+        let mut stop_env = WsEnvelope::new("run.stop", json!({ "signal": "term" }));
+        stop_env.run_id = Some(active_run_id.clone());
+        if !send_host_event(state, &host_id, stop_env).await {
+            return rpc_response_err(&request_id, rpc_type, "host_offline");
+        }
+        let deadline = tokio::time::Instant::now()
+            + relay_protocol::limits::RELAY_LIMITS.thread_clear_stop_timeout();
+        let mut stopped = false;
+        loop {
+            match db::get_run(&state.db, &active_run_id).await {
+                Ok(Some(run)) if !db::is_active_run_status(&run.status) => {
+                    stopped = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => return rpc_response_err(&request_id, rpc_type, "internal_error"),
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(100)).await;
+        }
+        if !stopped {
+            return rpc_response_err(&request_id, rpc_type, "thread_clear_stop_timeout");
+        }
+    }
+
+    let detail = match db::get_thread_detail(&state.db, &thread_id).await {
+        Ok(Some(d)) => d,
+        Ok(None) => return rpc_response_err(&request_id, rpc_type, "unknown_thread_id"),
+        Err(_) => return rpc_response_err(&request_id, rpc_type, "internal_error"),
+    };
+    if detail.summary.active_run_id.is_some() {
+        return rpc_response_err(&request_id, rpc_type, "thread_has_active_run");
+    }
+    let Some(latest) = detail
+        .runs
+        .iter()
+        .max_by(|a, b| {
+            a.started_at
+                .cmp(&b.started_at)
+                .then_with(|| a.id.cmp(&b.id))
+        })
+        .cloned()
+    else {
+        return rpc_response_err(&request_id, rpc_type, "thread_has_no_runs");
+    };
+    let previous_run_id = latest.id.clone();
+    let previous_provider_session_id = latest.provider_session_id.clone();
+    let new_provider_session_id = format!("ps_{}", uuid::Uuid::new_v4().simple());
+    let inner_request_id = format!("rr_{}", uuid::Uuid::new_v4().simple());
+    let forward = json!({
+        "request_id": inner_request_id,
+        "host_id": host_id,
+        "tool": latest.tool,
+        "cmd": "opencode",
+        "cwd": latest.cwd,
+        "project_id": project.id,
+        "thread_id": thread_id,
+        "provider_session_id": new_provider_session_id,
+        "context_cleared": {
+            "previous_run_id": previous_run_id,
+            "previous_provider_session_id": previous_provider_session_id,
+        },
+    });
+    match call_host_rpc(state, &host_id, "rpc.run.start", forward, 20_000).await {
+        Ok(resp) => {
+            if !resp
+                .data
+                .get("ok")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
+                let err = resp
+                    .data
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("run_start_failed");
+                return rpc_response_err(&request_id, rpc_type, err);
+            }
+            let result = resp.data.get("result").cloned().unwrap_or(JsonValue::Null);
+            let Some(run_id) = result
+                .get("run_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+            else {
+                return rpc_response_err(&request_id, rpc_type, "run_start_failed");
+            };
+            let desc = host_result_descriptor(
+                &result,
+                relay_protocol::ProviderSessionDescriptor {
+                    provider: "opencode".to_string(),
+                    native_session_id: String::new(),
+                    locator_kind: relay_protocol::ProviderSessionLocatorKind::ProviderApi,
+                    locator: String::new(),
+                    title: None,
+                    cwd: Some(latest.cwd.clone()),
+                },
+            );
+            if !desc.native_session_id.is_empty()
+                && relay_protocol::validate_provider_session_descriptor(&desc).is_ok()
+            {
+                if let Err(err) = db::ensure_provider_session_binding(
+                    &state.db,
+                    &thread_id,
+                    &project.id,
+                    &new_provider_session_id,
+                    &host_id,
+                    &desc,
+                    Utc::now(),
+                    desc.title.as_deref(),
+                )
+                .await
+                {
+                    tracing::error!(error = %format!("{err:#}"), "clear binding commit failed");
+                }
+            }
+            rpc_response_ok(
+                &request_id,
+                rpc_type,
+                json!({
+                    "thread_id": thread_id,
+                    "run_id": run_id,
+                    "provider_session_id": new_provider_session_id,
+                    "previous_run_id": previous_run_id,
+                    "previous_provider_session_id": previous_provider_session_id,
+                }),
+            )
+        }
+        Err(err) => rpc_response_err(&request_id, rpc_type, &clean_error_code(&err)),
+    }
+}
+
+/// Build a bounded read-only Markdown handoff snapshot (<= 65536 UTF-8 bytes).
+fn build_handoff_snapshot_markdown(
+    source_thread_id: &str,
+    source_thread_title: Option<&str>,
+    project_id: &str,
+    boundary_event_id: i64,
+    generated_at: &str,
+    in_progress: bool,
+    events: &[db::ThreadMessageEventRow],
+) -> String {
+    let block_for = |ev: &db::ThreadMessageEventRow| -> String {
+        let text = ev
+            .text_redacted
+            .as_deref()
+            .or(ev.text.as_deref())
+            .unwrap_or("")
+            .trim();
+        let mut line = format!("### event {} · run {} · {}", ev.id, ev.run_id, ev.r#type);
+        if let Some(actor) = ev.actor.as_deref() {
+            line.push_str(&format!(" · actor {actor}"));
+        }
+        line.push('\n');
+        if !text.is_empty() {
+            line.push_str(text);
+            line.push('\n');
+        }
+        line.push('\n');
+        line
+    };
+    let render = |truncation: &str| -> String {
+        format!(
+            "# Relay handoff snapshot\n\n- source_thread_id: {source_thread_id}\n- source_thread_title: {}\n- project_id: {project_id}\n- boundary_event_id: {boundary_event_id}\n- generated_at: {generated_at}\n- truncation: {truncation}\n- in_progress: {in_progress}\n\n## History\n\n",
+            source_thread_title.unwrap_or("")
+        )
+    };
+    let budget = relay_protocol::limits::RELAY_LIMITS.handoff_snapshot_max_bytes;
+    let blocks: Vec<String> = events.iter().map(block_for).collect();
+    let header_plain = render("none");
+    let total_bytes: usize = blocks.iter().map(|b| b.len()).sum();
+    if header_plain.len() + total_bytes <= budget {
+        let mut out = header_plain;
+        for b in &blocks {
+            out.push_str(b);
+        }
+        return out;
+    }
+
+    // Oversized: always try to keep the original request (first run.input) and
+    // pack the most recent blocks backwards; declare everything omitted.
+    let marker_reserve = 128usize;
+    let header_reserve = render("omitted 9999999 events / 999999999 bytes").len();
+    let mut selected = vec![false; blocks.len()];
+    let mut used = header_reserve + marker_reserve;
+    let first_request_idx = events.iter().position(|e| e.r#type == "run.input");
+    if let Some(req_idx) = first_request_idx
+        && used + blocks[req_idx].len() <= budget
+    {
+        selected[req_idx] = true;
+        used += blocks[req_idx].len();
+    }
+    for idx in (0..blocks.len()).rev() {
+        if selected[idx] {
+            continue;
+        }
+        if used + blocks[idx].len() <= budget {
+            selected[idx] = true;
+            used += blocks[idx].len();
+        }
+    }
+    // Drop oldest selected blocks if the exact marker/header is still too big.
+    loop {
+        let omitted_count = selected.iter().filter(|v| !**v).count();
+        let omitted_bytes: usize = blocks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !selected[*i])
+            .map(|(_, b)| b.len())
+            .sum();
+        let truncation = format!("omitted {omitted_count} events / {omitted_bytes} bytes");
+        let header = render(&truncation);
+        let marker = relay_protocol::handoff_omission_marker(omitted_count, omitted_bytes);
+        let selected_bytes: usize = blocks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| selected[*i])
+            .map(|(_, b)| b.len())
+            .sum();
+        if header.len() + marker.len() + 2 + selected_bytes <= budget {
+            let mut out = header;
+            let mut marker_written = false;
+            for (idx, block) in blocks.iter().enumerate() {
+                if selected[idx] {
+                    if !marker_written && !selected[..idx].iter().all(|v| *v) {
+                        out.push_str(&marker);
+                        out.push_str("\n\n");
+                        marker_written = true;
+                    }
+                    out.push_str(block);
+                }
+            }
+            if !marker_written {
+                out.push_str(&marker);
+                out.push('\n');
+            }
+            if out.len() <= budget {
+                return out;
+            }
+        }
+        // Drop the earliest selected block (never infinite loop).
+        let Some(pos) = selected.iter().position(|v| *v) else {
+            let mut out = render("all history omitted");
+            while out.len() > budget {
+                out.pop();
+            }
+            return out;
+        };
+        selected[pos] = false;
+    }
+}
+
+async fn handle_threads_fork_rpc(state: &AppState, env: &WsEnvelope) -> WsEnvelope {
+    let rpc_type = "rpc.threads.fork";
+    let request_id = env
+        .data
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if request_id.is_empty() {
+        return rpc_response_err("", rpc_type, "missing_request_id");
+    }
+    let Some(thread_id) = env
+        .data
+        .get("thread_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| relay_protocol::scalars::is_valid_identifier(s))
+        .map(str::to_string)
+    else {
+        return rpc_response_err(&request_id, rpc_type, "invalid_thread_id");
+    };
+    let through_event_id = match env.data.get("through_event_id") {
+        None | Some(JsonValue::Null) => None,
+        Some(v) => match v.as_i64() {
+            Some(id) if id > 0 => Some(id),
+            _ => return rpc_response_err(&request_id, rpc_type, "invalid_through_event_id"),
+        },
+    };
+
+    let lock = thread_orchestration_lock(state, &format!("thread|{thread_id}")).await;
+    let _guard = lock.lock().await;
+
+    let detail = match db::get_thread_detail(&state.db, &thread_id).await {
+        Ok(Some(d)) => d,
+        Ok(None) => return rpc_response_err(&request_id, rpc_type, "unknown_thread_id"),
+        Err(_) => return rpc_response_err(&request_id, rpc_type, "internal_error"),
+    };
+    let Some(host_id) = detail.summary.host_id.clone() else {
+        return rpc_response_err(&request_id, rpc_type, "project_not_found");
+    };
+    let host_online = state.hosts_tx.read().await.is_online(&host_id);
+    if !host_online {
+        return rpc_response_err(&request_id, rpc_type, "host_offline");
+    }
+    if !host_has_capability(state, &host_id, "rpc.handoff.write").await {
+        return rpc_response_err(&request_id, rpc_type, "host_capability_missing");
+    }
+    if !host_has_capability(state, &host_id, "rpc.run.start").await {
+        return rpc_response_err(&request_id, rpc_type, "host_capability_missing");
+    }
+    let project = match db::get_project(&state.db, &detail.summary.project_id).await {
+        Ok(Some(p)) => p,
+        Ok(None) => return rpc_response_err(&request_id, rpc_type, "project_not_found"),
+        Err(_) => return rpc_response_err(&request_id, rpc_type, "internal_error"),
+    };
+    if project.host_id != host_id {
+        return rpc_response_err(&request_id, rpc_type, "project_wrong_host");
+    }
+    let boundary =
+        match db::resolve_thread_event_boundary(&state.db, &thread_id, through_event_id).await {
+            Ok(Ok(Some(id))) => id,
+            Ok(Ok(None)) => {
+                return rpc_response_err(&request_id, rpc_type, "thread_has_no_visible_events");
+            }
+            Ok(Err(err)) => return rpc_response_err(&request_id, rpc_type, err),
+            Err(_) => return rpc_response_err(&request_id, rpc_type, "internal_error"),
+        };
+    let events = match db::list_thread_visible_events_through(&state.db, &thread_id, boundary).await
+    {
+        Ok(rows) => rows,
+        Err(_) => return rpc_response_err(&request_id, rpc_type, "internal_error"),
+    };
+    let in_progress = detail.summary.active_run_id.is_some();
+    let now = Utc::now();
+    let content = build_handoff_snapshot_markdown(
+        &thread_id,
+        detail.summary.title.as_deref(),
+        &project.id,
+        boundary,
+        &now.to_rfc3339(),
+        in_progress,
+        &events,
+    );
+    let snapshot_id = format!("hs_{}", uuid::Uuid::new_v4().simple());
+    let write_req_id = format!("rr_{}", uuid::Uuid::new_v4().simple());
+    let write_data = json!({
+        "request_id": write_req_id,
+        "host_id": host_id,
+        "snapshot_id": snapshot_id,
+        "content": content,
+    });
+    let handoff_result =
+        match call_host_rpc(state, &host_id, "rpc.handoff.write", write_data, 8_000).await {
+            Ok(resp) => {
+                if !resp
+                    .data
+                    .get("ok")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
+                    let err = resp
+                        .data
+                        .get("error")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("handoff_write_failed");
+                    return rpc_response_err(&request_id, rpc_type, err);
+                }
+                resp.data.get("result").cloned().unwrap_or(JsonValue::Null)
+            }
+            Err(err) => return rpc_response_err(&request_id, rpc_type, &clean_error_code(&err)),
+        };
+    let Some(absolute_path) = handoff_result
+        .get("absolute_path")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+    else {
+        return rpc_response_err(&request_id, rpc_type, "handoff_write_failed");
+    };
+
+    let new_thread_id = format!("thr_{}", uuid::Uuid::new_v4().simple());
+    let new_provider_session_id = format!("ps_{}", uuid::Uuid::new_v4().simple());
+    let latest = detail.runs.iter().max_by(|a, b| {
+        a.started_at
+            .cmp(&b.started_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let cwd = latest
+        .map(|r| r.cwd.clone())
+        .unwrap_or_else(|| project.root_path.clone());
+    let tool = latest
+        .map(|r| r.tool.clone())
+        .unwrap_or_else(|| "opencode".to_string());
+    let run_req_id = format!("rr_{}", uuid::Uuid::new_v4().simple());
+    let forward = json!({
+        "request_id": run_req_id,
+        "host_id": host_id,
+        "tool": tool,
+        "cmd": "opencode",
+        "cwd": cwd,
+        "project_id": project.id,
+        "thread_id": new_thread_id,
+        "provider_session_id": new_provider_session_id,
+        "handoff_snapshot_path": absolute_path,
+    });
+    match call_host_rpc(state, &host_id, "rpc.run.start", forward, 20_000).await {
+        Ok(resp) => {
+            if !resp
+                .data
+                .get("ok")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
+                let err = resp
+                    .data
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("run_start_failed");
+                return rpc_response_err(&request_id, rpc_type, err);
+            }
+            let result = resp.data.get("result").cloned().unwrap_or(JsonValue::Null);
+            let Some(run_id) = result
+                .get("run_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+            else {
+                return rpc_response_err(&request_id, rpc_type, "run_start_failed");
+            };
+            let desc = host_result_descriptor(
+                &result,
+                relay_protocol::ProviderSessionDescriptor {
+                    provider: "opencode".to_string(),
+                    native_session_id: String::new(),
+                    locator_kind: relay_protocol::ProviderSessionLocatorKind::ProviderApi,
+                    locator: String::new(),
+                    title: None,
+                    cwd: Some(project.root_path.clone()),
+                },
+            );
+            if !desc.native_session_id.is_empty()
+                && relay_protocol::validate_provider_session_descriptor(&desc).is_ok()
+            {
+                if let Err(err) = db::ensure_provider_session_binding(
+                    &state.db,
+                    &new_thread_id,
+                    &project.id,
+                    &new_provider_session_id,
+                    &host_id,
+                    &desc,
+                    now,
+                    None,
+                )
+                .await
+                {
+                    tracing::error!(error = %format!("{err:#}"), "fork binding commit failed");
+                }
+            }
+            rpc_response_ok(
+                &request_id,
+                rpc_type,
+                json!({
+                    "thread_id": new_thread_id,
+                    "source_thread_id": thread_id,
+                    "run_id": run_id,
+                    "provider_session_id": new_provider_session_id,
+                    "handoff_snapshot_id": snapshot_id,
+                    "handoff_snapshot_path": absolute_path,
+                }),
+            )
+        }
+        Err(err) => rpc_response_err(&request_id, rpc_type, &clean_error_code(&err)),
+    }
+}
+
 async fn handle_app_socket(state: AppState, socket: WebSocket, token_exp: usize) {
     let limits = state.limits;
     let (ws_sender, mut ws_receiver) = socket.split();
@@ -1884,8 +3341,35 @@ async fn handle_app_socket(state: AppState, socket: WebSocket, token_exp: usize)
                             }
                             continue;
                         }
+                        if env.r#type == "rpc.threads.clear" || env.r#type == "rpc.threads.fork" {
+                            let resp = if env.r#type == "rpc.threads.clear" {
+                                handle_threads_clear_rpc(&state, &env).await
+                            } else {
+                                handle_threads_fork_rpc(&state, &env).await
+                            };
+                            if let Ok(text) = serde_json::to_string(&resp) {
+                                if !try_send_msg!(Message::Text(text)) {
+                                    break 'main;
+                                }
+                            }
+                            continue;
+                        }
                         if env.r#type == "rpc.projects.rename" || env.r#type == "rpc.projects.archive" {
                             let resp = handle_server_project_rpc(&state, &env).await;
+                            if let Ok(text) = serde_json::to_string(&resp) {
+                                if !try_send_msg!(Message::Text(text)) {
+                                    break 'main;
+                                }
+                            }
+                            continue;
+                        }
+                        if matches!(
+                            env.r#type.as_str(),
+                            "rpc.provider_sessions.list"
+                                | "rpc.provider_sessions.search"
+                                | "rpc.provider_sessions.resume"
+                        ) {
+                            let resp = handle_provider_sessions_rpc(&state, &env).await;
                             if let Ok(text) = serde_json::to_string(&resp) {
                                 if !try_send_msg!(Message::Text(text)) {
                                     break 'main;
@@ -2196,6 +3680,25 @@ async fn handle_host_socket(state: AppState, socket: WebSocket, host_id: String)
                         if env.r#type == "host.hello" || env.r#type == "host.heartbeat" {
                             continue;
                         }
+                        if env.r#type == "rpc.response" {
+                            let request_id = env
+                                .data
+                                .get("request_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            if !request_id.is_empty() {
+                                let waiter = state
+                                    .pending_host_rpcs
+                                    .lock()
+                                    .await
+                                    .remove(&request_id);
+                                if let Some(waiter) = waiter {
+                                    let _ = waiter.send(env);
+                                    continue;
+                                }
+                            }
+                        }
                         let run_id = env.run_id.clone().unwrap_or_else(|| "unknown".into());
                         let seq = env.seq;
 
@@ -2253,33 +3756,98 @@ async fn handle_host_socket(state: AppState, socket: WebSocket, host_id: String)
                                 .and_then(|v| v.as_str())
                                 .unwrap_or(".")
                                 .to_string();
-                            match resolve_run_project_id(&state, &host_id, &env.data, env.ts).await {
-                                Ok(project_id) => {
-                                    if let Some(map) = env.data.as_object_mut() {
-                                        map.insert(
-                                            "project_id".to_string(),
-                                            JsonValue::String(project_id.clone()),
+                            let requested_thread_id = env
+                                .data
+                                .get("thread_id")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string);
+                            let requested_provider_session_id = env
+                                .data
+                                .get("provider_session_id")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string);
+                            let provider_session = match env.data.get("provider_session") {
+                                Some(value) if !value.is_null() => {
+                                    match serde_json::from_value::<
+                                        relay_protocol::ProviderSessionDescriptor,
+                                    >(value.clone())
+                                    {
+                                        Ok(desc) => Some(desc),
+                                        Err(err) => {
+                                            tracing::error!(
+                                                run_id = %run_id,
+                                                host_id = %host_id,
+                                                error = %err,
+                                                "run.started has invalid provider_session; run not persisted"
+                                            );
+                                            None
+                                        }
+                                    }
+                                }
+                                _ => None,
+                            };
+                            if env.data.get("provider_session").is_some_and(|v| !v.is_null())
+                                && provider_session.is_none()
+                            {
+                                // Invalid descriptor was already logged; skip persistence.
+                            } else {
+                                match resolve_run_project_id(&state, &host_id, &env.data, env.ts).await {
+                                    Ok(project_id) => {
+                                        match db::record_run_started(
+                                            &state.db,
+                                            &run_id,
+                                            &project_id,
+                                            &host_id,
+                                            &tool,
+                                            opencode_session_id.as_deref(),
+                                            &cwd,
+                                            env.ts,
+                                            requested_thread_id.as_deref(),
+                                            requested_provider_session_id.as_deref(),
+                                            provider_session.as_ref(),
+                                        )
+                                        .await
+                                        {
+                                            Ok(record) => {
+                                                if let Some(map) = env.data.as_object_mut() {
+                                                    map.insert(
+                                                        "project_id".to_string(),
+                                                        JsonValue::String(project_id.clone()),
+                                                    );
+                                                    map.insert(
+                                                        "thread_id".to_string(),
+                                                        JsonValue::String(record.thread_id),
+                                                    );
+                                                    if let Some(ps_id) = record.provider_session_id {
+                                                        map.insert(
+                                                            "provider_session_id".to_string(),
+                                                            JsonValue::String(ps_id),
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                            Err(err) => {
+                                                tracing::error!(
+                                                    run_id = %run_id,
+                                                    host_id = %host_id,
+                                                    error = %format!("{err:#}"),
+                                                    "run.started binding failed; run not persisted"
+                                                );
+                                            }
+                                        }
+                                    }
+                                    Err(err) => {
+                                        tracing::error!(
+                                            run_id = %run_id,
+                                            host_id = %host_id,
+                                            error = %format!("{err:#}"),
+                                            "run.started missing valid project binding; run not persisted"
                                         );
                                     }
-                                    let _ = db::upsert_run_started(
-                                        &state.db,
-                                        &run_id,
-                                        &project_id,
-                                        &host_id,
-                                        &tool,
-                                        opencode_session_id.as_deref(),
-                                        &cwd,
-                                        env.ts,
-                                    )
-                                    .await;
-                                }
-                                Err(err) => {
-                                    tracing::error!(
-                                        run_id = %run_id,
-                                        host_id = %host_id,
-                                        error = %format!("{err:#}"),
-                                        "run.started missing valid project binding; run not persisted"
-                                    );
                                 }
                             }
                         } else if env.r#type == "run.awaiting_input" {
@@ -2681,6 +4249,8 @@ async fn main() -> anyhow::Result<()> {
         metrics: Arc::new(transport::RelayMetrics::default()),
         limits: RELAY_LIMITS,
         push: push_service,
+        pending_host_rpcs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+        provider_resume_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
     };
 
     let mut state = state;
@@ -2784,18 +4354,19 @@ fn build_app(state: AppState) -> Router {
         .route("/push/subscribe", post(push_subscribe))
         .route("/push/unsubscribe", post(push_unsubscribe))
         .route("/runs", get(http_list_runs))
-        .route("/sessions", get(http_list_sessions))
-        .route("/sessions/recent", get(http_list_recent_sessions))
+        .route("/threads", get(http_list_threads))
+        .route("/threads/recent", get(http_list_recent_threads))
         .route("/projects", get(http_list_projects))
         .route("/hosts", get(http_list_hosts))
         .route("/server/logs/tail", get(http_server_logs_tail))
         .route("/runs/:run_id/messages", get(http_list_messages))
-        .route("/sessions/:session_id", get(http_get_session))
+        .route("/threads/:thread_id", get(http_get_thread))
         .route(
-            "/sessions/:session_id/messages",
-            get(http_list_session_messages),
+            "/threads/:thread_id/messages",
+            get(http_list_thread_messages),
         )
         .route("/runs/:run_id/input", post(http_send_input))
+        .route("/threads/:thread_id/input", post(http_thread_input))
         .route("/ws/app", get(ws_app))
         .route("/ws/host", get(ws_host))
         .fallback(http_static_fallback)
@@ -3017,6 +4588,8 @@ mod tests {
             id: id.to_string(),
             host_id: host.to_string(),
             project_id: "proj-test".to_string(),
+            thread_id: "thr-test".to_string(),
+            provider_session_id: None,
             tool: "opencode".to_string(),
             opencode_session_id: None,
             cwd: ".".to_string(),
@@ -3252,6 +4825,8 @@ mod tests {
             metrics: Arc::new(transport::RelayMetrics::default()),
             limits,
             push: push_service,
+            pending_host_rpcs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            provider_resume_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         };
         state.push.start_worker(state.db.clone(), limits);
         let token = jsonwebtoken::encode(
@@ -4739,5 +6314,1214 @@ mod tests {
         let _ = host.close(None).await;
         mock.handle.abort();
         handle.abort();
+    }
+
+    #[tokio::test]
+    async fn threads_http_replaces_sessions_and_projects_cross_run_messages() {
+        let (state, token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let auth = hdr("Authorization", format!("Bearer {token}"));
+        let now = Utc::now();
+        let p1 = db::upsert_project_from_resolved(
+            &state.db,
+            "host-http",
+            "/work/a",
+            "a",
+            "folder",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+        let p2 = db::upsert_project_from_resolved(
+            &state.db,
+            "host-http",
+            "/work/b",
+            "b",
+            "folder",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+        let r1 = db::record_run_started(
+            &state.db,
+            "run-t1a",
+            &p1.id,
+            "host-http",
+            "opencode",
+            None,
+            "/work/a",
+            now,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        db::finish_run(&state.db, "run-t1a", now, 0).await.unwrap();
+        let r2 = db::record_run_started(
+            &state.db,
+            "run-t1b",
+            &p1.id,
+            "host-http",
+            "opencode",
+            None,
+            "/work/a",
+            now + chrono::Duration::seconds(5),
+            Some(&r1.thread_id),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let _r3 = db::record_run_started(
+            &state.db,
+            "run-t2",
+            &p2.id,
+            "host-http",
+            "opencode",
+            None,
+            "/work/b",
+            now,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        db::insert_event(
+            &state.db,
+            "run-t1a",
+            Some(1),
+            now,
+            "run.output",
+            Some("stdout"),
+            None,
+            None,
+            Some("one-a"),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        db::insert_event(
+            &state.db,
+            "run-t1b",
+            Some(1),
+            now + chrono::Duration::seconds(5),
+            "run.context_cleared",
+            None,
+            Some("system"),
+            None,
+            None,
+            None,
+            None,
+            Some(r#"{"previous_run_id":"run-t1a","previous_provider_session_id":null}"#),
+        )
+        .await
+        .unwrap();
+        db::insert_event(
+            &state.db,
+            "run-t1b",
+            Some(2),
+            now + chrono::Duration::seconds(6),
+            "run.output",
+            Some("stdout"),
+            None,
+            None,
+            Some("one-b"),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        db::insert_event(
+            &state.db,
+            "run-t2",
+            Some(1),
+            now,
+            "run.output",
+            Some("stdout"),
+            None,
+            None,
+            Some("two"),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        // Old /sessions aliases are gone.
+        for path in [
+            "/sessions",
+            "/sessions/recent",
+            "/sessions/run-t1a",
+            "/sessions/run-t1a/messages",
+        ] {
+            let (status, _, body) = http_raw(addr, "GET", path, &[auth.clone()], None).await;
+            assert_eq!(status, 404, "{path} should be 404, got {status} {body}");
+        }
+
+        // GET /threads?project_id= filters to the Project's Threads.
+        let (status, _, body) = http_raw(
+            addr,
+            "GET",
+            &format!("/threads?project_id={}", p1.id),
+            &[auth.clone()],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let list: JsonValue = serde_json::from_str(&body).unwrap();
+        let arr = list.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["id"], r1.thread_id);
+        assert_eq!(arr[0]["project_id"], p1.id);
+        assert_eq!(arr[0]["host_id"], "host-http");
+        assert_eq!(arr[0]["active_run_id"], "run-t1b");
+        assert_eq!(arr[0]["latest_run_id"], "run-t1b");
+        assert_eq!(arr[0]["run_count"], 2);
+        assert_eq!(arr[0]["current_run"]["id"], "run-t1b");
+        assert!(arr[0].get("runs").is_none());
+
+        // GET /threads/recent returns both Threads ordered by activity.
+        let (status, _, body) = http_raw(
+            addr,
+            "GET",
+            "/threads/recent?limit=10",
+            &[auth.clone()],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let recent: JsonValue = serde_json::from_str(&body).unwrap();
+        let recent_arr = recent.as_array().unwrap();
+        assert_eq!(recent_arr.len(), 2);
+        assert_eq!(recent_arr[0]["id"], r1.thread_id);
+
+        // GET /threads/:thread_id returns summary + all Runs.
+        let (status, _, body) = http_raw(
+            addr,
+            "GET",
+            &format!("/threads/{}", r1.thread_id),
+            &[auth.clone()],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let detail: JsonValue = serde_json::from_str(&body).unwrap();
+        assert_eq!(detail["id"], r1.thread_id);
+        assert_eq!(detail["active_run_id"], "run-t1b");
+        let runs = detail["runs"].as_array().unwrap();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0]["id"], "run-t1a");
+        assert_eq!(runs[1]["id"], "run-t1b");
+
+        let (status, _, _) =
+            http_raw(addr, "GET", "/threads/thr_missing", &[auth.clone()], None).await;
+        assert_eq!(status, 404);
+        let (status, _, _) = http_raw(
+            addr,
+            "GET",
+            "/threads/thr_missing/messages",
+            &[auth.clone()],
+            None,
+        )
+        .await;
+        assert_eq!(status, 404);
+
+        // Cross-Run messages use global events.id ascending and exclude other Threads.
+        let (status, _, body) = http_raw(
+            addr,
+            "GET",
+            &format!("/threads/{}/messages", r1.thread_id),
+            &[auth.clone()],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let msgs: JsonValue = serde_json::from_str(&body).unwrap();
+        let msgs = msgs.as_array().unwrap();
+        assert_eq!(msgs.len(), 3);
+        assert!(
+            msgs.windows(2)
+                .all(|w| w[0]["id"].as_i64() < w[1]["id"].as_i64())
+        );
+        let ids: Vec<i64> = msgs.iter().map(|m| m["id"].as_i64().unwrap()).collect();
+        assert_eq!(msgs[0]["kind"], "run.output");
+        assert_eq!(msgs[0]["run_id"], "run-t1a");
+        assert_eq!(msgs[0]["text"], "one-a");
+        assert_eq!(msgs[1]["kind"], "run.context_cleared");
+        assert_eq!(msgs[1]["run_id"], "run-t1b");
+        assert_eq!(msgs[1]["data"]["previous_run_id"], "run-t1a");
+        assert_eq!(msgs[2]["text"], "one-b");
+        assert!(msgs.iter().all(|m| m["text"] != "two"));
+        let _ = r2;
+
+        // Global cursor pagination: after_id / before_id + limit.
+        let (status, _, body) = http_raw(
+            addr,
+            "GET",
+            &format!(
+                "/threads/{}/messages?after_id={}&limit=2",
+                r1.thread_id, ids[0]
+            ),
+            &[auth.clone()],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let after: JsonValue = serde_json::from_str(&body).unwrap();
+        let after_ids: Vec<i64> = after
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(after_ids, vec![ids[1], ids[2]]);
+
+        let (status, _, body) = http_raw(
+            addr,
+            "GET",
+            &format!(
+                "/threads/{}/messages?before_id={}&limit=10",
+                r1.thread_id, ids[2]
+            ),
+            &[auth.clone()],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let before: JsonValue = serde_json::from_str(&body).unwrap();
+        let before_ids: Vec<i64> = before
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(before_ids, vec![ids[0], ids[1]]);
+
+        // include_output=false hides run.output rows but keeps context_cleared.
+        let (status, _, body) = http_raw(
+            addr,
+            "GET",
+            &format!("/threads/{}/messages?include_output=false", r1.thread_id),
+            &[auth.clone()],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let filtered: JsonValue = serde_json::from_str(&body).unwrap();
+        let filtered = filtered.as_array().unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0]["kind"], "run.context_cleared");
+        let _ = handle.abort();
+    }
+
+    #[tokio::test]
+    async fn provider_candidates_postprocess_injects_bindings_and_drops_malformed() {
+        let (state, _token, _addr, handle) = spawn_test_server(fast_limits()).await;
+        let now = Utc::now();
+        let project = db::upsert_project_from_resolved(
+            &state.db,
+            "host-scan",
+            "/work/a",
+            "a",
+            "folder",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+        let descriptor = relay_protocol::ProviderSessionDescriptor {
+            provider: "opencode".into(),
+            native_session_id: "ses_bound".into(),
+            locator_kind: relay_protocol::ProviderSessionLocatorKind::ProviderApi,
+            locator: "ses_bound".into(),
+            title: Some("bound title".into()),
+            cwd: Some("/work/a".into()),
+        };
+        let rec = db::record_run_started(
+            &state.db,
+            "run-scan",
+            &project.id,
+            "host-scan",
+            "opencode",
+            None,
+            "/work/a",
+            now,
+            None,
+            None,
+            Some(&descriptor),
+        )
+        .await
+        .unwrap();
+        let ps_id = rec.provider_session_id.unwrap();
+
+        let raw = vec![
+            serde_json::json!({
+                "provider": "opencode",
+                "native_session_id": "ses_bound",
+                "locator_kind": "provider_api",
+                "locator": "ses_bound",
+                "resumable": true,
+                "unavailable_reason": null,
+                "title": "bound title",
+                "cwd": "/work/a",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "project": {"root_path": "/work/a", "name": "a", "kind": "folder"}
+            }),
+            serde_json::json!({
+                "provider": "opencode",
+                "native_session_id": "ses_unbound",
+                "locator_kind": "provider_api",
+                "locator": "ses_unbound",
+                "resumable": true,
+                "unavailable_reason": null
+            }),
+            // Malformed candidates must be dropped, never injected.
+            serde_json::json!({
+                "provider": "opencode",
+                "native_session_id": "ses_bad_locator",
+                "locator_kind": "provider_api",
+                "locator": "/etc/passwd",
+                "resumable": false,
+                "unavailable_reason": "unsupported_locator"
+            }),
+            serde_json::json!({
+                "provider": "opencode",
+                "native_session_id": "ses_bad_reason",
+                "locator_kind": "provider_api",
+                "locator": "ses_bad_reason",
+                "resumable": false,
+                "unavailable_reason": "some_new_reason"
+            }),
+            serde_json::json!({
+                "provider": "opencode",
+                "native_session_id": "../bad",
+                "locator_kind": "provider_api",
+                "locator": "ses_x",
+                "resumable": false
+            }),
+        ];
+        let out = postprocess_provider_candidates(&state, "host-scan", &raw).await;
+        assert_eq!(out.len(), 2);
+
+        let bound = &out[0];
+        assert_eq!(bound["native_session_id"], "ses_bound");
+        assert_eq!(bound["bound"], true);
+        assert_eq!(bound["unbound"], false);
+        assert_eq!(bound["provider_session_id"], ps_id);
+        assert_eq!(bound["thread_id"], rec.thread_id);
+        assert_eq!(bound["project_id"], project.id);
+        assert_eq!(bound["archived"], false);
+        assert_eq!(bound["resumable"], true);
+        assert!(bound["thread_title"].is_null());
+        assert_eq!(bound["project"]["root_path"], "/work/a");
+
+        let unbound = &out[1];
+        assert_eq!(unbound["native_session_id"], "ses_unbound");
+        assert_eq!(unbound["bound"], false);
+        assert_eq!(unbound["unbound"], true);
+        assert!(unbound["provider_session_id"].is_null());
+        assert!(unbound["thread_id"].is_null());
+        assert!(unbound["project_id"].is_null());
+        assert_eq!(unbound["archived"], false);
+
+        // Archived Project marks bound candidates archived.
+        db::archive_project(&state.db, &project.id, true, now)
+            .await
+            .unwrap();
+        let out = postprocess_provider_candidates(&state, "host-scan", &raw[..1]).await;
+        assert_eq!(out[0]["archived"], true);
+        let _ = handle.abort();
+    }
+    async fn register_fake_resume_host(
+        state: &AppState,
+        host_id: &str,
+        succeed: bool,
+    ) -> (
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<tokio::sync::Mutex<Option<JsonValue>>>,
+    ) {
+        tofu_register_or_verify_host(&state.db, host_id, "tok-fake")
+            .await
+            .unwrap();
+        db::store_host_hello(
+            &state.db,
+            host_id,
+            1,
+            r#"["rpc.provider_sessions.resume","rpc.run.start"]"#,
+            &Utc::now().to_rfc3339(),
+        )
+        .await
+        .unwrap();
+        let (tx, mut rx) = mpsc::channel(32);
+        state
+            .hosts_tx
+            .write()
+            .await
+            .register(host_id, tx, 4)
+            .unwrap();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let last = Arc::new(tokio::sync::Mutex::new(None::<JsonValue>));
+        let calls_clone = calls.clone();
+        let last_clone = last.clone();
+        let state_clone = state.clone();
+        tokio::spawn(async move {
+            while let Some(msg) = rx.recv().await {
+                let Message::Text(text) = msg else { continue };
+                let Ok(env) = serde_json::from_str::<WsEnvelope>(&text) else {
+                    continue;
+                };
+                if env.r#type != "rpc.provider_sessions.resume" {
+                    continue;
+                }
+                calls_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                *last_clone.lock().await = Some(env.data.clone());
+                let request_id = env
+                    .data
+                    .get("request_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let resp_data = if succeed {
+                    let thread_id = env
+                        .data
+                        .get("thread_id")
+                        .cloned()
+                        .unwrap_or(JsonValue::Null);
+                    let ps_id = env
+                        .data
+                        .get("provider_session_id")
+                        .cloned()
+                        .unwrap_or(JsonValue::Null);
+                    let native = env
+                        .data
+                        .get("native_session_id")
+                        .cloned()
+                        .unwrap_or(JsonValue::Null);
+                    let locator = env.data.get("locator").cloned().unwrap_or(JsonValue::Null);
+                    json!({
+                        "request_id": request_id,
+                        "ok": true,
+                        "rpc_type": "rpc.provider_sessions.resume",
+                        "result": {
+                            "run_id": "run-resumed",
+                            "thread_id": thread_id,
+                            "provider_session_id": ps_id,
+                            "provider_session": {
+                                "provider": "opencode",
+                                "native_session_id": native,
+                                "locator_kind": "provider_api",
+                                "locator": locator,
+                                "cwd": "/work/a"
+                            }
+                        }
+                    })
+                } else {
+                    json!({
+                        "request_id": request_id,
+                        "ok": false,
+                        "rpc_type": "rpc.provider_sessions.resume",
+                        "error": "provider_session_not_found"
+                    })
+                };
+                let waiter = state_clone
+                    .pending_host_rpcs
+                    .lock()
+                    .await
+                    .remove(&request_id);
+                if let Some(tx) = waiter {
+                    let _ = tx.send(WsEnvelope::new("rpc.response", resp_data));
+                }
+            }
+        });
+        (calls, last)
+    }
+
+    #[tokio::test]
+    async fn provider_resume_concurrent_duplicates_resolve_same_thread() {
+        let (state, _token, _addr, handle) = spawn_test_server(fast_limits()).await;
+        let (calls, _last) = register_fake_resume_host(&state, "host-resume", true).await;
+        let project = db::upsert_project_from_resolved(
+            &state.db,
+            "host-resume",
+            "/work/a",
+            "a",
+            "folder",
+            None,
+            None,
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+        let base = json!({
+            "host_id": "host-resume",
+            "provider": "opencode",
+            "native_session_id": "ses_concurrent",
+            "locator_kind": "provider_api",
+            "locator": "ses_concurrent",
+            "project_id": project.id,
+        });
+        let mut d1 = base.clone();
+        d1["request_id"] = json!("req-conc-a");
+        let mut d2 = base;
+        d2["request_id"] = json!("req-conc-b");
+        let e1 = WsEnvelope::new("rpc.provider_sessions.resume", d1);
+        let e2 = WsEnvelope::new("rpc.provider_sessions.resume", d2);
+        let (r1, r2) = tokio::join!(
+            handle_provider_sessions_rpc(&state, &e1),
+            handle_provider_sessions_rpc(&state, &e2)
+        );
+        assert_eq!(r1.data["ok"], true, "first: {:?}", r1.data);
+        assert_eq!(r2.data["ok"], true, "second: {:?}", r2.data);
+        let t1 = r1.data["result"]["thread_id"].as_str().unwrap();
+        let t2 = r2.data["result"]["thread_id"].as_str().unwrap();
+        assert_eq!(t1, t2);
+        let created_count = [&r1, &r2]
+            .iter()
+            .filter(|r| r.data["result"]["created_thread"] == true)
+            .count();
+        assert_eq!(created_count, 1);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let thread_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM threads")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        let ps_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM provider_sessions")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!((thread_count, ps_count), (1, 1));
+        let _ = handle.abort();
+    }
+
+    #[tokio::test]
+    async fn provider_resume_host_failure_leaves_no_records() {
+        let (state, _token, _addr, handle) = spawn_test_server(fast_limits()).await;
+        let (calls, _last) = register_fake_resume_host(&state, "host-resume-fail", false).await;
+        let project = db::upsert_project_from_resolved(
+            &state.db,
+            "host-resume-fail",
+            "/work/a",
+            "a",
+            "folder",
+            None,
+            None,
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+        let env = WsEnvelope::new(
+            "rpc.provider_sessions.resume",
+            json!({
+                "request_id": "req-fail",
+                "host_id": "host-resume-fail",
+                "provider": "opencode",
+                "native_session_id": "ses_missing",
+                "locator_kind": "provider_api",
+                "locator": "ses_missing",
+                "project_id": project.id,
+            }),
+        );
+        let resp = handle_provider_sessions_rpc(&state, &env).await;
+        assert_eq!(resp.data["ok"], false);
+        assert_eq!(resp.data["error"], "provider_session_not_found");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let thread_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM threads")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        let ps_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM provider_sessions")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!((thread_count, ps_count), (0, 0));
+        let _ = handle.abort();
+    }
+
+    #[test]
+    fn handoff_snapshot_is_bounded_with_declared_omission_marker() {
+        let mut events = Vec::new();
+        for i in 1..=80 {
+            let text = if i == 1 {
+                "ORIGINAL_REQUEST_KEEP_ME".to_string()
+            } else {
+                format!("turn {i} {}", "x".repeat(2000))
+            };
+            events.push(db::ThreadMessageEventRow {
+                id: i,
+                run_id: "run-1".to_string(),
+                seq: Some(i),
+                ts: "2026-01-01T00:00:00Z".to_string(),
+                r#type: if i == 1 { "run.input" } else { "run.output" }.to_string(),
+                actor: Some("web".to_string()),
+                input_id: None,
+                text: Some(text.clone()),
+                text_redacted: Some(text),
+                data_json: None,
+            });
+        }
+        let md = build_handoff_snapshot_markdown(
+            "thr_src",
+            Some("src thread"),
+            "proj_1",
+            80,
+            "2026-01-02T00:00:00Z",
+            false,
+            &events,
+        );
+        assert!(md.len() <= relay_protocol::limits::RELAY_LIMITS.handoff_snapshot_max_bytes);
+        assert!(md.contains("[Earlier history omitted:"));
+        assert!(md.contains("ORIGINAL_REQUEST_KEEP_ME"));
+        assert!(md.contains("source_thread_id: thr_src"));
+        assert!(md.contains("boundary_event_id: 80"));
+        assert!(md.contains("turn 80"));
+    }
+    async fn register_fake_passive_host(
+        state: &AppState,
+        host_id: &str,
+        caps_json: &str,
+    ) -> Arc<tokio::sync::Mutex<Vec<WsEnvelope>>> {
+        tofu_register_or_verify_host(&state.db, host_id, "tok-fake")
+            .await
+            .unwrap();
+        db::store_host_hello(&state.db, host_id, 1, caps_json, &Utc::now().to_rfc3339())
+            .await
+            .unwrap();
+        let received = Arc::new(tokio::sync::Mutex::new(Vec::<WsEnvelope>::new()));
+        let received_clone = received.clone();
+        let (tx, mut rx) = mpsc::channel(32);
+        state
+            .hosts_tx
+            .write()
+            .await
+            .register(host_id, tx, 4)
+            .unwrap();
+        tokio::spawn(async move {
+            while let Some(msg) = rx.recv().await {
+                if let Message::Text(text) = msg
+                    && let Ok(env) = serde_json::from_str::<WsEnvelope>(&text)
+                {
+                    received_clone.lock().await.push(env);
+                }
+            }
+        });
+        received
+    }
+
+    async fn setup_thread_with_run(
+        state: &AppState,
+        host_id: &str,
+        with_provider_session: bool,
+        active: bool,
+    ) -> (db::ThreadRow, String, Option<String>) {
+        let project = db::upsert_project_from_resolved(
+            &state.db,
+            host_id,
+            "/work/input",
+            "input",
+            "folder",
+            None,
+            None,
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+        let descriptor = with_provider_session.then(|| relay_protocol::ProviderSessionDescriptor {
+            provider: "opencode".into(),
+            native_session_id: "ses_input_test".into(),
+            locator_kind: relay_protocol::ProviderSessionLocatorKind::ProviderApi,
+            locator: "ses_input_test".into(),
+            title: Some("input test".into()),
+            cwd: Some("/work/input".into()),
+        });
+        let run_id = "run-input-1".to_string();
+        let record = db::record_run_started(
+            &state.db,
+            &run_id,
+            &project.id,
+            host_id,
+            "opencode",
+            None,
+            "/work/input",
+            Utc::now(),
+            None,
+            None,
+            descriptor.as_ref(),
+        )
+        .await
+        .unwrap();
+        if !active {
+            db::finish_run(&state.db, &run_id, Utc::now(), 0)
+                .await
+                .unwrap();
+        }
+        let thread = db::get_thread(&state.db, &record.thread_id)
+            .await
+            .unwrap()
+            .unwrap();
+        (thread, run_id, record.provider_session_id)
+    }
+
+    #[tokio::test]
+    async fn thread_input_active_run_forwards_once_and_is_idempotent() {
+        let (state, token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let host_id = "host-input-active";
+        let received =
+            register_fake_passive_host(&state, host_id, r#"["rpc.provider_sessions.resume"]"#)
+                .await;
+        let (thread, run_id, _) = setup_thread_with_run(&state, host_id, true, true).await;
+        let auth = vec![("authorization".to_string(), format!("Bearer {token}"))];
+        let body = json!({"input_id": "inp-active-1", "text": "hello thread", "actor": "web"});
+        let (status, _head, resp_body) = http_raw(
+            addr,
+            "POST",
+            &format!("/threads/{}/input", thread.id),
+            &auth,
+            Some(&body.to_string()),
+        )
+        .await;
+        assert_eq!(status, 202, "{resp_body}");
+        let parsed: JsonValue = serde_json::from_str(&resp_body).unwrap();
+        assert_eq!(parsed["run_id"], run_id);
+        assert_eq!(parsed["resumed"], false);
+        assert_eq!(parsed["created_run"], false);
+        // Duplicate input_id is idempotent and does not forward again.
+        let (status2, _head2, resp_body2) = http_raw(
+            addr,
+            "POST",
+            &format!("/threads/{}/input", thread.id),
+            &auth,
+            Some(&body.to_string()),
+        )
+        .await;
+        assert_eq!(status2, 202);
+        assert_eq!(resp_body2, resp_body);
+        let envs = received.lock().await;
+        let sent: Vec<_> = envs
+            .iter()
+            .filter(|e| e.r#type == "run.send_input")
+            .collect();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].run_id.as_deref(), Some(run_id.as_str()));
+        assert_eq!(sent[0].data["input_id"], "inp-active-1");
+        assert_eq!(sent[0].data["text"], "hello thread");
+        let _ = handle.abort();
+    }
+
+    #[tokio::test]
+    async fn thread_input_without_resumable_session_returns_409() {
+        let (state, token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let host_id = "host-input-none";
+        let _received = register_fake_passive_host(&state, host_id, "[]").await;
+        let (thread, _run_id, _) = setup_thread_with_run(&state, host_id, false, false).await;
+        let auth = vec![("authorization".to_string(), format!("Bearer {token}"))];
+        let body = json!({"input_id": "inp-none-1", "text": "hello"});
+        let (status, _head, resp_body) = http_raw(
+            addr,
+            "POST",
+            &format!("/threads/{}/input", thread.id),
+            &auth,
+            Some(&body.to_string()),
+        )
+        .await;
+        assert_eq!(status, 409, "{resp_body}");
+        let parsed: JsonValue = serde_json::from_str(&resp_body).unwrap();
+        assert_eq!(parsed["error"], "no_resumable_provider_session");
+        let run_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(run_count, 1);
+        let _ = handle.abort();
+    }
+
+    #[tokio::test]
+    async fn thread_input_auto_resume_delivers_initial_input_and_is_idempotent() {
+        let (state, token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let host_id = "host-input-resume";
+        let (calls, last) = register_fake_resume_host(&state, host_id, true).await;
+        let (thread, _old_run, _ps) = setup_thread_with_run(&state, host_id, true, false).await;
+        let auth = vec![("authorization".to_string(), format!("Bearer {token}"))];
+        let body = json!({"input_id": "inp-resume-1", "text": "continue please", "actor": "web"});
+        let (status, _head, resp_body) = http_raw(
+            addr,
+            "POST",
+            &format!("/threads/{}/input", thread.id),
+            &auth,
+            Some(&body.to_string()),
+        )
+        .await;
+        assert_eq!(status, 202, "{resp_body}");
+        let parsed: JsonValue = serde_json::from_str(&resp_body).unwrap();
+        assert_eq!(parsed["resumed"], true);
+        assert_eq!(parsed["created_run"], true);
+        assert_eq!(parsed["run_id"], "run-resumed");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let sent = last.lock().await.clone().unwrap();
+        assert_eq!(sent["thread_id"], thread.id);
+        assert_eq!(sent["initial_input"]["input_id"], "inp-resume-1");
+        assert_eq!(sent["initial_input"]["text"], "continue please");
+        assert_eq!(sent["project_root"], "/work/input");
+        // Retry with same input_id returns same accepted result without host call.
+        let (status2, _head2, resp_body2) = http_raw(
+            addr,
+            "POST",
+            &format!("/threads/{}/input", thread.id),
+            &auth,
+            Some(&body.to_string()),
+        )
+        .await;
+        assert_eq!(status2, 202);
+        let parsed2: JsonValue = serde_json::from_str(&resp_body2).unwrap();
+        assert_eq!(parsed2["run_id"], "run-resumed");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = handle.abort();
+    }
+
+    #[tokio::test]
+    async fn thread_input_resume_failure_returns_409_without_new_run() {
+        let (state, token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let host_id = "host-input-resume-fail";
+        let (calls, _last) = register_fake_resume_host(&state, host_id, false).await;
+        let (thread, _old_run, _ps) = setup_thread_with_run(&state, host_id, true, false).await;
+        let auth = vec![("authorization".to_string(), format!("Bearer {token}"))];
+        let body = json!({"input_id": "inp-fail-1", "text": "hello"});
+        let (status, _head, resp_body) = http_raw(
+            addr,
+            "POST",
+            &format!("/threads/{}/input", thread.id),
+            &auth,
+            Some(&body.to_string()),
+        )
+        .await;
+        assert_eq!(status, 409, "{resp_body}");
+        let parsed: JsonValue = serde_json::from_str(&resp_body).unwrap();
+        assert_eq!(parsed["error"], "provider_session_resume_failed");
+        assert!(
+            parsed["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("provider_session_not_found")
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let run_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(run_count, 1);
+        let _ = handle.abort();
+    }
+    async fn register_fake_orchestration_host(
+        state: &AppState,
+        host_id: &str,
+        fail_handoff: bool,
+    ) -> Arc<tokio::sync::Mutex<Vec<WsEnvelope>>> {
+        tofu_register_or_verify_host(&state.db, host_id, "tok-fake")
+            .await
+            .unwrap();
+        db::store_host_hello(
+            &state.db,
+            host_id,
+            1,
+            r#"["rpc.run.start","rpc.handoff.write","rpc.provider_sessions.resume"]"#,
+            &Utc::now().to_rfc3339(),
+        )
+        .await
+        .unwrap();
+        let received = Arc::new(tokio::sync::Mutex::new(Vec::<WsEnvelope>::new()));
+        let received_clone = received.clone();
+        let state_clone = state.clone();
+        let (tx, mut rx) = mpsc::channel(32);
+        state
+            .hosts_tx
+            .write()
+            .await
+            .register(host_id, tx, 4)
+            .unwrap();
+        tokio::spawn(async move {
+            while let Some(msg) = rx.recv().await {
+                let Message::Text(text) = msg else { continue };
+                let Ok(env) = serde_json::from_str::<WsEnvelope>(&text) else {
+                    continue;
+                };
+                received_clone.lock().await.push(env.clone());
+                if env.r#type == "run.stop" {
+                    if let Some(run_id) = env.run_id.as_deref() {
+                        let _ = db::finish_run(&state_clone.db, run_id, Utc::now(), 0).await;
+                    }
+                    continue;
+                }
+                let request_id = env
+                    .data
+                    .get("request_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if request_id.is_empty() {
+                    continue;
+                }
+                let resp_data = match env.r#type.as_str() {
+                    "rpc.handoff.write" => {
+                        if fail_handoff {
+                            json!({
+                                "request_id": request_id,
+                                "ok": false,
+                                "rpc_type": "rpc.handoff.write",
+                                "error": "handoff_write_failed"
+                            })
+                        } else {
+                            let sid = env.data["snapshot_id"].as_str().unwrap_or("hs_1");
+                            json!({
+                                "request_id": request_id,
+                                "ok": true,
+                                "rpc_type": "rpc.handoff.write",
+                                "result": {
+                                    "snapshot_id": sid,
+                                    "absolute_path": format!("/tmp/relay-handoffs/{sid}.md"),
+                                    "bytes": env.data["content"].as_str().unwrap_or("").len()
+                                }
+                            })
+                        }
+                    }
+                    "rpc.run.start" => {
+                        let thread_id = env.data["thread_id"].clone();
+                        let ps_id = env.data["provider_session_id"].clone();
+                        let run_id = if env.data.get("context_cleared").is_some() {
+                            "run-cleared"
+                        } else if env.data.get("handoff_snapshot_path").is_some() {
+                            "run-forked"
+                        } else {
+                            "run-started"
+                        };
+                        json!({
+                            "request_id": request_id,
+                            "ok": true,
+                            "rpc_type": "rpc.run.start",
+                            "result": {
+                                "run_id": run_id,
+                                "thread_id": thread_id,
+                                "provider_session_id": ps_id,
+                                "provider_session": {
+                                    "provider": "opencode",
+                                    "native_session_id": "ses_fake_orch",
+                                    "locator_kind": "provider_api",
+                                    "locator": "ses_fake_orch",
+                                    "cwd": "/work/fork"
+                                }
+                            }
+                        })
+                    }
+                    _ => continue,
+                };
+                let waiter = state_clone
+                    .pending_host_rpcs
+                    .lock()
+                    .await
+                    .remove(&request_id);
+                if let Some(tx) = waiter {
+                    let _ = tx.send(WsEnvelope::new("rpc.response", resp_data));
+                }
+            }
+        });
+        received
+    }
+
+    #[tokio::test]
+    async fn threads_clear_starts_new_provider_session_and_keeps_old_history() {
+        let (state, _token, _addr, handle) = spawn_test_server(fast_limits()).await;
+        let host_id = "host-clear";
+        let received = register_fake_orchestration_host(&state, host_id, false).await;
+        let (thread, old_run_id, old_ps_id) =
+            setup_thread_with_run(&state, host_id, true, false).await;
+        let env = WsEnvelope::new(
+            "rpc.threads.clear",
+            json!({"request_id": "req-clear-1", "thread_id": thread.id}),
+        );
+        let resp = handle_threads_clear_rpc(&state, &env).await;
+        assert_eq!(resp.data["ok"], true, "clear failed: {:?}", resp.data);
+        let result = &resp.data["result"];
+        assert_eq!(result["thread_id"], thread.id);
+        assert_eq!(result["run_id"], "run-cleared");
+        assert_eq!(result["previous_run_id"], old_run_id);
+        assert_eq!(
+            result["previous_provider_session_id"],
+            old_ps_id.clone().unwrap()
+        );
+        let new_ps = result["provider_session_id"].as_str().unwrap().to_string();
+        assert_ne!(new_ps, old_ps_id.clone().unwrap_or_default());
+        // Old Provider Session stays read-only history on the same Thread.
+        let ps_rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT id, thread_id FROM provider_sessions ORDER BY created_at")
+                .fetch_all(&state.db)
+                .await
+                .unwrap();
+        assert_eq!(ps_rows.len(), 2);
+        assert!(ps_rows.iter().all(|(_, tid)| tid == &thread.id));
+        assert!(ps_rows.iter().any(|(id, _)| id == &new_ps));
+        // Host received exactly one run.start carrying context_cleared refs and a fresh ps id.
+        let envs = received.lock().await;
+        let starts: Vec<_> = envs
+            .iter()
+            .filter(|e| e.r#type == "rpc.run.start")
+            .collect();
+        assert_eq!(starts.len(), 1);
+        let d = &starts[0].data;
+        assert_eq!(d["context_cleared"]["previous_run_id"], old_run_id);
+        assert_eq!(
+            d["context_cleared"]["previous_provider_session_id"],
+            old_ps_id.unwrap()
+        );
+        assert_eq!(d["provider_session_id"], new_ps);
+        assert!(d.get("provider_session").is_none());
+        let _ = handle.abort();
+    }
+
+    #[tokio::test]
+    async fn threads_clear_stops_active_run_before_starting_new_run() {
+        let (state, _token, _addr, handle) = spawn_test_server(fast_limits()).await;
+        let host_id = "host-clear-active";
+        let received = register_fake_orchestration_host(&state, host_id, false).await;
+        let (thread, old_run_id, _) = setup_thread_with_run(&state, host_id, true, true).await;
+        let env = WsEnvelope::new(
+            "rpc.threads.clear",
+            json!({"request_id": "req-clear-active", "thread_id": thread.id}),
+        );
+        let resp = handle_threads_clear_rpc(&state, &env).await;
+        assert_eq!(resp.data["ok"], true, "clear failed: {:?}", resp.data);
+        assert_eq!(resp.data["result"]["previous_run_id"], old_run_id);
+        let envs = received.lock().await;
+        let types: Vec<_> = envs.iter().map(|e| e.r#type.as_str()).collect();
+        let stop_pos = types
+            .iter()
+            .position(|t| *t == "run.stop")
+            .expect("run.stop sent");
+        let start_pos = types
+            .iter()
+            .position(|t| *t == "rpc.run.start")
+            .expect("rpc.run.start sent");
+        assert!(
+            stop_pos < start_pos,
+            "stop must precede new run.start: {types:?}"
+        );
+        let _ = handle.abort();
+    }
+
+    #[tokio::test]
+    async fn threads_fork_writes_snapshot_and_creates_new_thread_without_copying_events() {
+        let (state, _token, _addr, handle) = spawn_test_server(fast_limits()).await;
+        let host_id = "host-fork";
+        let received = register_fake_orchestration_host(&state, host_id, false).await;
+        let (thread, run_id, _) = setup_thread_with_run(&state, host_id, true, false).await;
+        db::insert_event(
+            &state.db,
+            &run_id,
+            Some(2),
+            Utc::now(),
+            "run.input",
+            None,
+            Some("web"),
+            Some("inp_fork_1"),
+            Some("original request"),
+            Some("original request"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let boundary: i64 = sqlx::query_scalar("SELECT MAX(id) FROM events")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        let env = WsEnvelope::new(
+            "rpc.threads.fork",
+            json!({"request_id": "req-fork-1", "thread_id": thread.id}),
+        );
+        let resp = handle_threads_fork_rpc(&state, &env).await;
+        assert_eq!(resp.data["ok"], true, "fork failed: {:?}", resp.data);
+        let result = &resp.data["result"];
+        assert_eq!(result["source_thread_id"], thread.id);
+        assert_eq!(result["run_id"], "run-forked");
+        let new_thread_id = result["thread_id"].as_str().unwrap().to_string();
+        assert_ne!(new_thread_id, thread.id);
+        assert!(
+            result["handoff_snapshot_path"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("/tmp/relay-handoffs/")
+        );
+        // New Thread timeline does not copy source events.
+        let new_msg_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM events e JOIN runs r ON r.id=e.run_id WHERE r.thread_id=?1",
+        )
+        .bind(&new_thread_id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        assert_eq!(new_msg_count, 0);
+        let envs = received.lock().await;
+        let handoff = envs
+            .iter()
+            .find(|e| e.r#type == "rpc.handoff.write")
+            .expect("handoff.write sent");
+        let content = handoff.data["content"].as_str().unwrap();
+        assert!(content.len() <= relay_protocol::limits::RELAY_LIMITS.handoff_snapshot_max_bytes);
+        assert!(content.contains(&format!("source_thread_id: {}", thread.id)));
+        assert!(content.contains(&format!("boundary_event_id: {boundary}")));
+        assert!(content.contains("original request"));
+        let start = envs
+            .iter()
+            .find(|e| e.r#type == "rpc.run.start")
+            .expect("run.start sent");
+        let snap_path = start.data["handoff_snapshot_path"].as_str().unwrap();
+        assert_eq!(snap_path, result["handoff_snapshot_path"].as_str().unwrap());
+        assert!(start.data.get("initial_input").is_none());
+        let _ = handle.abort();
+    }
+
+    #[tokio::test]
+    async fn threads_fork_handoff_write_failure_leaves_no_new_thread() {
+        let (state, _token, _addr, handle) = spawn_test_server(fast_limits()).await;
+        let host_id = "host-fork-fail";
+        let _received = register_fake_orchestration_host(&state, host_id, true).await;
+        let (thread, run_id, _) = setup_thread_with_run(&state, host_id, true, false).await;
+        db::insert_event(
+            &state.db,
+            &run_id,
+            Some(2),
+            Utc::now(),
+            "run.input",
+            None,
+            Some("web"),
+            Some("inp_fork_fail"),
+            Some("hello"),
+            Some("hello"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let env = WsEnvelope::new(
+            "rpc.threads.fork",
+            json!({"request_id": "req-fork-fail", "thread_id": thread.id}),
+        );
+        let resp = handle_threads_fork_rpc(&state, &env).await;
+        assert_eq!(resp.data["ok"], false);
+        assert_eq!(resp.data["error"], "handoff_write_failed");
+        let thread_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM threads")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(thread_count, 1);
+        let _ = handle.abort();
     }
 }

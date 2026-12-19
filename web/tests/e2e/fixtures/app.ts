@@ -162,6 +162,102 @@ export const test = base.extend<TestFixtures>({
         return project;
       };
 
+      // ---- Thread / Run / Provider Session test model ----
+      for (const run of DEFAULT_SESSIONS as any[]) {
+        if (!run.thread_id) {
+          run.thread_id = run.id === "run-001" ? "thr-001" : run.id === "run-002" ? "thr-002" : run.id === "run-003" ? "thr-003" : `thr-${run.id.replace(/^run-/, "")}`;
+        }
+        if (!run.provider_session_id) run.provider_session_id = `ps-${run.id}`;
+      }
+      const THREAD_TITLES: Record<string, string> = { "thr-001": "relay", "thr-002": "web", "thr-003": "tmp" };
+      const THREAD_MESSAGES: Record<string, any[]> = {};
+      let nextMessageId = 10000;
+      let nextThreadSeq = 100;
+      const nowIso = () => new Date().toISOString();
+      const baseName = (p: string) => p.split("/").filter(Boolean).slice(-1)[0] || p || "thread";
+      const isActiveRunStatus = (status: string) => status === "running" || status === "awaiting_approval" || status === "awaiting_input";
+      const runsForThread = (threadId: string) => (DEFAULT_SESSIONS as any[]).filter((r) => r.thread_id === threadId);
+      const sortedRunsForThread = (threadId: string) => runsForThread(threadId).slice().sort((a, b) => String(a.started_at).localeCompare(String(b.started_at)));
+      const latestRunForThread = (threadId: string) => runsForThread(threadId).find((r) => isActiveRunStatus(r.status)) ?? runsForThread(threadId)[runsForThread(threadId).length - 1] ?? null;
+      const latestChronologicalRun = (threadId: string) => {
+        const runs = sortedRunsForThread(threadId);
+        return runs[runs.length - 1] ?? null;
+      };
+      const summarizeThread = (threadId: string) => {
+        const runs = runsForThread(threadId);
+        const chronological = sortedRunsForThread(threadId);
+        const active = runs.find((r) => isActiveRunStatus(r.status)) ?? null;
+        const latest = chronological[chronological.length - 1] ?? runs[0] ?? null;
+        const current = active ?? latest;
+        const first = chronological[0] ?? current;
+        return {
+          id: threadId,
+          project_id: current?.project_id ?? null,
+          host_id: current?.host_id ?? null,
+          title: THREAD_TITLES[threadId] ?? baseName(current?.cwd ?? ""),
+          created_at: first?.started_at ?? nowIso(),
+          last_active_at: current?.last_active_at ?? current?.started_at ?? first?.started_at ?? nowIso(),
+          active_run_id: active?.id ?? null,
+          latest_run_id: latest?.id ?? null,
+          run_count: runs.length,
+          current_run: current,
+        };
+      };
+      const listThreads = () => {
+        const seen: string[] = [];
+        for (const run of DEFAULT_SESSIONS as any[]) {
+          if (!seen.includes(run.thread_id)) seen.push(run.thread_id);
+        }
+        return seen.map((tid) => summarizeThread(tid));
+      };
+      const threadDetail = (threadId: string) => ({
+        ...summarizeThread(threadId),
+        runs: sortedRunsForThread(threadId).map((r) => ({ ...r, thread_id: threadId })),
+      });
+      const baseMessagesFor = (threadId: string, runId: string) => {
+        let rows: any[] = DEFAULT_MESSAGES;
+        if (seedPerf && threadId === "thr-001") rows = PERF_MESSAGES;
+        else if (seedPaged && threadId === "thr-001") rows = PAGED_MESSAGES;
+        return rows.map((m) => ({ ...m, run_id: m.run_id ?? runId }));
+      };
+      const ensureThreadMessages = (threadId: string) => {
+        if (!THREAD_MESSAGES[threadId]) {
+          const run = latestRunForThread(threadId) ?? latestChronologicalRun(threadId);
+          THREAD_MESSAGES[threadId] = baseMessagesFor(threadId, run?.id ?? "");
+        }
+        return THREAD_MESSAGES[threadId];
+      };
+      const appendThreadMessage = (threadId: string, runId: string, kind: string, role: string, text: string, data?: unknown, seq?: number) => {
+        const msgs = ensureThreadMessages(threadId);
+        const row = { id: nextMessageId++, ts: nowIso(), role, kind, run_id: runId, seq, text, ...(data !== undefined ? { data } : {}) };
+        msgs.push(row);
+        return row;
+      };
+      const emitAppEvent = (payload: Record<string, unknown>) => {
+        const w = window as unknown as Record<string, any>;
+        for (const sock of (w.__e2eWsSockets ?? []) as any[]) {
+          try { sock.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(payload) })); } catch { /* ignore */ }
+        }
+      };
+      const providerCandidates = () => [
+        {
+          provider: "opencode", native_session_id: "ses-unbound-1", locator_kind: "provider_api", locator: "ses-unbound-1",
+          resumable: true, title: "登录修复", cwd: "/home/ab/projects/relay", updated_at: nowIso(),
+          project: projectDescriptor(DEFAULT_PROJECTS[0]), bound: false, unbound: true, thread_id: null, thread_title: null, project_id: null, archived: false,
+        },
+        {
+          provider: "opencode", native_session_id: "ses-bound-1", locator_kind: "provider_api", locator: "ses-bound-1",
+          resumable: true, title: "已绑定任务", cwd: "/home/ab/projects/web", updated_at: nowIso(),
+          project: projectDescriptor(DEFAULT_PROJECTS[1]), bound: true, unbound: false, provider_session_id: "ps-run-002", thread_id: "thr-002", thread_title: THREAD_TITLES["thr-002"], project_id: "proj-web", archived: false,
+        },
+        {
+          provider: "opencode", native_session_id: "ses-unavailable-1", locator_kind: "provider_api", locator: "ses-unavailable-1",
+          resumable: false, unavailable_reason: "not_found", title: "丢失会话", cwd: "/home/ab/projects/relay", updated_at: nowIso(),
+          project: projectDescriptor(DEFAULT_PROJECTS[0]), bound: false, unbound: true, thread_id: null, archived: false,
+        },
+      ];
+      const currentThreadIdForRun = (runId: string) => (DEFAULT_SESSIONS as any[]).find((r) => r.id === runId)?.thread_id ?? "";
+
       const originalFetch = window.fetch.bind(window);
       const originalJson = Response.prototype.json;
       Response.prototype.json = async function (this: Response, ...args: any[]) {
@@ -235,14 +331,112 @@ export const test = base.extend<TestFixtures>({
             }
             if (msg.type === "rpc.run.start") {
               const runId = "run-" + Date.now();
+              const threadId = "thr-" + Date.now();
               const hostId = msg.data?.host_id ?? "host-dev";
               const cwd = msg.data?.cwd || "/tmp/web-076-recreated";
               const project = resolveProjectForStart(hostId, msg.data?.project_id ?? "", cwd);
               project.last_active_at = new Date().toISOString();
               (window as unknown as Record<string, unknown>).__e2eLastRunStart = msg.data;
-              DEFAULT_SESSIONS.unshift({ id: runId, host_id: hostId, project_id: project.id, tool: msg.data?.tool ?? "opencode", cwd, status: "running", started_at: new Date().toISOString(), last_active_at: new Date().toISOString() });
-              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id, ok: true, result: { run_id: runId } } }) }));
-              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "run.started", ts: new Date().toISOString(), run_id: runId, host_id: hostId, data: { tool: msg.data?.tool ?? "opencode", cwd, project_id: project.id, project: projectDescriptor(project) } }) }));
+              (DEFAULT_SESSIONS as any[]).unshift({ id: runId, thread_id: threadId, provider_session_id: "ps-" + runId, host_id: hostId, project_id: project.id, tool: msg.data?.tool ?? "opencode", cwd, status: "running", started_at: new Date().toISOString(), last_active_at: new Date().toISOString() });
+              THREAD_TITLES[threadId] = baseName(cwd);
+              THREAD_MESSAGES[threadId] = [{ id: nextMessageId++, seq: 1, ts: nowIso(), role: "system", kind: "run.started", run_id: runId, text: "run started", data: { tool: msg.data?.tool ?? "opencode", thread_id: threadId } }];
+              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: new Date().toISOString(), data: { request_id: msg.data?.request_id, ok: true, result: { run_id: runId, thread_id: threadId } } }) }));
+              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "run.started", ts: new Date().toISOString(), run_id: runId, host_id: hostId, data: { tool: msg.data?.tool ?? "opencode", cwd, project_id: project.id, project: projectDescriptor(project), thread_id: threadId } }) }));
+            }
+            if (msg.type === "rpc.threads.clear") {
+              const threadId = String(msg.data?.thread_id ?? "");
+              const w = window as unknown as Record<string, any>;
+              const runs = runsForThread(threadId);
+              if (runs.length === 0) {
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: false, error: "thread_not_found" } }) }));
+              } else if (w.__e2eThreadClearFail) {
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: false, error: String(w.__e2eThreadClearFail) } }) }));
+              } else {
+                const prev = latestChronologicalRun(threadId);
+                for (const r of runs) if (isActiveRunStatus(r.status)) { r.status = "exited"; r.exit_code = 0; r.last_active_at = nowIso(); }
+                const runId = "run-cleared-" + Date.now();
+                const newRun = {
+                  id: runId, thread_id: threadId, host_id: prev?.host_id ?? "host-dev", project_id: prev?.project_id ?? "proj-relay",
+                  provider_session_id: "ps-" + runId, tool: prev?.tool ?? "opencode", cwd: prev?.cwd ?? "/tmp",
+                  status: "running", started_at: nowIso(), last_active_at: nowIso(),
+                };
+                (DEFAULT_SESSIONS as any[]).push(newRun);
+                appendThreadMessage(threadId, runId, "run.context_cleared", "system", "context cleared", { previous_run_id: prev?.id ?? null, previous_provider_session_id: prev?.provider_session_id ?? null }, 1);
+                appendThreadMessage(threadId, runId, "run.started", "system", "run started", { tool: newRun.tool, thread_id: threadId, provider_session_id: newRun.provider_session_id }, 2);
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: true, result: { thread_id: threadId, run_id: runId, provider_session_id: newRun.provider_session_id, previous_run_id: prev?.id ?? null, previous_provider_session_id: prev?.provider_session_id ?? null } } }) }));
+              }
+            }
+            if (msg.type === "rpc.threads.fork") {
+              const threadId = String(msg.data?.thread_id ?? "");
+              const w = window as unknown as Record<string, any>;
+              const runs = runsForThread(threadId);
+              if (runs.length === 0) {
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: false, error: "thread_not_found" } }) }));
+              } else if (w.__e2eThreadForkFail) {
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: false, error: String(w.__e2eThreadForkFail) } }) }));
+              } else {
+                const prev = latestChronologicalRun(threadId);
+                const newThreadId = "thr-fork-" + Date.now();
+                const newRunId = "run-fork-" + Date.now();
+                const newRun = {
+                  id: newRunId, thread_id: newThreadId, host_id: prev?.host_id ?? "host-dev", project_id: prev?.project_id ?? "proj-relay",
+                  provider_session_id: "ps-" + newRunId, tool: prev?.tool ?? "opencode", cwd: prev?.cwd ?? "/tmp",
+                  status: "running", started_at: nowIso(), last_active_at: nowIso(),
+                };
+                (DEFAULT_SESSIONS as any[]).unshift(newRun);
+                THREAD_TITLES[newThreadId] = `${THREAD_TITLES[threadId] ?? baseName(prev?.cwd ?? "")} (Fork)`;
+                THREAD_MESSAGES[newThreadId] = [{ id: nextMessageId++, seq: 1, ts: nowIso(), role: "system", kind: "run.started", run_id: newRunId, text: "run started", data: { tool: newRun.tool, thread_id: newThreadId, provider_session_id: newRun.provider_session_id } }];
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: true, result: { thread_id: newThreadId, source_thread_id: threadId, run_id: newRunId, provider_session_id: newRun.provider_session_id, handoff_snapshot_id: "hs-" + Date.now(), handoff_snapshot_path: "/tmp/relay-handoffs/snapshot.md" } } }) }));
+              }
+            }
+            if (msg.type === "rpc.provider_sessions.list" || msg.type === "rpc.provider_sessions.search") {
+              const w = window as unknown as Record<string, any>;
+              if (w.__e2eProviderListFail) {
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: false, error: String(w.__e2eProviderListFail) } }) }));
+              } else {
+                let rows = providerCandidates();
+                if (msg.type === "rpc.provider_sessions.search") {
+                  const q = String(msg.data?.query ?? "").trim().toLowerCase();
+                  rows = rows.filter((c: any) => `${c.title} ${c.native_session_id} ${c.cwd}`.toLowerCase().includes(q));
+                }
+                const limit = Number(msg.data?.limit ?? 50);
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: true, result: { provider_sessions: rows.slice(0, limit), truncated: rows.length > limit } } }) }));
+              }
+            }
+            if (msg.type === "rpc.provider_sessions.resume") {
+              const w = window as unknown as Record<string, any>;
+              const nativeId = String(msg.data?.native_session_id ?? "");
+              const candidate = providerCandidates().find((c: any) => c.native_session_id === nativeId);
+              if (w.__e2eProviderResumeFail) {
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: false, error: String(w.__e2eProviderResumeFail) } }) }));
+              } else if (!candidate) {
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: false, error: "provider_session_not_found" } }) }));
+              } else if (!candidate.resumable) {
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: false, error: candidate.unavailable_reason ?? "provider_session_unavailable" } }) }));
+              } else if (candidate.bound && candidate.thread_id) {
+                const t = summarizeThread(candidate.thread_id);
+                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: true, result: { thread_id: t.id, provider_session_id: candidate.provider_session_id ?? "ps-bound", run_id: t.active_run_id ?? t.latest_run_id, active_run_id: t.active_run_id ?? t.latest_run_id, latest_run_id: t.latest_run_id, created_thread: false, created_run: false } } }) }));
+              } else {
+                const projectId = String(msg.data?.project_id ?? "").trim();
+                if (!projectId) {
+                  this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: false, error: "project_id is required" } }) }));
+                } else {
+                  const project = DEFAULT_PROJECTS.find((p) => p.id === projectId && p.host_id === (msg.data?.host_id ?? "host-dev"));
+                  if (!project) {
+                    this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: false, error: "unknown_project" } }) }));
+                  } else if (project.archived_at) {
+                    this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: false, error: "archived_project" } }) }));
+                  } else {
+                    const threadId = "thr-resume-" + Date.now();
+                    const runId = "run-resumed-" + Date.now();
+                    const psId = "ps-resumed-" + Date.now();
+                    (DEFAULT_SESSIONS as any[]).unshift({ id: runId, thread_id: threadId, host_id: msg.data?.host_id ?? "host-dev", project_id: projectId, provider_session_id: psId, tool: "opencode", cwd: candidate.cwd, status: "running", started_at: nowIso(), last_active_at: nowIso() });
+                    THREAD_TITLES[threadId] = candidate.title ?? nativeId;
+                    THREAD_MESSAGES[threadId] = [{ id: nextMessageId++, seq: 1, ts: nowIso(), role: "system", kind: "run.started", run_id: runId, text: "run started", data: { tool: "opencode", thread_id: threadId, provider_session_id: psId } }];
+                    this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "rpc.response", ts: nowIso(), data: { request_id: msg.data?.request_id, ok: true, result: { thread_id: threadId, provider_session_id: psId, run_id: runId, active_run_id: runId, latest_run_id: runId, created_thread: true, created_run: true } } }) }));
+                  }
+                }
+              }
             }
             if (msg.type === "rpc.projects.ensure") {
               const hostId = msg.data?.host_id ?? "host-dev";
@@ -470,41 +664,72 @@ export const test = base.extend<TestFixtures>({
           const projects = DEFAULT_PROJECTS.filter((p) => includeArchived || !p.archived_at).map(normalizeProject);
           return json(projects);
         }
-        if (path.startsWith("/sessions/recent") && method === "GET") {
-          return json(DEFAULT_SESSIONS);
+        if (path.startsWith("/sessions")) {
+          return json({ error: "not_found" }, 404);
         }
-        if (path === "/sessions" && method === "GET") {
-          return json(DEFAULT_SESSIONS);
+        if ((path === "/threads" || path === "/threads/recent") && method === "GET") {
+          return json(listThreads());
         }
-        const msgMatch = path.match(/^\/sessions\/([^/]+)\/messages$/);
+        const threadDetailMatch = path.match(/^\/threads\/([^/]+)$/);
+        if (threadDetailMatch && method === "GET") {
+          const tid = decodeURIComponent(threadDetailMatch[1]);
+          if (runsForThread(tid).length === 0) return json({ error: "thread_not_found" }, 404);
+          return json(threadDetail(tid));
+        }
+        const msgMatch = path.match(/^\/threads\/([^/]+)\/messages$/);
         if (msgMatch && method === "GET") {
-          const runId = msgMatch[1];
+          const threadId = decodeURIComponent(msgMatch[1]);
+          if (runsForThread(threadId).length === 0) return json({ error: "thread_not_found" }, 404);
           const params = new URL(url, "http://localhost").searchParams;
           const limit = Number(params.get("limit") ?? 200);
           const beforeId = params.get("before_id") !== null ? Number(params.get("before_id")) : null;
-          const afterSeq = params.get("after_seq") !== null ? Number(params.get("after_seq")) : null;
-          let rows: any[] = DEFAULT_MESSAGES;
-          if (seedPerf && runId === "run-001") {
-            rows = beforeId !== null ? [] : PERF_MESSAGES;
-          } else if (seedPaged && runId === "run-001") {
-            let filtered = PAGED_MESSAGES;
-            if (beforeId !== null) filtered = filtered.filter((m) => m.id < beforeId);
-            if (afterSeq !== null) filtered = filtered.filter((m) => m.seq > afterSeq);
-            rows = filtered.slice(-Math.max(0, limit));
+          const afterId = params.get("after_id") !== null ? Number(params.get("after_id")) : null;
+          let rows: any[] = ensureThreadMessages(threadId).slice().sort((a, b) => Number(a.id) - Number(b.id));
+          if (seedPerf && threadId === "thr-001" && afterId === null) {
+            rows = beforeId !== null ? [] : rows;
+          } else {
+            if (beforeId !== null) rows = rows.filter((m) => Number(m.id) < beforeId);
+            if (afterId !== null) rows = rows.filter((m) => Number(m.id) > afterId);
+            rows = rows.slice(-Math.max(0, limit));
           }
           const w = window as unknown as Record<string, any>;
           w.__e2eMessageRequests = [...(w.__e2eMessageRequests || []), String(url)];
           w.__e2ePerf = { ...(w.__e2ePerf || {}), fetchStart: performance.now(), rows: rows.length, before_id: beforeId, limit };
           return json(rows, 200, { "X-E2E-Messages": "1" });
         }
-        const inputMatch = path.match(/^\/runs\/([^/]+)\/input$/);
-        if (inputMatch && method === "POST") {
-          const gone = (window as unknown as Record<string, unknown>).__e2eInputGone as Record<string, string> | null;
-          const reason = inputMatch[1] ? gone?.[inputMatch[1]] : undefined;
-          if (reason === "unknown_run" || reason === "stale_run") {
-            return json({ reason, run_id: inputMatch[1], status: "stale" }, 410);
+        const threadInputMatch = path.match(/^\/threads\/([^/]+)\/input$/);
+        if (threadInputMatch && method === "POST") {
+          const threadId = decodeURIComponent(threadInputMatch[1]);
+          const body = await readBody();
+          const runs = runsForThread(threadId);
+          if (runs.length === 0) return json({ error: "unknown_thread" }, 404);
+          const w = window as unknown as Record<string, any>;
+          const inputId = String(body.input_id ?? "input-" + Date.now());
+          const text = String(body.text ?? "");
+          const active = runs.find((r) => isActiveRunStatus(r.status));
+          if (active) {
+            appendThreadMessage(threadId, active.id, "run.input", "user", text, { input_id: inputId, actor: body.actor ?? "web" }, 99);
+            setTimeout(() => emitAppEvent({ type: "run.input", ts: nowIso(), run_id: active.id, data: { input_id: inputId, actor: body.actor ?? "web", text_redacted: text } }), 20);
+            return json({ thread_id: threadId, run_id: active.id, resumed: false, created_run: false }, 202);
           }
-          return new Response(null, { status: 204 });
+          if (w.__e2eThreadInputResumeFail) {
+            return json({ error: "provider_session_resume_failed", message: String(w.__e2eThreadInputResumeFail), thread_id: threadId }, 409);
+          }
+          const latest = latestChronologicalRun(threadId);
+          if (!latest || !latest.provider_session_id) {
+            return json({ error: "no_resumable_provider_session", thread_id: threadId }, 409);
+          }
+          const newRunId = "run-resume-" + Date.now();
+          const newRun = {
+            id: newRunId, thread_id: threadId, host_id: latest.host_id, project_id: latest.project_id,
+            provider_session_id: latest.provider_session_id, tool: latest.tool, cwd: latest.cwd,
+            status: "running", started_at: nowIso(), last_active_at: nowIso(),
+          };
+          (DEFAULT_SESSIONS as any[]).push(newRun);
+          appendThreadMessage(threadId, newRunId, "run.started", "system", "run started", { tool: newRun.tool, thread_id: threadId, provider_session_id: newRun.provider_session_id }, 1);
+          appendThreadMessage(threadId, newRunId, "run.input", "user", text, { input_id: inputId, actor: body.actor ?? "web" }, 2);
+          setTimeout(() => emitAppEvent({ type: "run.input", ts: nowIso(), run_id: newRunId, data: { input_id: inputId, actor: body.actor ?? "web", text_redacted: text } }), 40);
+          return json({ thread_id: threadId, run_id: newRunId, resumed: true, created_run: true }, 202);
         }
         return originalFetch(input, init);
       } as typeof fetch;

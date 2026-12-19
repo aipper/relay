@@ -155,6 +155,7 @@ function consumeRange(
         kind: m.kind,
         actor: m.actor ?? null,
         request_id: m.request_id ?? null,
+        run_id: m.run_id ?? null,
         text: cleaned,
         data: m.data,
       };
@@ -173,6 +174,7 @@ function consumeRange(
         kind: m.kind,
         actor: m.actor ?? null,
         request_id: m.request_id ?? null,
+        run_id: m.run_id ?? null,
         text: cleaned,
         data: m.data,
       };
@@ -188,6 +190,7 @@ function consumeRange(
       kind: m.kind,
       actor: m.actor ?? null,
       request_id: m.request_id ?? null,
+      run_id: m.run_id ?? null,
       text: m.text || "",
       data: m.data,
     };

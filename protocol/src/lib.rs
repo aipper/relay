@@ -7,6 +7,9 @@ pub mod limits;
 pub mod payload;
 pub mod redaction;
 pub mod scalars;
+pub mod thread_model;
+
+pub use thread_model::*;
 
 /// Current relay wire protocol version reported in `host.hello`.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -202,10 +205,10 @@ mod hello_tests {
     }
 
     #[test]
-    fn host_hello_accepts_current_version_and_16_tokens() {
+    fn host_hello_accepts_current_version_and_32_tokens() {
         let hello = HostHello {
             protocol_version: PROTOCOL_VERSION,
-            capabilities: caps(16),
+            capabilities: caps(32),
         };
         assert_eq!(hello.validate(), Ok(()));
     }
@@ -214,9 +217,15 @@ mod hello_tests {
     fn host_hello_rejects_wrong_version_too_many_or_invalid_tokens() {
         let too_many = HostHello {
             protocol_version: PROTOCOL_VERSION,
-            capabilities: caps(17),
+            capabilities: caps(33),
         };
         assert!(too_many.validate().unwrap_err().contains("too many"));
+
+        let legacy = HostHello {
+            protocol_version: PROTOCOL_VERSION,
+            capabilities: caps(16),
+        };
+        assert_eq!(legacy.validate(), Ok(()));
 
         let wrong = HostHello {
             protocol_version: PROTOCOL_VERSION + 1,

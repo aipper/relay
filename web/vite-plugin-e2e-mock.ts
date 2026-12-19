@@ -5,8 +5,8 @@
  *   GET  /health
  *   POST /auth/login
  *   GET  /hosts
- *   GET  /sessions/recent
- *   GET  /sessions/:id/messages
+ *   GET  /threads/recent
+ *   GET  /threads/:id/messages
  *   WS   /ws/app
  *   POST /__test/reset   (test control)
  *
@@ -246,14 +246,40 @@ async function handleHttp(req: Request): Promise<Response | null> {
     return jsonResponse(currentScenario.hosts ?? []);
   }
 
-  if (req.method === "GET" && path === "/sessions/recent") {
-    return jsonResponse(currentScenario.sessions ?? []);
+  if ((path === "/threads" || path === "/threads/recent") && req.method === "GET") {
+    const rows = (currentScenario.sessions ?? []).map((run: any) => {
+      const active = run.status === "running" || run.status === "awaiting_approval" || run.status === "awaiting_input";
+      return {
+        id: `thr-${run.id}`, project_id: run.project_id ?? null, host_id: run.host_id,
+        title: String(run.cwd ?? "").split("/").filter(Boolean).slice(-1)[0] || run.id,
+        created_at: run.started_at, last_active_at: run.last_active_at ?? run.started_at,
+        active_run_id: active ? run.id : null, latest_run_id: run.id, run_count: 1, current_run: run,
+      };
+    });
+    return jsonResponse(rows);
   }
-
-  // GET /sessions/:id/messages
-  const msgMatch = path.match(/^\/sessions\/([^/]+)\/messages$/);
+  if (path.startsWith("/sessions")) return jsonResponse({ error: "not_found" }, 404);
+  const threadMatch = path.match(/^\/threads\/([^/]+)$/);
+  if (req.method === "GET" && threadMatch) {
+    const tid = decodeURIComponent(threadMatch[1]);
+    const run = (currentScenario.sessions ?? []).find((r: any) => `thr-${r.id}` === tid) as any;
+    if (!run) return jsonResponse({ error: "thread_not_found" }, 404);
+    const active = run.status === "running" || run.status === "awaiting_approval" || run.status === "awaiting_input";
+    return jsonResponse({ id: tid, project_id: run.project_id ?? null, host_id: run.host_id, title: String(run.cwd ?? "").split("/").filter(Boolean).slice(-1)[0] || run.id, created_at: run.started_at, last_active_at: run.last_active_at ?? run.started_at, active_run_id: active ? run.id : null, latest_run_id: run.id, run_count: 1, current_run: run, runs: [{ ...run, thread_id: tid }] });
+  }
+  const msgMatch = path.match(/^\/threads\/([^/]+)\/messages$/);
   if (req.method === "GET" && msgMatch) {
-    return jsonResponse(currentScenario.messages ?? []);
+    const tid = decodeURIComponent(msgMatch[1]);
+    const run = (currentScenario.sessions ?? []).find((r: any) => `thr-${r.id}` === tid) as any;
+    const rows = (currentScenario.messages ?? []).map((m: any) => ({ ...m, run_id: m.run_id ?? run?.id ?? null }));
+    return jsonResponse(rows);
+  }
+  const inputMatch = path.match(/^\/threads\/([^/]+)\/input$/);
+  if (req.method === "POST" && inputMatch) {
+    const tid = decodeURIComponent(inputMatch[1]);
+    const run = (currentScenario.sessions ?? []).find((r: any) => `thr-${r.id}` === tid) as any;
+    if (!run) return jsonResponse({ error: "unknown_thread" }, 404);
+    return jsonResponse({ thread_id: tid, run_id: run.id, resumed: false, created_run: false }, 202);
   }
 
   return null; // not handled
@@ -327,7 +353,7 @@ function handleWsMessage(client: WsClient, raw: string) {
       );
       sendToClient(
         client,
-        wsMessage("run.started", { run_id: runId, host_id: "host-dev", data: { tool: "opencode" } }),
+        wsMessage("run.started", { run_id: runId, host_id: "host-dev", data: { tool: "opencode", thread_id: `thr-${runId}`, provider_session_id: `ps-${runId}` } }),
       );
     }
 
@@ -394,7 +420,8 @@ export function e2eMockPlugin(): Plugin {
           path.startsWith("/health") ||
           path.startsWith("/auth/") ||
           path.startsWith("/hosts") ||
-          path.startsWith("/sessions/") ||
+          path.startsWith("/threads") ||
+          path.startsWith("/sessions") ||
           path.startsWith("/__test/") ||
           path.startsWith("/server/");
 

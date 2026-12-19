@@ -2,6 +2,7 @@ mod config;
 mod fs_git;
 mod local_api;
 mod opencode_serve;
+mod provider_sessions;
 mod run_manager;
 mod runners;
 mod spool;
@@ -36,7 +37,7 @@ fn rpc_requires_permission(rpc_type: &str) -> bool {
     matches!(rpc_type, "rpc.fs.write" | "rpc.bash")
 }
 
-const SUPPORTED_RPC: [&str; 16] = [
+const SUPPORTED_RPC: [&str; 20] = [
     "rpc.run.start",
     "rpc.projects.ensure",
     "rpc.fs.read",
@@ -53,6 +54,10 @@ const SUPPORTED_RPC: [&str; 16] = [
     "rpc.host.capabilities",
     "rpc.host.logs.tail",
     "rpc.host.set_default_model",
+    "rpc.provider_sessions.list",
+    "rpc.provider_sessions.search",
+    "rpc.provider_sessions.resume",
+    "rpc.handoff.write",
 ];
 
 fn supported_rpc_list() -> Vec<String> {
@@ -89,6 +94,126 @@ fn bound_outbound_message(
 
 fn spool_prune_cutoff(now: chrono::DateTime<chrono::Utc>) -> String {
     (now - relay_protocol::limits::RELAY_LIMITS.spool_ttl()).to_rfc3339()
+}
+
+async fn handle_provider_sessions_resume(
+    rm: &run_manager::RunManager,
+    request_id: &str,
+    data: &serde_json::Value,
+) -> serde_json::Value {
+    let fail = |err: String| {
+        json!({
+            "request_id": request_id,
+            "ok": false,
+            "rpc_type": "rpc.provider_sessions.resume",
+            "error": err
+        })
+    };
+    let get_str = |key: &str| {
+        data.get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+    };
+    let Some(thread_id) =
+        get_str("thread_id").filter(|s| relay_protocol::scalars::is_valid_identifier(s))
+    else {
+        return fail("invalid_thread_id".to_string());
+    };
+    let Some(provider_session_id) =
+        get_str("provider_session_id").filter(|s| relay_protocol::scalars::is_valid_identifier(s))
+    else {
+        return fail("invalid_provider_session_id".to_string());
+    };
+    let Some(project_id) =
+        get_str("project_id").filter(|s| relay_protocol::scalars::is_valid_identifier(s))
+    else {
+        return fail("invalid_project_id".to_string());
+    };
+    let provider =
+        match relay_protocol::normalize_provider(data.get("provider").and_then(|v| v.as_str())) {
+            Ok(p) => p,
+            Err(_) => return fail("invalid_provider".to_string()),
+        };
+    let Some(native_session_id) =
+        get_str("native_session_id").filter(|s| relay_protocol::scalars::is_valid_identifier(s))
+    else {
+        return fail("invalid_native_session_id".to_string());
+    };
+    let locator_kind: relay_protocol::ProviderSessionLocatorKind = match data
+        .get("locator_kind")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+    {
+        Some(k) => k,
+        None => return fail("invalid_locator_kind".to_string()),
+    };
+    let Some(locator) = get_str("locator") else {
+        return fail("invalid_locator".to_string());
+    };
+    let Some(project_root) = get_str("project_root") else {
+        return fail("invalid_project_root".to_string());
+    };
+    let model = get_str("model").filter(|s| !s.trim().is_empty());
+    let initial_input = match data.get("initial_input") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => match serde_json::from_value::<relay_protocol::ThreadInitialInput>(v.clone()) {
+            Ok(input) => {
+                let as_req = relay_protocol::ThreadInputRequestData {
+                    input_id: input.input_id.clone(),
+                    actor: input.actor.clone(),
+                    text: input.text.clone(),
+                };
+                if relay_protocol::validate_thread_input(&as_req).is_err() {
+                    return fail("invalid_initial_input".to_string());
+                }
+                Some(input)
+            }
+            Err(_) => return fail("invalid_initial_input".to_string()),
+        },
+    };
+    let desc = relay_protocol::ProviderSessionDescriptor {
+        provider,
+        native_session_id,
+        locator_kind,
+        locator,
+        title: None,
+        cwd: None,
+    };
+    if let Err(field) = relay_protocol::validate_provider_session_descriptor(&desc) {
+        return fail(format!("invalid_provider_session: {field}"));
+    }
+    let outcome = rm
+        .start_run_with_options(run_manager::StartRunOptions {
+            tool: "opencode".to_string(),
+            cmd: "opencode".to_string(),
+            cwd: Some(project_root),
+            model,
+            project_id: Some(project_id),
+            thread_id: Some(thread_id),
+            provider_session_id: Some(provider_session_id),
+            provider_session: Some(desc),
+            context_cleared: None,
+            handoff_snapshot_path: None,
+            initial_input,
+        })
+        .await;
+    match outcome {
+        Ok(info) => {
+            tracing::info!(run_id = %info.run_id, "provider session resumed");
+            json!({
+                "request_id": request_id,
+                "ok": true,
+                "rpc_type": "rpc.provider_sessions.resume",
+                "result": {
+                    "run_id": info.run_id,
+                    "thread_id": info.thread_id,
+                    "provider_session_id": info.provider_session_id,
+                    "provider_session": info.provider_session,
+                }
+            })
+        }
+        Err(err) => fail(err.to_string()),
+    }
 }
 
 #[tokio::main]
@@ -866,8 +991,43 @@ async fn connect_and_run(
                                 .and_then(|v| v.as_str())
                                 .map(|s| s.trim().to_string())
                                 .filter(|s| !s.is_empty());
-                            let run_id = match rm.start_run(tool, cmd, cwd, model, project_id).await {
-                                Ok(id) => id,
+                            let ext = match run_manager::parse_run_start_extensions(&env.data) {
+                                Ok(ext) => ext,
+                                Err(err) => {
+                                    let resp = WsEnvelope::new(
+                                        "rpc.response",
+                                        json!({
+                                            "request_id": request_id,
+                                            "ok": false,
+                                            "rpc_type": "rpc.run.start",
+                                            "error": err.to_string()
+                                        }),
+                                    );
+                                    let _ = out_tx
+                                        .send(tokio_tungstenite::tungstenite::Message::Text(
+                                            serde_json::to_string(&resp)?.into(),
+                                        ))
+                                        .await;
+                                    continue;
+                                }
+                            };
+                            let started = match rm
+                                .start_run_with_options(run_manager::StartRunOptions {
+                                    tool,
+                                    cmd,
+                                    cwd,
+                                    model,
+                                    project_id,
+                                    thread_id: ext.thread_id,
+                                    provider_session_id: ext.provider_session_id,
+                                    provider_session: ext.provider_session,
+                                    context_cleared: ext.context_cleared,
+                                    handoff_snapshot_path: ext.handoff_snapshot_path,
+                                    initial_input: ext.initial_input,
+                                })
+                                .await
+                            {
+                                Ok(info) => info,
                                 Err(err) => {
                                     let resp = WsEnvelope::new(
                                         "rpc.response",
@@ -887,16 +1047,226 @@ async fn connect_and_run(
                                 }
                             };
 
+                            let mut result = json!({ "run_id": started.run_id });
+                            if let Some(obj) = result.as_object_mut() {
+                                if let Some(ts) = started.thread_id.as_deref() {
+                                    obj.insert("thread_id".to_string(), json!(ts));
+                                }
+                                if let Some(psid) = started.provider_session_id.as_deref() {
+                                    obj.insert("provider_session_id".to_string(), json!(psid));
+                                }
+                                if let Some(ps) = started.provider_session.clone() {
+                                    obj.insert("provider_session".to_string(), ps);
+                                }
+                            }
                             let mut resp = WsEnvelope::new(
                                 "rpc.response",
                                 json!({
                                     "request_id": request_id,
                                     "ok": true,
                                     "rpc_type": "rpc.run.start",
-                                    "result": { "run_id": run_id }
+                                    "result": result
                                 }),
                             );
-                            resp.run_id = resp.data.get("result").and_then(|v| v.get("run_id")).and_then(|v| v.as_str()).map(|s| s.to_string());
+                            resp.run_id = Some(started.run_id.clone());
+                            let _ = out_tx
+                                .send(tokio_tungstenite::tungstenite::Message::Text(
+                                    serde_json::to_string(&resp)?.into(),
+                                ))
+                                .await;
+                        } else if env.r#type == "rpc.provider_sessions.list"
+                            || env.r#type == "rpc.provider_sessions.search"
+                        {
+                            let request_id = env
+                                .data
+                                .get("request_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            if request_id.is_empty() {
+                                continue;
+                            }
+                            let rpc_type = env.r#type.clone();
+                            let is_search = rpc_type == "rpc.provider_sessions.search";
+                            let provider = match relay_protocol::normalize_provider(
+                                env.data.get("provider").and_then(|v| v.as_str()),
+                            ) {
+                                Ok(p) => p,
+                                Err(_) => {
+                                    let resp = WsEnvelope::new(
+                                        "rpc.response",
+                                        json!({
+                                            "request_id": request_id,
+                                            "ok": false,
+                                            "rpc_type": rpc_type,
+                                            "error": "invalid_provider"
+                                        }),
+                                    );
+                                    let _ = out_tx
+                                        .send(tokio_tungstenite::tungstenite::Message::Text(
+                                            serde_json::to_string(&resp)?.into(),
+                                        ))
+                                        .await;
+                                    continue;
+                                }
+                            };
+                            let query: Option<String> = if is_search {
+                                match env.data.get("query").and_then(|v| v.as_str()) {
+                                    Some(q)
+                                        if relay_protocol::validate_provider_query(q, true, "query")
+                                            .is_ok() =>
+                                    {
+                                        Some(q.to_string())
+                                    }
+                                    _ => {
+                                        let resp = WsEnvelope::new("rpc.response", json!({
+                                            "request_id": request_id,
+                                            "ok": false,
+                                            "rpc_type": rpc_type,
+                                            "error": "invalid_query"
+                                        }));
+                                        let _ = out_tx.send(tokio_tungstenite::tungstenite::Message::Text(serde_json::to_string(&resp)?.into())).await;
+                                        continue;
+                                    }
+                                }
+                            } else {
+                                match env.data.get("q") {
+                                    None | Some(serde_json::Value::Null) => None,
+                                    Some(serde_json::Value::String(q))
+                                        if relay_protocol::validate_provider_query(&q, false, "q").is_ok() =>
+                                    {
+                                        Some(q.clone())
+                                    }
+                                    _ => {
+                                        let resp = WsEnvelope::new("rpc.response", json!({
+                                            "request_id": request_id,
+                                            "ok": false,
+                                            "rpc_type": rpc_type,
+                                            "error": "invalid_query"
+                                        }));
+                                        let _ = out_tx.send(tokio_tungstenite::tungstenite::Message::Text(serde_json::to_string(&resp)?.into())).await;
+                                        continue;
+                                    }
+                                }
+                            };
+                            let limit = relay_protocol::clamp_provider_sessions_limit(
+                                env.data
+                                    .get("limit")
+                                    .and_then(|v| v.as_u64())
+                                    .map(|v| v as u32),
+                            ) as usize;
+                            let outcome = provider_sessions::scan_provider_sessions(
+                                &provider,
+                                query.as_deref(),
+                                limit,
+                            )
+                            .await;
+                            let (ok, data) = match outcome {
+                                Ok((candidates, truncated)) => {
+                                    tracing::info!(
+                                        rpc_type = %rpc_type,
+                                        provider = %provider,
+                                        returned = candidates.len(),
+                                        "provider session scan"
+                                    );
+                                    (
+                                        true,
+                                        json!({
+                                            "provider_sessions": candidates,
+                                            "truncated": truncated
+                                        }),
+                                    )
+                                }
+                                Err(err) => {
+                                    tracing::warn!(
+                                        rpc_type = %rpc_type,
+                                        provider = %provider,
+                                        error = %err,
+                                        "provider session scan failed"
+                                    );
+                                    (false, json!({ "error": err }))
+                                }
+                            };
+                            let mut resp_data = json!({
+                                "request_id": request_id,
+                                "ok": ok,
+                                "rpc_type": rpc_type,
+                            });
+                            if let (Some(map), Some(obj)) = (resp_data.as_object_mut(), data.as_object()) {
+                                for (k, v) in obj {
+                                    map.insert(k.clone(), v.clone());
+                                }
+                            }
+                            let resp = WsEnvelope::new("rpc.response", resp_data);
+                            let _ = out_tx
+                                .send(tokio_tungstenite::tungstenite::Message::Text(
+                                    serde_json::to_string(&resp)?.into(),
+                                ))
+                                .await;
+                        } else if env.r#type == "rpc.handoff.write" {
+                            let request_id = env
+                                .data
+                                .get("request_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            if request_id.is_empty() {
+                                continue;
+                            }
+                            let snapshot_id = env
+                                .data
+                                .get("snapshot_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let content = env
+                                .data
+                                .get("content")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let outcome = tokio::task::spawn_blocking(move || {
+                                provider_sessions::write_handoff_snapshot(&snapshot_id, &content)
+                            })
+                            .await
+                            .map_err(|_| "handoff_write_failed")
+                            .and_then(|r| r);
+                            let resp_data = match outcome {
+                                Ok(out) => {
+                                    tracing::info!(bytes = out.bytes, "handoff snapshot written");
+                                    json!({
+                                        "request_id": request_id,
+                                        "ok": true,
+                                        "rpc_type": "rpc.handoff.write",
+                                        "result": {
+                                            "snapshot_id": out.snapshot_id,
+                                            "absolute_path": out.absolute_path,
+                                            "bytes": out.bytes,
+                                        }
+                                    })
+                                }
+                                Err(err) => json!({
+                                    "request_id": request_id,
+                                    "ok": false,
+                                    "rpc_type": "rpc.handoff.write",
+                                    "error": err,
+                                }),
+                            };
+                            let resp = WsEnvelope::new("rpc.response", resp_data);
+                            let _ = out_tx
+                                .send(tokio_tungstenite::tungstenite::Message::Text(
+                                    serde_json::to_string(&resp)?.into(),
+                                ))
+                                .await;
+                        } else if env.r#type == "rpc.provider_sessions.resume" {
+                            let request_id = env
+                                .data
+                                .get("request_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            if request_id.is_empty() {
+                                continue;
+                            }
+                            let resp_data = handle_provider_sessions_resume(&rm, request_id, &env.data).await;
+                            let resp = WsEnvelope::new("rpc.response", resp_data);
                             let _ = out_tx
                                 .send(tokio_tungstenite::tungstenite::Message::Text(
                                     serde_json::to_string(&resp)?.into(),

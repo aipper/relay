@@ -405,7 +405,7 @@
   - `protocol/src/scalars.rs` 校验 `host_id` / `run_id` / `input_id` / `request_id`（`^[A-Za-z0-9_-]{1,64}$`）；`/ws/host` 非法 host_id 在认证/DB 前拒绝，任意 WS 帧含非法标识直接拒绝且不落库、不写原始值到日志。
   - 服务端主动关闭统一使用 WS close code `4401`（认证）、`4404`（host 离线）、`4408`（慢客户端/首帧/空闲超时）、`4429`（限流）并伴随独立 `host_close_reason` 稳定 token；host 全部连接断开后向 app 推 `run.host_offline`（含 `close_code=4404` 与 `host_close_reason`），web 可区分认证失效 / 主机离线 / 连接受限三态。
   - 每 app 连接使用 `mpsc::channel(256)` 有界发送队列，`try_send` 满即断开慢客户端并只记录聚合计数日志（不记 token、输入/输出内容）；app ping 超时、首帧超时、空闲超时与超大帧均有明确关闭行为。
-  - `host.hello` 必须是 `/ws/host` 首帧（2 s 内），携带 `protocol_version` 与 `capabilities[]`（≤16 项、每项 ≤64 字符）；server 校验后 additive 持久化到 `hosts.protocol_version` / `hosts.capabilities_json`，非法 hello 关闭连接且不注册在线。
+  - `host.hello` 必须是 `/ws/host` 首帧（2 s 内），携带 `protocol_version` 与 `capabilities[]`（≤32 项、每项 ≤64 字符；thread-model 由 16 上调以容纳 Provider Session/Handoff RPC）；server 校验后 additive 持久化到 `hosts.protocol_version` / `hosts.capabilities_json`，非法 hello 关闭连接且不注册在线。
   - `hosts` 增加 `token_hash_prev` + `grace_until`（两者必须同时存在或同时为空，由 DB 约束/触发器保证）；server 处理 `rpc.host.rotate_token`（不记录/不回显 token）：新 hash 为当前、旧 hash 进入 prev 槽并设置 `grace_until = now + 24 h`；旧 token 仅在 `now < grace_until` 时可通过 TOFU 校验，`now >= grace_until` 拒绝并清理过期 prev。
   - 统一 payload 预算（服务端与 hostd 出口，幂等）：`run.output.data.text` 超 64 KiB 按 UTF-8 字符边界截前缀并累计 `data.truncated_bytes`；其它结构化 `data` 序列化 ≤ 8 KiB，原始长度 ≤1 KiB 的字符串绝不缩短（保留 id/路径），超长字符串按需截断，仍超限则丢弃尾部数组元素/字段，累计写入顶层 `data.truncated_bytes`；重复执行不改变已截断 payload、不重复计数。
   - 测试：protocol limits/scalars/close/payload 单测与旧载荷 round-trip；server 迁移/宽限/hello/慢客户端队列/首帧/空闲/超大帧/限流/host offline 行为与故障注入测试；hostd hello/capabilities/预算/spool TTL；web close 映射单测；全量既有门禁保持绿。

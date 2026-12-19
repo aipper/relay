@@ -409,7 +409,7 @@
 }
 
 .run-state[data-state="ended"] {
-  color: var(--text-dim);
+  color: color-mix(in srgb, var(--text-dim) 70%, var(--text));
 }
 
 .run-state[data-state="ended"]::before {
@@ -429,7 +429,7 @@
 }
 
 .run-state[data-state="offline"] {
-  color: var(--text-dim);
+  color: color-mix(in srgb, var(--text-dim) 70%, var(--text));
 }
 
 .run-state[data-state="offline"]::before {

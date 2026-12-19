@@ -36,18 +36,38 @@ pub struct LocalState {
     pub pending_tool_permissions: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct StartRunRequest {
     pub tool: String,
     pub cmd: String,
     pub cwd: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub thread_id: Option<serde_json::Value>,
+    #[serde(default)]
+    pub provider_session_id: Option<serde_json::Value>,
+    #[serde(default)]
+    pub provider_session: Option<serde_json::Value>,
+    #[serde(default)]
+    pub context_cleared: Option<serde_json::Value>,
+    #[serde(default)]
+    pub handoff_snapshot_path: Option<serde_json::Value>,
+    #[serde(default)]
+    pub initial_input: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
 pub struct StartRunResponse {
     pub run_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_session: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -125,14 +145,35 @@ async fn start_run(
     let cmd = if req.cmd.trim().is_empty() {
         req.tool.clone()
     } else {
-        req.cmd
+        req.cmd.clone()
     };
-    let run_id = state
+    let raw =
+        serde_json::to_value(&req).map_err(|e| (StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    let ext = crate::run_manager::parse_run_start_extensions(&raw)
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    let info = state
         .rm
-        .start_run(req.tool, cmd, req.cwd, req.model, None)
+        .start_run_with_options(crate::run_manager::StartRunOptions {
+            tool: req.tool,
+            cmd,
+            cwd: req.cwd,
+            model: req.model,
+            project_id: req.project_id,
+            thread_id: ext.thread_id,
+            provider_session_id: ext.provider_session_id,
+            provider_session: ext.provider_session,
+            context_cleared: ext.context_cleared,
+            handoff_snapshot_path: ext.handoff_snapshot_path,
+            initial_input: ext.initial_input,
+        })
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, format!("{e:#}")))?;
-    Ok(Json(StartRunResponse { run_id }))
+    Ok(Json(StartRunResponse {
+        run_id: info.run_id,
+        thread_id: info.thread_id,
+        provider_session_id: info.provider_session_id,
+        provider_session: info.provider_session,
+    }))
 }
 
 async fn send_input(
@@ -1126,6 +1167,179 @@ async fn set_default_model(
     }))
 }
 
+#[derive(Deserialize)]
+pub struct ProviderSessionsListRequest {
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub q: Option<String>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Deserialize)]
+pub struct ProviderSessionsSearchRequest {
+    #[serde(default)]
+    pub provider: Option<String>,
+    pub query: String,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+async fn provider_sessions_list(
+    Json(req): Json<ProviderSessionsListRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let provider = relay_protocol::normalize_provider(req.provider.as_deref())
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid_provider".to_string()))?;
+    if let Some(q) = req.q.as_deref()
+        && relay_protocol::validate_provider_query(q, false, "q").is_err()
+    {
+        return Err((StatusCode::BAD_REQUEST, "invalid_query".to_string()));
+    }
+    let limit = relay_protocol::clamp_provider_sessions_limit(req.limit) as usize;
+    let (candidates, truncated) =
+        crate::provider_sessions::scan_provider_sessions(&provider, req.q.as_deref(), limit)
+            .await
+            .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(json!({
+        "provider_sessions": candidates,
+        "truncated": truncated
+    })))
+}
+
+async fn provider_sessions_search(
+    Json(req): Json<ProviderSessionsSearchRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let provider = relay_protocol::normalize_provider(req.provider.as_deref())
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid_provider".to_string()))?;
+    if relay_protocol::validate_provider_query(&req.query, true, "query").is_err() {
+        return Err((StatusCode::BAD_REQUEST, "invalid_query".to_string()));
+    }
+    let limit = relay_protocol::clamp_provider_sessions_limit(req.limit) as usize;
+    let (candidates, truncated) =
+        crate::provider_sessions::scan_provider_sessions(&provider, Some(&req.query), limit)
+            .await
+            .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(json!({
+        "provider_sessions": candidates,
+        "truncated": truncated
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct HandoffWriteRequest {
+    pub snapshot_id: String,
+    pub content: String,
+}
+
+async fn handoff_write(
+    Json(req): Json<HandoffWriteRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::provider_sessions::write_handoff_snapshot(&req.snapshot_id, &req.content)
+    })
+    .await
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "handoff_write_failed".to_string(),
+        )
+    })?
+    .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(json!({
+        "snapshot_id": outcome.snapshot_id,
+        "absolute_path": outcome.absolute_path,
+        "bytes": outcome.bytes
+    })))
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct ProviderSessionsResumeRequest {
+    pub thread_id: String,
+    pub provider_session_id: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+    pub native_session_id: String,
+    pub locator_kind: relay_protocol::ProviderSessionLocatorKind,
+    pub locator: String,
+    pub project_id: String,
+    pub project_root: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub initial_input: Option<relay_protocol::ThreadInitialInput>,
+}
+
+async fn provider_sessions_resume(
+    State(state): State<Arc<LocalState>>,
+    Json(req): Json<ProviderSessionsResumeRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if !relay_protocol::scalars::is_valid_identifier(&req.thread_id) {
+        return Err((StatusCode::BAD_REQUEST, "invalid_thread_id".to_string()));
+    }
+    if !relay_protocol::scalars::is_valid_identifier(&req.provider_session_id) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "invalid_provider_session_id".to_string(),
+        ));
+    }
+    if !relay_protocol::scalars::is_valid_identifier(&req.project_id) {
+        return Err((StatusCode::BAD_REQUEST, "invalid_project_id".to_string()));
+    }
+    let provider = relay_protocol::normalize_provider(req.provider.as_deref())
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid_provider".to_string()))?;
+    let desc = relay_protocol::ProviderSessionDescriptor {
+        provider,
+        native_session_id: req.native_session_id.clone(),
+        locator_kind: req.locator_kind,
+        locator: req.locator.clone(),
+        title: None,
+        cwd: None,
+    };
+    relay_protocol::validate_provider_session_descriptor(&desc).map_err(|f| {
+        (
+            StatusCode::BAD_REQUEST,
+            format!("invalid_provider_session: {f}"),
+        )
+    })?;
+    if let Some(input) = req.initial_input.as_ref() {
+        let as_req = relay_protocol::ThreadInputRequestData {
+            input_id: input.input_id.clone(),
+            actor: input.actor.clone(),
+            text: input.text.clone(),
+        };
+        if let Err(f) = relay_protocol::validate_thread_input(&as_req) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!("invalid_initial_input: {f}"),
+            ));
+        }
+    }
+    let info = state
+        .rm
+        .start_run_with_options(crate::run_manager::StartRunOptions {
+            tool: "opencode".to_string(),
+            cmd: "opencode".to_string(),
+            cwd: Some(req.project_root),
+            model: req.model.filter(|s| !s.trim().is_empty()),
+            project_id: Some(req.project_id),
+            thread_id: Some(req.thread_id),
+            provider_session_id: Some(req.provider_session_id),
+            provider_session: Some(desc),
+            context_cleared: None,
+            handoff_snapshot_path: None,
+            initial_input: req.initial_input,
+        })
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(json!({
+        "run_id": info.run_id,
+        "thread_id": info.thread_id,
+        "provider_session_id": info.provider_session_id,
+        "provider_session": info.provider_session,
+    })))
+}
+
 pub fn router(state: Arc<LocalState>) -> Router {
     Router::new()
         .route("/runs", post(start_run).get(list_runs))
@@ -1141,5 +1355,9 @@ pub fn router(state: Arc<LocalState>) -> Router {
         .route("/runs/:run_id/bash", post(bash_run))
         .route("/opencode/default_model", post(set_default_model))
         .route("/projects/ensure", post(projects_ensure))
+        .route("/provider_sessions/list", post(provider_sessions_list))
+        .route("/provider_sessions/search", post(provider_sessions_search))
+        .route("/provider_sessions/resume", post(provider_sessions_resume))
+        .route("/handoff/write", post(handoff_write))
         .with_state(state)
 }

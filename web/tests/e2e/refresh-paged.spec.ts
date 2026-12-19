@@ -26,7 +26,7 @@ test.describe("5.2 ChatFeed 窗口化与更早分页", () => {
     await page.locator(".earlier-bar .earlier-btn").click();
     await expect(page.locator(".chat-feed .chat-row")).toHaveCount(380, { timeout: 10000 });
     const requests = await page.evaluate(() => (window as unknown as Record<string, any>).__e2eMessageRequests as string[]);
-    expect(requests.some((u) => u.includes("/sessions/run-001/messages") && u.includes("before_id=181"))).toBe(true);
+    expect(requests.some((u) => u.includes("/threads/thr-001/messages") && u.includes("before_id=181"))).toBe(true);
     await expect(page.locator(".chat-feed .chat-row").first()).toContainText("较早提问 #1");
     await expect(page.locator(".earlier-bar")).toHaveCount(0);
 

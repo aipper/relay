@@ -182,7 +182,12 @@
   function menuStop(r: any) {
     if (!canStop(r)) return;
     closeMenu();
-    onStopSession(r.id);
+    onStopSession(r.current_run_id || r.latest_run_id || r.id);
+  }
+
+  function handleSelectorSelect(e: CustomEvent<string>) {
+    showSessionSelector = false;
+    onSessionSelect(e);
   }
 
   function projectMenuBusy(): boolean {
@@ -333,7 +338,7 @@
         {authenticated}
         baseUrl={apiBaseUrl}
         currentSessionId={selectedRunId}
-        on:select={onSessionSelect}
+        on:select={handleSelectorSelect}
       />
     {/if}
 
@@ -347,6 +352,7 @@
           class="sl-row"
           class:selected={selectedRunId === r.id}
           data-stale={r.status === "stale" || deadReason ? "1" : "0"}
+          data-thread-id={r.thread_id ?? r.id}
           type="button"
           on:click={() => onSelectSession(r.id)}
           on:contextmenu={(e) => openRowMenu(r, e)}

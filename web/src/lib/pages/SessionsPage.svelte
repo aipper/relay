@@ -29,6 +29,8 @@
 
   function handleBack() {
     relay.selectedRunId = "";
+    relay.selectedThreadId = "";
+    relay.selectedThreadDetail = null;
   }
 
   async function refreshAll() {
@@ -188,6 +190,17 @@
           <SessionDetail
             selectedRun={relay.selectedRun}
             selectedRunId={relay.selectedRunId}
+            selectedThreadId={relay.selectedThreadId}
+            selectedThreadTitle={relay.selectedThread?.title ?? ""}
+            hasActiveRun={relay.selectedThreadHasActiveRun}
+            resumeState={relay.selectedThreadResumeState}
+            threadInputBusy={relay.threadInputBusy}
+            threadInputError={relay.threadInputError}
+            threadClearBusy={relay.threadClearBusy}
+            threadForkBusy={relay.threadForkBusy}
+            threadActionError={relay.threadActionError}
+            onClearThread={() => relay.clearThread()}
+            onForkThread={() => relay.forkThread()}
             isMobile={relay.isMobile}
             authenticated={relay.authenticated}
             status={relay.status}
@@ -272,12 +285,6 @@
             onRecreateDeadSession={() => relay.recreateDeadSession()}
             onCloseStaleConfirm={() => (relay.staleConfirmOpen = false)}
             onConfirmStaleSend={() => relay.confirmSendDespiteStale()}
-            onContinueSession={(run) => {
-              relay.startHostId = run.host_id;
-              relay.startTool = run.tool;
-              relay.startOpencodeSessionId = run.opencode_session_id || "";
-              relay.navigate("start");
-            }}
             todos={relay.todos}
             todoText={relay.todoText}
             todoSuggestions={relay.todoSuggestions}

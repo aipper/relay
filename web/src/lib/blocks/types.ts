@@ -5,6 +5,7 @@ export type ChatMessageLike = {
   kind: string;
   actor?: string | null;
   request_id?: string | null;
+  run_id?: string | null;
   text: string;
   data?: unknown;
 };
@@ -41,6 +42,7 @@ export type MarkdownBlock = {
   kind: string;
   actor?: string | null;
   request_id?: string | null;
+  run_id?: string | null;
   text: string;
   data?: unknown;
 };

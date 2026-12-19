@@ -5,7 +5,13 @@ import {
   type SearchMatch, type OutputMatch,
   type AuthSessionResponse, type PairStartResponse, type PairCompleteResponse,
   type PushConfigResponse, type PairingRouteState, type DeepLinkTarget,
+  type ThreadSummary, type ThreadDetail, type ProviderSessionCandidate,
+  type ThreadInputResponse, type ThreadClearResult, type ThreadForkResult,
 } from "./types";
+import {
+  buildThreadProjectGroups, threadRowFromSummary, threadIdForRun, threadResumeState,
+  normalizeThreadMessage, canResumeProviderSession,
+} from "../threads";
 import {
   fetchWithTimeout, isRecord, dataString, dataBool, dataAny,
   toWsBase, isProbablyInsecureUrl, parseHostToolStatuses,
@@ -47,6 +53,23 @@ class RelayStore {
   runs = $state<RunRow[]>([]);
   hosts = $state<HostInfo[]>([]);
   selectedRunId = $state("");
+  selectedThreadId = $state("");
+  selectedThreadDetail = $state<ThreadDetail | null>(null);
+  threads = $state<ThreadSummary[]>([]);
+  threadsLoaded = $state(false);
+  threadInputBusy = $state(false);
+  threadInputError = $state("");
+  threadActionError = $state("");
+  threadClearBusy = $state(false);
+  threadForkBusy = $state(false);
+  providerSessions = $state<ProviderSessionCandidate[]>([]);
+  providerSessionsLoading = $state(false);
+  providerSessionsError = $state("");
+  providerSessionQuery = $state("");
+  providerSessionSelectedKey = $state("");
+  providerSessionProjectId = $state("");
+  providerSessionRestoreBusy = $state(false);
+  providerSessionRestoreError = $state("");
   messagesByRun = $state.raw<Record<string, ChatMessage[]>>({});
   hasOlderMessagesByRun = $state<Record<string, boolean>>({});
   loadingEarlierByRun = $state<Record<string, boolean>>({});
@@ -110,7 +133,6 @@ class RelayStore {
   startError = $state("");
   startCwdByHost = $state<Record<string, string>>({});
   startOpencodeModel = $state("");
-  startOpencodeSessionId = $state("");
   startHostToolsById = $state<Record<string, HostToolStatus[] | undefined>>({});
   startHostToolsLoadingById = $state<Record<string, boolean | undefined>>({});
   filePath = $state("README.md");
@@ -161,7 +183,20 @@ class RelayStore {
     if (next !== prev) this.#blockCaches.set(runId, next);
     return next.blocks;
   });
-  selectedRun = $derived(this.runs.find((r) => r.id === this.selectedRunId) ?? null);
+  selectedThread = $derived(this.selectedThreadDetail ?? this.threads.find((t) => t.id === this.selectedThreadId) ?? null);
+  selectedThreadRuns = $derived(this.selectedThreadDetail?.runs ?? []);
+  selectedThreadHasActiveRun = $derived(Boolean(this.selectedThread?.active_run_id));
+  selectedThreadResumeState = $derived(threadResumeState(this.selectedThread, this.selectedThreadRuns));
+  selectedProviderSession = $derived(
+    this.providerSessions.find((c) => `${c.provider}:${c.native_session_id}` === this.providerSessionSelectedKey) ?? null,
+  );
+  providerSessionResumeCheck = $derived(canResumeProviderSession(this.selectedProviderSession, this.providerSessionProjectId));
+  selectedRun = $derived(
+    this.selectedThreadRuns.find((r) => r.id === this.selectedRunId)
+    ?? this.runs.find((r) => r.id === this.selectedRunId)
+    ?? this.selectedThread?.current_run
+    ?? null,
+  );
   selectedRunReady = $derived(this.selectedRunId ? (this.runReadyByRun[this.selectedRunId] ?? true) : true);
   selectedOutput = $derived(this.selectedRunId ? this.outputByRun[this.selectedRunId] ?? "" : "");
   selectedAwaiting = $derived(this.selectedRunId ? this.awaitingByRun[this.selectedRunId] ?? null : null);
@@ -198,23 +233,23 @@ class RelayStore {
     return r?.status === "stale";
   });
 
-  filteredRuns = $derived.by(() => {
+  threadRows = $derived.by(() => {
     const q = this.sessionSearch.trim().toLowerCase();
     const projectFilter = this.selectedProjectId.trim();
-    const rows = projectFilter ? this.runs.filter((r) => (r.project_id ?? "") === projectFilter) : this.runs;
-    if (!q) return rows;
+    const rows = this.threads.map((t) => threadRowFromSummary(t));
     return rows.filter((r) => {
-      const title = this.sessionTitle(r);
-      const summary = this.cwdShort(r);
+      if (projectFilter && (r.project_id ?? "") !== projectFilter) return false;
+      if (!q) return true;
       const host = this.hostsById[r.host_id] ?? null;
       const hostText = `${r.host_id} ${this.hostDisplayName(host, r.host_id)}`;
       const project = r.project_id ? this.projectsById[r.project_id] ?? null : null;
       const projectText = project ? `${project.name} ${project.root_path} ${project.git_remote ?? ""}` : "";
-      return `${title} ${summary} ${hostText} ${projectText}`.toLowerCase().includes(q);
+      return `${r.title ?? ""} ${r.cwd ?? ""} ${hostText} ${projectText} ${r.tool ?? ""}`.toLowerCase().includes(q);
     });
   });
-  projectGroups = $derived.by(() => buildProjectGroups(
-    this.filteredRuns,
+  filteredRuns = $derived(this.threadRows);
+  projectGroups = $derived.by(() => buildThreadProjectGroups(
+    this.threadRows,
     this.projectsById,
     this.hostsById,
     (host, hostId) => this.hostDisplayName(host, hostId),
@@ -261,6 +296,7 @@ class RelayStore {
   // Phase D2 (paseo-absorb-v1): highest seen host seq per run, for reconnect gap-fill.
   // Tracked by ID (seq), never by content matching.
   #maxSeqByRun: Record<string, number> = {};
+  #maxMessageIdByKey: Record<string, number> = {};
   #backfillInFlightByRun: Record<string, boolean> = {};
   #pushRegistration: ServiceWorkerRegistration | null = null;
   #pushServerKey: Uint8Array | null = null;
@@ -309,7 +345,16 @@ class RelayStore {
   setCustomBaseUrl(url: string) { this.customBaseUrl = url; this.useCustomServer = true; }
   clearCustomBaseUrl() { this.customBaseUrl = ""; this.useCustomServer = false; }
   setCredentials(user: string, pass: string) { this.username = user; this.password = pass; }
-  navigate(v: string) { this.view = v; }
+  navigate(v: string) {
+    this.view = v;
+    if (v === "start") this.maybeLoadProviderSessions();
+  }
+
+  maybeLoadProviderSessions() {
+    if (this.view !== "start" || !this.authenticated || this.status !== "connected" || !this.startHostId.trim()) return;
+    if (this.startTool !== "opencode") return;
+    void this.loadProviderSessions();
+  }
 
   toggleSidebarSide() {
     this.sidebarSide = this.sidebarSide === "left" ? "right" : "left";
@@ -355,6 +400,7 @@ class RelayStore {
       if (this.#ws === nextWs) {
         this.status = "connected";
         this.connectionIssue = null;
+        this.maybeLoadProviderSessions();
         if (this.#wsSubscribedRunId || this.selectedRunId) {
           const runId = this.#wsSubscribedRunId || this.selectedRunId;
           this.#subscribeToRun(runId);
@@ -437,12 +483,28 @@ class RelayStore {
       }
       if (msg.run_id) {
         const last_active_at = msg.ts;
-        const opencodeSessionId = dataString(msg, "opencode_session_id");
         if (msg.type === "run.host_offline") {
           const hostId = msg.host_id ?? dataString(msg, "host_id") ?? "";
           if (hostId) this.hosts = this.hosts.map((h) => (h.id === hostId ? { ...h, online: false } : h));
           if (!runsChanged) { nextRuns = [...nextRuns]; runsChanged = true; }
           this.#runsUpdateInPlace(nextRuns, msg.run_id, (cur) => ({ ...cur, host_offline: true }));
+          const offlineThreads = this.threads.map((t) => {
+            if (t.current_run?.id === msg.run_id) {
+              return { ...t, current_run: { ...t.current_run, host_offline: true } };
+            }
+            if (hostId && t.host_id === hostId && t.active_run_id) {
+              return { ...t, current_run: t.current_run ? { ...t.current_run, host_offline: true } : t.current_run };
+            }
+            return t;
+          });
+          this.threads = offlineThreads;
+          if (this.selectedThreadDetail && (this.selectedThreadDetail.current_run?.id === msg.run_id || (hostId && this.selectedThreadDetail.host_id === hostId && this.selectedThreadDetail.active_run_id))) {
+            this.selectedThreadDetail = {
+              ...this.selectedThreadDetail,
+              current_run: this.selectedThreadDetail.current_run ? { ...this.selectedThreadDetail.current_run, host_offline: true } : this.selectedThreadDetail.current_run,
+              runs: this.selectedThreadDetail.runs.map((r) => r.id === msg.run_id ? { ...r, host_offline: true } : r),
+            };
+          }
         } else if (msg.type === "run.started") {
           const startedProjectId = dataString(msg, "project_id")?.trim() ?? "";
           const rawStartedProject = isRecord(msg.data) ? msg.data["project"] : undefined;
@@ -456,9 +518,12 @@ class RelayStore {
           const runProjectId = startedProjectId || startedProject?.id || null;
           if (runProjectId && !this.projects.some((p) => p.id === runProjectId)) void this.refreshProjects();
           if (!runsChanged) { nextRuns = [...nextRuns]; runsChanged = true; }
+          const startedData = isRecord(msg.data) ? msg.data : {};
           nextRuns.unshift({
             id: msg.run_id, host_id: msg.host_id ?? "unknown", project_id: runProjectId, tool: dataString(msg, "tool") ?? "unknown",
-            opencode_session_id: opencodeSessionId, cwd: dataString(msg, "cwd") ?? ".", status: "running",
+            thread_id: dataString(msg, "thread_id") ?? (typeof startedData["thread_id"] === "string" ? startedData["thread_id"] : null),
+            provider_session_id: dataString(msg, "provider_session_id") ?? (typeof startedData["provider_session_id"] === "string" ? startedData["provider_session_id"] : null),
+            cwd: dataString(msg, "cwd") ?? ".", status: "running",
             started_at: msg.ts, last_active_at: msg.ts,
           });
           if (!readyChanged) { nextRunReadyByRun = { ...nextRunReadyByRun }; readyChanged = true; }
@@ -488,7 +553,6 @@ class RelayStore {
           if (!awaitingChanged) { nextAwaiting = { ...nextAwaiting }; awaitingChanged = true; }
           nextAwaiting[msg.run_id] = undefined;
         }
-        if (opencodeSessionId) this.#runsUpdateInPlace(nextRuns, msg.run_id, (cur) => ({ ...cur, opencode_session_id: opencodeSessionId }));
       }
       if (this.selectedRunId && msg.run_id === this.selectedRunId && this.view === "sessions") {
         const m = this.#envToMessage(msg);
@@ -526,17 +590,21 @@ class RelayStore {
       const cur = this.#maxSeqByRun[env.run_id] ?? -1;
       if (seq > cur) this.#maxSeqByRun[env.run_id] = seq;
     }
+    const runId = typeof env.run_id === "string" ? env.run_id : null;
     if (env.type === "run.output") {
-      return { key: `${env.ts}:run.output:${env.seq ?? uid()}`, ts: env.ts, role: "assistant", kind: env.type, actor: dataString(env, "actor"), seq, text: appendTerminalChunk("", dataString(env, "text") ?? ""), data: env.data };
+      return { key: `${env.ts}:run.output:${env.seq ?? uid()}`, ts: env.ts, role: "assistant", kind: env.type, actor: dataString(env, "actor"), run_id: runId, seq, text: appendTerminalChunk("", dataString(env, "text") ?? ""), data: env.data };
     }
     if (env.type === "run.input") {
-      return { key: `${env.ts}:run.input:${dataString(env, "input_id") ?? uid()}`, ts: env.ts, role: "user", kind: env.type, actor: dataString(env, "actor"), seq, text: dataString(env, "text_redacted") ?? "", data: env.data };
+      return { key: `${env.ts}:run.input:${dataString(env, "input_id") ?? uid()}`, ts: env.ts, role: "user", kind: env.type, actor: dataString(env, "actor"), run_id: runId, seq, text: dataString(env, "text_redacted") ?? "", data: env.data };
     }
     if (env.type === "run.permission_requested") {
-      return { key: `${env.ts}:run.permission_requested:${dataString(env, "request_id") ?? uid()}`, ts: env.ts, role: "system", kind: env.type, request_id: dataString(env, "request_id"), seq, text: dataString(env, "prompt") ?? "", data: env.data };
+      return { key: `${env.ts}:run.permission_requested:${dataString(env, "request_id") ?? uid()}`, ts: env.ts, role: "system", kind: env.type, request_id: dataString(env, "request_id"), run_id: runId, seq, text: dataString(env, "prompt") ?? "", data: env.data };
+    }
+    if (env.type === "run.context_cleared") {
+      return { key: `${env.ts}:run.context_cleared:${env.seq ?? uid()}`, ts: env.ts, role: "system", kind: env.type, run_id: runId, seq, text: "context cleared", data: env.data };
     }
     if (env.type === "run.started" || env.type === "run.exited") {
-      return { key: `${env.ts}:${env.type}:${env.seq ?? uid()}`, ts: env.ts, role: "system", kind: env.type, seq, text: env.type === "run.started" ? "run started" : "run exited", data: env.data };
+      return { key: `${env.ts}:${env.type}:${env.seq ?? uid()}`, ts: env.ts, role: "system", kind: env.type, run_id: runId, seq, text: env.type === "run.started" ? "run started" : "run exited", data: env.data };
     }
     return null;
   }
@@ -863,7 +931,8 @@ class RelayStore {
     const target = this.pendingDeepLink;
     if (!target || !this.authenticated || !this.runsLoaded) return;
     this.pendingDeepLink = null;
-    if (!this.runs.some((r) => r.id === target.runId)) {
+    const knownThread = threadIdForRun(this.threads, target.runId);
+    if (!knownThread && !this.runs.some((r) => r.id === target.runId)) {
       this.selectedRunId = "";
       this.setToast("会话不存在或已结束");
       this.#clearDeepLinkHash();
@@ -942,19 +1011,60 @@ class RelayStore {
     } catch (e) { console.warn("refreshHosts failed", e); }
   }
 
-  async refreshRuns() {
+  async refreshThreads() {
     if (!this.authenticated) return;
     try {
       const base = this.apiBaseUrl.replace(/\/$/, "");
-      const r = await fetchWithTimeout(`${base}/sessions/recent?limit=${DEFAULT_SESSION_LIMIT}`, {}, 20_000);
+      const r = await fetchWithTimeout(`${base}/threads/recent?limit=${DEFAULT_SESSION_LIMIT}`, {}, 20_000);
       if (r.status === 401) { this.#expireSession(); return; }
       if (r.ok) {
-        this.runs = (await r.json()) as RunRow[];
+        const raw = (await r.json()) as unknown;
+        const list = Array.isArray(raw) ? (raw as ThreadSummary[]) : [];
+        this.threads = list;
+        this.threadsLoaded = true;
         this.runsLoaded = true;
-        if (this.selectedRunId && !this.runs.some((x) => x.id === this.selectedRunId)) this.selectedRunId = "";
-        if (this.pendingDeepLink) void this.applyPendingDeepLink();
+        const currentRuns: RunRow[] = [];
+        for (const t of list) {
+          if (t.current_run) currentRuns.push({ ...t.current_run, thread_id: t.id });
+        }
+        // Preserve runs belonging to the selected thread detail (multi-Run timeline).
+        const detailRuns = this.selectedThreadDetail?.runs ?? [];
+        const byId = new Map<string, RunRow>();
+        for (const run of detailRuns) byId.set(run.id, run);
+        for (const run of currentRuns) byId.set(run.id, { ...(byId.get(run.id) ?? {}), ...run });
+        this.runs = Array.from(byId.values());
+        if (this.selectedThreadId) {
+          const updated = list.find((t) => t.id === this.selectedThreadId);
+          if (updated) {
+            this.selectedThreadDetail = {
+              ...updated,
+              runs: this.selectedThreadDetail?.id === updated.id ? this.selectedThreadDetail.runs : [],
+            };
+          } else if (this.threadsLoaded) {
+            this.selectedThreadId = "";
+            this.selectedThreadDetail = null;
+          }
+        }
       }
-    } catch (e) { console.warn("refreshRuns failed", e); }
+    } catch (e) { console.warn("refreshThreads failed", e); }
+  }
+
+  async refreshRuns() { return this.refreshThreads(); }
+
+  async loadThreadDetail(threadId: string): Promise<ThreadDetail | null> {
+    if (!threadId || !this.authenticated) return null;
+    try {
+      const r = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/threads/${encodeURIComponent(threadId)}`, {}, 20_000);
+      if (r.status === 401) { this.#expireSession(); return null; }
+      if (!r.ok) return null;
+      const detail = (await r.json()) as ThreadDetail;
+      this.selectedThreadDetail = detail;
+      const merged = new Map<string, RunRow>();
+      for (const run of this.runs) merged.set(run.id, run);
+      for (const run of detail.runs ?? []) merged.set(run.id, { ...run, thread_id: threadId });
+      this.runs = Array.from(merged.values());
+      return detail;
+    } catch (e) { console.warn("loadThreadDetail failed", e); return null; }
   }
 
   async refreshProjects() {
@@ -1123,7 +1233,6 @@ class RelayStore {
     this.startHostId = project.host_id;
     this.startCwd = project.root_path;
     this.startProjectId = project.id;
-    this.startOpencodeSessionId = "";
     this.startError = "";
     this.view = "start";
     void this.ensureStartHostTools(project.host_id);
@@ -1131,37 +1240,42 @@ class RelayStore {
 
   clearStartProjectBinding() { this.startProjectId = ""; }
 
-  #chatMessageFromApi(m: ChatMessageApi): ChatMessage {
-    return {
-      key: String(m.id),
-      api_id: typeof m.id === "number" ? m.id : undefined,
-      ts: m.ts,
-      role: m.role === "assistant" || m.role === "user" ? m.role : "system",
-      kind: m.kind,
-      actor: m.actor,
-      request_id: m.request_id,
-      seq: typeof m.seq === "number" ? m.seq : null,
-      text: m.kind === "run.output" ? appendTerminalChunk("", m.text) : m.text,
-      data: m.data,
-    };
+  #chatMessageFromApi(m: ChatMessageApi & { run_id?: string | null }): ChatMessage {
+    const base = normalizeThreadMessage(m);
+    return { ...base, text: m.kind === "run.output" ? appendTerminalChunk("", m.text) : m.text };
+  }
+
+  #rememberMaxMessageId(key: string, id: number | undefined) {
+    if (typeof id !== "number" || !Number.isFinite(id)) return;
+    const cur = this.#maxMessageIdByKey[key] ?? 0;
+    if (id > cur) this.#maxMessageIdByKey[key] = id;
   }
 
   async loadMessages(runId: string) {
     if (!this.authenticated) return;
+    const threadId = this.selectedThreadId;
+    const targetKey = runId || this.selectedRunId;
+    if (!threadId) return;
     try {
-      const r = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/sessions/${encodeURIComponent(runId)}/messages?limit=${MESSAGE_PAGE_SIZE}`, {}, 20_000);
+      const r = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/threads/${encodeURIComponent(threadId)}/messages?limit=${MESSAGE_PAGE_SIZE}`, {}, 20_000);
       if (r.status === 401) { this.#expireSession(); return; }
       if (!r.ok) return;
-      const msgs = (await r.json()) as ChatMessageApi[];
-      const mapped = msgs.map((m) => this.#chatMessageFromApi(m));
+      const rows = (await r.json()) as Array<ChatMessageApi & { run_id?: string | null }>;
+      const key = targetKey || "";
+      const mapped = rows.map((m) => {
+        this.#rememberMaxMessageId(threadId, typeof m.id === "number" ? m.id : undefined);
+        return this.#chatMessageFromApi(m);
+      });
       for (const m of mapped) {
         if (typeof m.seq === "number") {
-          const cur = this.#maxSeqByRun[runId] ?? -1;
-          if (m.seq > cur) this.#maxSeqByRun[runId] = m.seq;
+          const runKey = m.run_id ?? key;
+          const cur = this.#maxSeqByRun[runKey] ?? -1;
+          if (m.seq > cur) this.#maxSeqByRun[runKey] = m.seq;
         }
       }
-      this.messagesByRun = { ...this.messagesByRun, [runId]: mapped };
-      this.hasOlderMessagesByRun = { ...this.hasOlderMessagesByRun, [runId]: msgs.length >= MESSAGE_PAGE_SIZE };
+      for (const m of mapped) this.#rememberMaxMessageId(threadId, m.api_id);
+      this.messagesByRun = { ...this.messagesByRun, [key]: mapped };
+      this.hasOlderMessagesByRun = { ...this.hasOlderMessagesByRun, [key]: rows.length >= MESSAGE_PAGE_SIZE };
     } catch (e) { console.warn("loadMessages failed", e); }
   }
 
@@ -1173,16 +1287,18 @@ class RelayStore {
       .filter((id): id is number => typeof id === "number" && Number.isFinite(id));
     if (apiIds.length === 0 || this.hasOlderMessagesByRun[runId] === false) return false;
     const beforeId = Math.min(...apiIds);
+    const threadId = this.selectedThreadId;
+    if (!threadId) return false;
     this.loadingEarlierByRun = { ...this.loadingEarlierByRun, [runId]: true };
     try {
       const r = await fetchWithTimeout(
-        `${this.apiBaseUrl.replace(/\/$/, "")}/sessions/${encodeURIComponent(runId)}/messages?limit=${MESSAGE_PAGE_SIZE}&before_id=${beforeId}`,
+        `${this.apiBaseUrl.replace(/\/$/, "")}/threads/${encodeURIComponent(threadId)}/messages?limit=${MESSAGE_PAGE_SIZE}&before_id=${beforeId}`,
         {},
         20_000,
       );
       if (r.status === 401) { this.#expireSession(); return false; }
       if (!r.ok) return false;
-      const rows = (await r.json()) as ChatMessageApi[];
+      const rows = (await r.json()) as Array<ChatMessageApi & { run_id?: string | null }>;
       if (!Array.isArray(rows) || rows.length === 0) {
         this.hasOlderMessagesByRun = { ...this.hasOlderMessagesByRun, [runId]: false };
         return false;
@@ -1195,6 +1311,7 @@ class RelayStore {
         this.hasOlderMessagesByRun = { ...this.hasOlderMessagesByRun, [runId]: false };
         return false;
       }
+      for (const m of fresh) this.#rememberMaxMessageId(threadId, m.api_id);
       this.messagesByRun = { ...this.messagesByRun, [runId]: [...fresh, ...current] };
       this.hasOlderMessagesByRun = { ...this.hasOlderMessagesByRun, [runId]: rows.length >= MESSAGE_PAGE_SIZE };
       return true;
@@ -1208,61 +1325,96 @@ class RelayStore {
 
   async backfillAfterReconnect(runId: string) {
     if (!runId || !this.authenticated) return;
-    if (this.#backfillInFlightByRun[runId]) return;
-    const highest = this.#maxSeqByRun[runId];
+    const threadId = this.selectedThreadId;
+    if (!threadId) return;
+    const backfillKey = `${threadId}:${runId}`;
+    if (this.#backfillInFlightByRun[backfillKey]) return;
+    const highest = this.#maxMessageIdByKey[threadId];
     if (highest === undefined) return;
-    this.#backfillInFlightByRun[runId] = true;
+    this.#backfillInFlightByRun[backfillKey] = true;
     try {
       const r = await fetchWithTimeout(
-        `${this.apiBaseUrl.replace(/\/$/, "")}/sessions/${encodeURIComponent(runId)}/messages?limit=200&after_seq=${highest}`,
+        `${this.apiBaseUrl.replace(/\/$/, "")}/threads/${encodeURIComponent(threadId)}/messages?limit=200&after_id=${highest}`,
         {}, 20_000);
       if (r.status === 401) { this.#expireSession(); return; }
       if (!r.ok) return;
-      const msgs = (await r.json()) as ChatMessageApi[];
-      if (!Array.isArray(msgs) || msgs.length === 0) return;
+      const rows = (await r.json()) as Array<ChatMessageApi & { run_id?: string | null }>;
+      if (!Array.isArray(rows) || rows.length === 0) return;
       const existing = this.messagesByRun[runId] ?? [];
-      const seenSeq = new Set<number>();
-      for (const m of existing) { if (typeof m.seq === "number") seenSeq.add(m.seq); }
+      const seenIds = new Set<string>();
+      for (const m of existing) seenIds.add(m.key);
       const fresh: ChatMessage[] = [];
-      for (const m of msgs) {
-        const seq = typeof m.seq === "number" ? m.seq : null;
-        if (seq !== null) {
-          if (seenSeq.has(seq)) continue;
-          seenSeq.add(seq);
-          const cur = this.#maxSeqByRun[runId] ?? -1;
-          if (seq > cur) this.#maxSeqByRun[runId] = seq;
-        }
-        fresh.push(this.#chatMessageFromApi(m));
+      for (const m of rows) {
+        const mapped = this.#chatMessageFromApi(m);
+        if (seenIds.has(mapped.key)) continue;
+        seenIds.add(mapped.key);
+        this.#rememberMaxMessageId(threadId, mapped.api_id);
+        fresh.push(mapped);
       }
       if (fresh.length > 0) {
         this.messagesByRun = { ...this.messagesByRun, [runId]: truncateHead([...existing, ...fresh], MAX_LOADED_MESSAGES_PER_RUN) };
         this.#hydrateAwaitingFromMessages(runId);
       }
     } catch (e) { console.warn("backfillAfterReconnect failed", e); }
-    finally { this.#backfillInFlightByRun[runId] = false; }
+    finally { this.#backfillInFlightByRun[backfillKey] = false; }
   }
 
-  async selectSession(runId: string) {
-    this.selectedRunId = runId; this.#subscribeToRun(runId);
-    this.staleConfirmOpen = false; this.pendingStaleText = "";
-    this.sessionDetailTab = "messages"; this.outputAutoScroll = true;
-    const hostId = this.runs.find((r) => r.id === runId)?.host_id ?? "";
+  async selectThread(threadId: string, preferredRunId = "") {
+    const id = threadId.trim();
+    if (!id) return;
+    this.selectedThreadId = id;
+    this.threadInputError = "";
+    this.threadActionError = "";
+    this.staleConfirmOpen = false;
+    this.pendingStaleText = "";
+    this.sessionDetailTab = "messages";
+    this.outputAutoScroll = true;
+    let detail = await this.loadThreadDetail(id);
+    if (!detail) detail = this.threads.find((t) => t.id === id) ? { ...(this.threads.find((t) => t.id === id) as ThreadSummary), runs: this.selectedThreadDetail?.id === id ? this.selectedThreadDetail.runs : [] } : null;
+    const summary = detail ?? null;
+    const activeRunId = summary?.active_run_id ?? "";
+    const latestRunId = summary?.latest_run_id ?? summary?.current_run?.id ?? "";
+    const preferred = preferredRunId && (detail?.runs ?? []).some((r) => r.id === preferredRunId) ? preferredRunId : "";
+    const runId = activeRunId || preferred || latestRunId;
+    this.selectedRunId = runId;
+    if (runId) this.#subscribeToRun(runId);
+    else this.#subscribeToRun("");
+    const hostId = summary?.host_id ?? detail?.host_id ?? this.runs.find((r) => r.id === runId)?.host_id ?? "";
     if (hostId) void this.ensureStartHostTools(hostId);
-    if (!this.messagesByRun[runId]) await this.loadMessages(runId);
-    this.#hydrateAwaitingFromMessages(runId);
-    const runRow = this.runs.find((r) => r.id === runId);
-    if (runRow && !this.awaitingByRun[runId] && (runRow.status === "awaiting_approval" || runRow.status === "awaiting_input") && runRow.pending_request_id) {
-      this.awaitingByRun = {
-        ...this.awaitingByRun,
-        [runId]: {
-          reason: runRow.pending_reason ?? undefined,
-          prompt: runRow.pending_prompt ?? undefined,
-          request_id: runRow.pending_request_id,
-          op_tool: runRow.pending_op_tool ?? undefined,
-          op_args_summary: runRow.pending_op_args_summary ?? undefined,
-        },
-      };
+    if (runId) {
+      await this.loadMessages(runId);
+      this.#hydrateAwaitingFromMessages(runId);
+      const runRow = this.runs.find((r) => r.id === runId);
+      if (runRow && !this.awaitingByRun[runId] && (runRow.status === "awaiting_approval" || runRow.status === "awaiting_input") && runRow.pending_request_id) {
+        this.awaitingByRun = {
+          ...this.awaitingByRun,
+          [runId]: {
+            reason: runRow.pending_reason ?? undefined,
+            prompt: runRow.pending_prompt ?? undefined,
+            request_id: runRow.pending_request_id,
+            op_tool: runRow.pending_op_tool ?? undefined,
+            op_args_summary: runRow.pending_op_args_summary ?? undefined,
+          },
+        };
+      }
+    } else {
+      this.messagesByRun = { ...this.messagesByRun, [runId || id]: [] };
     }
+  }
+
+  async selectSession(runOrThreadId: string) {
+    const id = (runOrThreadId ?? "").trim();
+    if (!id) return;
+    if (this.threads.some((t) => t.id === id)) return await this.selectThread(id);
+    let threadId = threadIdForRun(this.threads, id);
+    if (!threadId) {
+      await this.refreshThreads();
+      threadId = threadIdForRun(this.threads, id);
+    }
+    if (threadId) return await this.selectThread(threadId, id);
+    if (this.selectedThreadDetail?.runs.some((r) => r.id === id)) return await this.selectThread(this.selectedThreadDetail.id, id);
+    this.selectedRunId = "";
+    this.setToast("会话不存在或已结束");
   }
 
   #hydrateAwaitingFromMessages(runId: string) {
@@ -1296,10 +1448,9 @@ class RelayStore {
   runToolFor(runId: string): string { return this.runs.find((x) => x.id === runId)?.tool ?? ""; }
 
   sendChatInput(raw?: string) {
-    if (!this.selectedRunId || this.status !== "connected") return;
+    if (!this.selectedRunId || !this.selectedThreadId || this.status !== "connected") return;
     const text = (raw ?? this.chatInputText).trim();
     if (!text) return;
-    if (!this.ensureRunAliveForSend()) { this.pendingStaleText = text; return; }
     this.chatInputText = "";
     const a = this.selectedAwaiting;
     if (a) {
@@ -1315,8 +1466,91 @@ class RelayStore {
   }
 
   #sendInput(text: string) {
-    if (!this.selectedRunId) return;
-    void this.postRunInput(this.selectedRunId, text);
+    if (!this.selectedThreadId) return;
+    void this.postThreadInput(this.selectedThreadId, text);
+  }
+
+  async postThreadInput(threadId: string, text: string): Promise<boolean> {
+    if (!threadId || !this.authenticated || this.threadInputBusy) return false;
+    this.threadInputBusy = true;
+    this.threadInputError = "";
+    try {
+      const resp = await fetchWithTimeout(`${this.apiBaseUrl.replace(/\/$/, "")}/threads/${encodeURIComponent(threadId)}/input`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input_id: uid(), actor: "web", text: text.replace(/\r\n/g, "\r").replace(/\n/g, "\r") }),
+      }, 30_000);
+      if (resp.status === 401) { this.#expireSession(); return false; }
+      if (resp.status === 202) {
+        const result = (await resp.json().catch(() => ({}))) as Partial<ThreadInputResponse>;
+        if (result.resumed && result.created_run && result.run_id) {
+          await this.refreshThreads();
+          await this.selectThread(threadId, result.run_id);
+        }
+        return true;
+      }
+      const body = (await resp.json().catch(() => ({}))) as { error?: string; message?: string };
+      const err = (body.error ?? "").trim();
+      if (err === "no_resumable_provider_session") {
+        this.threadInputError = "没有可恢复的上次上下文，请开启新上下文或显式新建";
+      } else if (err === "provider_session_resume_failed") {
+        this.threadInputError = `恢复上次上下文失败：${body.message || "Provider 会话不可恢复"}`;
+      } else {
+        this.threadInputError = `发送失败：${body.message || err || `HTTP ${resp.status}`}`;
+      }
+      return false;
+    } catch {
+      this.threadInputError = "发送失败（网络错误）";
+      return false;
+    } finally {
+      this.threadInputBusy = false;
+    }
+  }
+
+  async clearThread() {
+    const threadId = this.selectedThreadId;
+    if (!threadId || this.threadClearBusy || this.status !== "connected") return;
+    this.threadClearBusy = true;
+    this.threadActionError = "";
+    this.threadInputError = "";
+    try {
+      const resp = await this.#rpcCall("rpc.threads.clear", { thread_id: threadId }, { hostLevel: true });
+      const ok = dataBool(resp, "ok");
+      if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
+      const result = dataAny(resp, "result") as ThreadClearResult | undefined;
+      const nextRun = result?.run_id ?? "";
+      await this.refreshThreads();
+      await this.selectThread(threadId, nextRun);
+      this.setToast("已开启新上下文");
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.threadActionError = `开启新上下文失败：${message}`;
+    } finally {
+      this.threadClearBusy = false;
+    }
+  }
+
+  async forkThread() {
+    const threadId = this.selectedThreadId;
+    if (!threadId || this.threadForkBusy || this.status !== "connected") return;
+    this.threadForkBusy = true;
+    this.threadActionError = "";
+    try {
+      const resp = await this.#rpcCall("rpc.threads.fork", { thread_id: threadId }, { hostLevel: true });
+      const ok = dataBool(resp, "ok");
+      if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
+      const result = dataAny(resp, "result") as ThreadForkResult | undefined;
+      const newThreadId = result?.thread_id ?? "";
+      if (!newThreadId) throw new Error("fork result missing thread_id");
+      await this.refreshThreads();
+      await this.selectThread(newThreadId, result?.run_id ?? "");
+      this.setToast("已 Fork 到新会话");
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.threadActionError = `Fork 失败：${message}`;
+    } finally {
+      this.threadForkBusy = false;
+    }
   }
 
   deadReasonText(reason: "unknown_run" | "stale_run"): string {
@@ -1385,7 +1619,6 @@ class RelayStore {
       if (run?.cwd?.trim()) this.startCwd = run.cwd.trim();
       this.startProjectId = run?.project_id?.trim() ?? "";
       if (run?.tool) this.startTool = run.tool;
-      this.startOpencodeSessionId = "";
       void this.ensureStartHostTools(this.startHostId);
       await this.startRun();
       if (runId) {
@@ -1507,6 +1740,120 @@ class RelayStore {
     }
   }
 
+  async loadProviderSessions() {
+    if (!this.authenticated || this.status !== "connected") return;
+    const hostId = this.startHostId.trim();
+    if (!hostId) return;
+    this.providerSessionsLoading = true;
+    this.providerSessionsError = "";
+    try {
+      const resp = await this.#rpcCall("rpc.provider_sessions.list", { host_id: hostId, provider: this.startTool || "opencode", limit: 50 }, { hostLevel: true });
+      const ok = dataBool(resp, "ok");
+      if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
+      const result = dataAny(resp, "result");
+      const rows = isRecord(result) && Array.isArray(result["provider_sessions"]) ? result["provider_sessions"] : [];
+      this.providerSessions = rows as ProviderSessionCandidate[];
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.providerSessionsError = message;
+      this.providerSessions = [];
+    } finally {
+      this.providerSessionsLoading = false;
+    }
+  }
+
+  async searchProviderSessions(query: string) {
+    if (!this.authenticated || this.status !== "connected") return;
+    const hostId = this.startHostId.trim();
+    const q = query.trim();
+    if (!hostId) return;
+    if (!q) return this.loadProviderSessions();
+    this.providerSessionsLoading = true;
+    this.providerSessionsError = "";
+    try {
+      const resp = await this.#rpcCall("rpc.provider_sessions.search", { host_id: hostId, provider: this.startTool || "opencode", query: q.slice(0, 200), limit: 50 }, { hostLevel: true });
+      const ok = dataBool(resp, "ok");
+      if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
+      const result = dataAny(resp, "result");
+      const rows = isRecord(result) && Array.isArray(result["provider_sessions"]) ? result["provider_sessions"] : [];
+      this.providerSessions = rows as ProviderSessionCandidate[];
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.providerSessionsError = message;
+      this.providerSessions = [];
+    } finally {
+      this.providerSessionsLoading = false;
+    }
+  }
+
+  async selectProviderSession(candidate: ProviderSessionCandidate) {
+    const key = `${candidate.provider}:${candidate.native_session_id}`;
+    this.providerSessionSelectedKey = key;
+    this.providerSessionRestoreError = "";
+    this.providerSessionProjectId = "";
+    if (candidate.bound || candidate.thread_id) return;
+    const hostId = this.startHostId.trim();
+    const rootPath = (candidate.project?.root_path ?? "").trim();
+    if (!hostId || !rootPath) return;
+    const existing = this.projects.find((p) => p.host_id === hostId && p.root_path === rootPath && !p.archived_at);
+    if (existing) {
+      this.providerSessionProjectId = existing.id;
+      return;
+    }
+    try {
+      const created = await this.ensureProject(hostId, rootPath);
+      this.providerSessionProjectId = created.id;
+    } catch (e) {
+      this.providerSessionRestoreError = `预填项目失败：${e instanceof Error ? e.message : String(e)}，请手动选择项目`;
+    }
+  }
+
+  openBoundProviderSession(threadId: string) {
+    if (!threadId) return;
+    this.providerSessionRestoreError = "";
+    this.navigate("sessions");
+    void this.selectThread(threadId);
+  }
+
+  async restoreProviderSession() {
+    const candidate = this.selectedProviderSession;
+    if (!candidate || this.providerSessionRestoreBusy) return;
+    const check = canResumeProviderSession(candidate, this.providerSessionProjectId);
+    if (!check.ok) { this.providerSessionRestoreError = check.reason; return; }
+    const hostId = this.startHostId.trim();
+    if (!hostId) { this.providerSessionRestoreError = "缺少主机"; return; }
+    this.providerSessionRestoreBusy = true;
+    this.providerSessionRestoreError = "";
+    try {
+      const data: Record<string, unknown> = {
+        host_id: hostId,
+        provider: candidate.provider || this.startTool || "opencode",
+        native_session_id: candidate.native_session_id,
+        locator_kind: candidate.locator_kind,
+        locator: candidate.locator,
+      };
+      const unbound = candidate.bound === false || candidate.unbound;
+      if (unbound) data.project_id = this.providerSessionProjectId;
+      const resp = await this.#rpcCall("rpc.provider_sessions.resume", data, { hostLevel: true });
+      const ok = dataBool(resp, "ok");
+      if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
+      const result = dataAny(resp, "result");
+      const threadId = isRecord(result) && typeof result["thread_id"] === "string" ? result["thread_id"] : "";
+      const runId = isRecord(result)
+        ? String(result["active_run_id"] ?? result["latest_run_id"] ?? result["run_id"] ?? "")
+        : "";
+      if (!threadId) throw new Error("resume result missing thread_id");
+      await this.refreshThreads();
+      this.view = "sessions";
+      await this.selectThread(threadId, runId);
+      this.setToast("已恢复 Provider 会话");
+    } catch (e) {
+      this.providerSessionRestoreError = `恢复失败：${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      this.providerSessionRestoreBusy = false;
+    }
+  }
+
   async startRun() {
     this.startError = "";
     try {
@@ -1524,17 +1871,20 @@ class RelayStore {
       const data: Record<string, unknown> = { host_id: hostId, tool, cmd: this.startCmd.trim(), cwd: cwdInput || null };
       if (project?.id) data.project_id = project.id;
       if (this.startTool === "opencode" && this.startOpencodeModel.trim()) data.model = this.startOpencodeModel.trim();
-      if (this.startTool === "opencode" && this.startOpencodeSessionId.trim()) data.opencode_session_id = this.startOpencodeSessionId.trim();
       const resp = await this.#rpcCall("rpc.run.start", data, { hostLevel: true });
       const ok = dataBool(resp, "ok");
       if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
       if (this.startCwd.trim()) this.#rememberStartCwd(this.startHostId, this.startCwd);
       this.selectedProjectId = "";
-      await Promise.all([this.refreshRuns(), this.refreshProjects()]);
+      await Promise.all([this.refreshThreads(), this.refreshProjects()]);
       this.view = "sessions";
       const result = dataAny(resp, "result");
       const newRunId = resp.run_id ?? (isRecord(result) && typeof result["run_id"] === "string" ? result["run_id"] : "");
-      await this.selectSession(newRunId);
+      const resultThreadId = isRecord(result) && typeof result["thread_id"] === "string" ? result["thread_id"] : "";
+      let threadId = resultThreadId || threadIdForRun(this.threads, newRunId);
+      if (!threadId) threadId = this.selectedThreadId;
+      if (threadId) await this.selectThread(threadId, newRunId);
+      else if (newRunId) await this.selectSession(newRunId);
       this.setToast(`已启动 ${this.startTool}`);
     } catch (e) { this.startError = e instanceof Error ? e.message : String(e); }
   }
@@ -1602,7 +1952,11 @@ class RelayStore {
 
   handleChatInputKeydown(ev: KeyboardEvent) { ev.preventDefault(); this.sendChatInput(); }
   handleOutputScroll() {}
-  async refreshSelectedSession() { await Promise.all([this.refreshHosts(), this.refreshRuns(), this.refreshProjects()]); if (this.selectedRunId) await this.loadMessages(this.selectedRunId); }
+  async refreshSelectedSession() {
+    await Promise.all([this.refreshHosts(), this.refreshThreads(), this.refreshProjects()]);
+    if (this.selectedThreadId) await this.loadThreadDetail(this.selectedThreadId);
+    if (this.selectedRunId) await this.loadMessages(this.selectedRunId);
+  }
   openInputModal(prefill = "") { this.inputModalText = prefill; this.inputModalOpen = true; }
   closeInputModal() { this.inputModalOpen = false; this.inputModalText = ""; }
   sendQuickInput(text: string) {
@@ -1671,6 +2025,8 @@ class RelayStore {
   }
 
   sessionTitle(r: any): string {
+    const title = (r.title || "").trim();
+    if (title) return title;
     const s = (r.cwd || "").trim();
     if (!s || s === "." || s === "/") return "";
     return s.split(/[\\/]+/g).filter(Boolean).slice(-1)[0] ?? "";

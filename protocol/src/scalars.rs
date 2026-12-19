@@ -53,7 +53,16 @@ pub fn validate_envelope_identifiers(env: &WsEnvelope) -> Result<(), &'static st
         return Err("run_id");
     }
     if let Some(data) = env.data.as_object() {
-        for key in ["host_id", "run_id", "input_id", "request_id"] {
+        for key in [
+            "host_id",
+            "run_id",
+            "input_id",
+            "request_id",
+            "project_id",
+            "thread_id",
+            "provider_session_id",
+            "snapshot_id",
+        ] {
             if let Some(value) = data.get(key) {
                 if value.is_null() {
                     continue;
@@ -64,9 +73,21 @@ pub fn validate_envelope_identifiers(env: &WsEnvelope) -> Result<(), &'static st
                         "host_id" => "host_id",
                         "run_id" => "run_id",
                         "input_id" => "input_id",
-                        _ => "request_id",
+                        "request_id" => "request_id",
+                        "project_id" => "project_id",
+                        "thread_id" => "thread_id",
+                        "provider_session_id" => "provider_session_id",
+                        _ => "snapshot_id",
                     });
                 }
+            }
+        }
+        if let Some(value) = data.get("through_event_id")
+            && !value.is_null()
+        {
+            let valid = value.as_i64().map(|v| v > 0).unwrap_or(false);
+            if !valid {
+                return Err("through_event_id");
             }
         }
     }
@@ -140,5 +161,55 @@ mod tests {
         let mut bad_type = ok.clone();
         bad_type.data = json!({"request_id": 42});
         assert_eq!(validate_envelope_identifiers(&bad_type), Err("request_id"));
+    }
+
+    #[test]
+    fn envelope_identifier_validation_covers_thread_model_fields() {
+        let ok = WsEnvelope {
+            r#type: "rpc.threads.fork".into(),
+            ts: chrono::Utc::now(),
+            host_id: Some("host-1".into()),
+            run_id: None,
+            seq: None,
+            data: json!({
+                "request_id": "req-1",
+                "project_id": "proj_0123",
+                "thread_id": "thr_0123",
+                "provider_session_id": "ps_0123",
+                "snapshot_id": "hs_0123",
+                "through_event_id": 42
+            }),
+        };
+        assert_eq!(validate_envelope_identifiers(&ok), Ok(()));
+
+        for (field, bad) in [
+            ("project_id", json!({"project_id": "proj/1"})),
+            ("thread_id", json!({"thread_id": "thr 1"})),
+            ("provider_session_id", json!({"provider_session_id": ""})),
+            ("snapshot_id", json!({"snapshot_id": "../escape"})),
+        ] {
+            let mut env = ok.clone();
+            env.data = bad;
+            assert_eq!(validate_envelope_identifiers(&env), Err(field));
+        }
+
+        for bad in [json!(0), json!(-1), json!(1.5), json!("2"), json!(true)] {
+            let mut env = ok.clone();
+            env.data = json!({"through_event_id": bad});
+            assert_eq!(validate_envelope_identifiers(&env), Err("through_event_id"));
+        }
+
+        let mut absent = ok.clone();
+        absent.data = json!({"request_id": "req-1"});
+        assert_eq!(validate_envelope_identifiers(&absent), Ok(()));
+
+        let mut null_optional = ok.clone();
+        null_optional.data = json!({
+            "request_id": "req-1",
+            "project_id": null,
+            "through_event_id": null,
+            "snapshot_id": null
+        });
+        assert_eq!(validate_envelope_identifiers(&null_optional), Ok(()));
     }
 }

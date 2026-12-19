@@ -8,6 +8,10 @@
   export let copyText: (text: string) => void | Promise<void>;
   export let runTool: string;
 
+  function isRecord(v: unknown): v is Record<string, unknown> {
+    return Boolean(v) && typeof v === "object";
+  }
+
   function doCopy(text: string) {
     void copyText(text);
   }
@@ -88,7 +92,26 @@
       </details>
     </div>
   {:else}
-    {#if b.kind === "run.permission_requested"}
+    {#if b.kind === "run.started"}
+      <div class="run-boundary" data-testid="run-boundary" data-run-id={b.run_id ?? ""}>
+        <span class="run-boundary-line" aria-hidden="true"></span>
+        <span class="event-badge" data-kind="system">系统</span>
+        <span class="run-boundary-label">Run 开始 · run started</span>
+        {#if b.run_id}<code>{b.run_id}</code>{/if}
+        <time class="chat-time">{formatAbsTime(b.ts)}</time>
+        <span class="run-boundary-line" aria-hidden="true"></span>
+      </div>
+    {:else if b.kind === "run.context_cleared"}
+      <div class="context-cleared" data-testid="context-cleared-boundary" role="separator">
+        <span aria-hidden="true">◇</span>
+        <span>上下文已清空</span>
+        {#if isRecord(b.data) && typeof b.data["previous_run_id"] === "string"}
+          <code>前序 Run {String(b.data["previous_run_id"])}</code>
+        {/if}
+        <time class="chat-time">{formatAbsTime(b.ts)}</time>
+        <span aria-hidden="true">◇</span>
+      </div>
+    {:else if b.kind === "run.permission_requested"}
       <div class="chat-row" data-role="system">
         <span class="event-badge" data-kind="approval">审批</span>
         <time class="chat-time">{formatAbsTime(b.ts)}</time>
@@ -489,4 +512,30 @@
       text-overflow: ellipsis;
     }
   }
+
+  .run-boundary, .context-cleared {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 14px 0 10px;
+    color: var(--text-dim);
+    font-size: 12px;
+    font-weight: 600;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .run-boundary-line { flex: 1 1 24px; height: 1px; background: var(--border); }
+  .run-boundary-label { color: var(--text-dim); }
+  .run-boundary code { font-size: 11px; color: var(--text-dim); overflow-wrap: anywhere; }
+  .context-cleared {
+    justify-content: center;
+    padding: 6px 10px;
+    border: 1px dashed var(--warning);
+    border-radius: 999px;
+    color: var(--text);
+    background: color-mix(in srgb, var(--warning) 10%, transparent);
+  }
+  .context-cleared code { font-size: 11px; color: var(--text); }
+  .context-cleared .chat-time { color: var(--text); }
+
 </style>

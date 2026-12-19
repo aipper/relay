@@ -21,6 +21,16 @@ use tokio::sync::{Mutex, RwLock, broadcast, oneshot};
 
 use crate::tool_mode_cache::{ToolModeCache, ToolRunMode};
 
+fn is_path_within_root(root: &std::path::Path, candidate: &std::path::Path) -> bool {
+    let Ok(root) = fs::canonicalize(root) else {
+        return false;
+    };
+    let Ok(candidate) = fs::canonicalize(candidate) else {
+        return false;
+    };
+    candidate.starts_with(&root)
+}
+
 fn validate_run_cwd(cwd: &str) -> anyhow::Result<()> {
     let path = std::path::Path::new(cwd);
     if !path.exists() {
@@ -1629,6 +1639,125 @@ struct RunProject {
     project_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct StartRunOptions {
+    pub tool: String,
+    pub cmd: String,
+    pub cwd: Option<String>,
+    pub model: Option<String>,
+    pub project_id: Option<String>,
+    pub thread_id: Option<String>,
+    pub provider_session_id: Option<String>,
+    pub provider_session: Option<relay_protocol::ProviderSessionDescriptor>,
+    pub context_cleared: Option<ContextClearedRefs>,
+    pub handoff_snapshot_path: Option<String>,
+    pub initial_input: Option<relay_protocol::ThreadInitialInput>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ContextClearedRefs {
+    pub previous_run_id: Option<String>,
+    pub previous_provider_session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RunStartExtensions {
+    pub thread_id: Option<String>,
+    pub provider_session_id: Option<String>,
+    pub provider_session: Option<relay_protocol::ProviderSessionDescriptor>,
+    pub context_cleared: Option<ContextClearedRefs>,
+    pub handoff_snapshot_path: Option<String>,
+    pub initial_input: Option<relay_protocol::ThreadInitialInput>,
+}
+
+fn opt_non_null<'a>(data: &'a JsonValue, key: &str) -> Option<&'a JsonValue> {
+    data.get(key)
+        .and_then(|v| if v.is_null() { None } else { Some(v) })
+}
+
+/// Parse and validate server-orchestrated host-only run.start extensions.
+pub fn parse_run_start_extensions(data: &JsonValue) -> anyhow::Result<RunStartExtensions> {
+    let mut ext = RunStartExtensions::default();
+    if let Some(v) = opt_non_null(data, "thread_id") {
+        let id = v
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("invalid_thread_id"))?;
+        anyhow::ensure!(
+            relay_protocol::scalars::is_valid_identifier(id),
+            "invalid_thread_id"
+        );
+        ext.thread_id = Some(id.to_string());
+    }
+    if let Some(v) = opt_non_null(data, "provider_session_id") {
+        let id = v
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("invalid_provider_session_id"))?;
+        anyhow::ensure!(
+            relay_protocol::scalars::is_valid_identifier(id),
+            "invalid_provider_session_id"
+        );
+        ext.provider_session_id = Some(id.to_string());
+    }
+    if let Some(v) = opt_non_null(data, "provider_session") {
+        let desc: relay_protocol::ProviderSessionDescriptor = serde_json::from_value(v.clone())
+            .map_err(|_| anyhow::anyhow!("invalid_provider_session"))?;
+        relay_protocol::validate_provider_session_descriptor(&desc)
+            .map_err(|f| anyhow::anyhow!("invalid_provider_session: {f}"))?;
+        ext.provider_session = Some(desc);
+    }
+    if let Some(v) = opt_non_null(data, "context_cleared") {
+        let obj = v
+            .as_object()
+            .ok_or_else(|| anyhow::anyhow!("invalid_context_cleared"))?;
+        let parse_opt_id = |key: &str| -> anyhow::Result<Option<String>> {
+            match obj.get(key) {
+                None | Some(JsonValue::Null) => Ok(None),
+                Some(JsonValue::String(s)) => {
+                    anyhow::ensure!(
+                        relay_protocol::scalars::is_valid_identifier(s),
+                        "invalid_context_cleared"
+                    );
+                    Ok(Some(s.clone()))
+                }
+                _ => anyhow::bail!("invalid_context_cleared"),
+            }
+        };
+        ext.context_cleared = Some(ContextClearedRefs {
+            previous_run_id: parse_opt_id("previous_run_id")?,
+            previous_provider_session_id: parse_opt_id("previous_provider_session_id")?,
+        });
+    }
+    if let Some(v) = opt_non_null(data, "handoff_snapshot_path") {
+        let path = v
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("invalid_handoff_snapshot_path"))?;
+        relay_protocol::validate_handoff_snapshot_path(path)
+            .map_err(|_| anyhow::anyhow!("invalid_handoff_snapshot_path"))?;
+        ext.handoff_snapshot_path = Some(path.to_string());
+    }
+    if let Some(v) = opt_non_null(data, "initial_input") {
+        let input: relay_protocol::ThreadInitialInput = serde_json::from_value(v.clone())
+            .map_err(|_| anyhow::anyhow!("invalid_initial_input"))?;
+        let as_req = relay_protocol::ThreadInputRequestData {
+            input_id: input.input_id.clone(),
+            actor: input.actor.clone(),
+            text: input.text.clone(),
+        };
+        relay_protocol::validate_thread_input(&as_req)
+            .map_err(|f| anyhow::anyhow!("invalid_initial_input: {f}"))?;
+        ext.initial_input = Some(input);
+    }
+    Ok(ext)
+}
+
+#[derive(Debug, Clone)]
+pub struct StartedRunInfo {
+    pub run_id: String,
+    pub thread_id: Option<String>,
+    pub provider_session_id: Option<String>,
+    pub provider_session: Option<JsonValue>,
+}
+
 impl RunProject {
     fn apply_to(&self, data: &mut JsonValue) {
         if let Some(obj) = data.as_object_mut() {
@@ -1737,8 +1866,25 @@ impl RunManager {
         model: Option<String>,
         project_id: Option<String>,
     ) -> anyhow::Result<String> {
+        let info = self
+            .start_run_with_options(StartRunOptions {
+                tool,
+                cmd,
+                cwd,
+                model,
+                project_id,
+                ..Default::default()
+            })
+            .await?;
+        Ok(info.run_id)
+    }
+
+    pub async fn start_run_with_options(
+        &self,
+        opts: StartRunOptions,
+    ) -> anyhow::Result<StartedRunInfo> {
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
-        let resolved_cwd = match cwd.as_deref() {
+        let resolved_cwd = match opts.cwd.as_deref() {
             Some(c) => c.to_string(),
             None => std::env::current_dir()
                 .ok()
@@ -1755,53 +1901,97 @@ impl RunManager {
                 .map_err(|(_, msg)| anyhow::anyhow!(msg))?;
         let project = RunProject {
             descriptor: resolved_project,
-            project_id,
+            project_id: opts.project_id.clone(),
         };
 
         anyhow::ensure!(
-            tool == "opencode",
+            opts.tool == "opencode",
             "unsupported tool `{}`; current relay build only enables opencode",
-            tool
+            opts.tool
         );
 
-        if tool == "codex" {
+        if opts.tool == "codex" {
             match codex_mode_setting() {
                 CodexModeSetting::Tui => {
                     return self
-                        .start_run_pty_with_id(run_id, tool, cmd, resolved_cwd, project)
-                        .await;
+                        .start_run_pty_with_id(run_id, opts.tool, opts.cmd, resolved_cwd, project)
+                        .await
+                        .map(|run_id| StartedRunInfo {
+                            run_id,
+                            thread_id: opts.thread_id,
+                            provider_session_id: opts.provider_session_id,
+                            provider_session: None,
+                        });
                 }
                 CodexModeSetting::Structured => {
                     let args = self.probe_codex_mcp_args(&resolved_cwd).await?;
                     return self
-                        .start_run_codex_mcp_with_id(run_id, cmd, resolved_cwd, args, project)
-                        .await;
+                        .start_run_codex_mcp_with_id(run_id, opts.cmd, resolved_cwd, args, project)
+                        .await
+                        .map(|run_id| StartedRunInfo {
+                            run_id,
+                            thread_id: opts.thread_id,
+                            provider_session_id: opts.provider_session_id,
+                            provider_session: None,
+                        });
                 }
                 CodexModeSetting::Auto => {
                     return self
-                        .start_run_codex_auto(run_id, cmd, resolved_cwd, project)
-                        .await;
+                        .start_run_codex_auto(run_id, opts.cmd, resolved_cwd, project)
+                        .await
+                        .map(|run_id| StartedRunInfo {
+                            run_id,
+                            thread_id: opts.thread_id,
+                            provider_session_id: opts.provider_session_id,
+                            provider_session: None,
+                        });
                 }
             }
         }
 
-        if tool == "opencode" {
+        if opts.tool == "opencode" {
             match opencode_mode_setting() {
                 OpencodeModeSetting::Serve => {
                     return self
-                        .start_run_opencode_serve_with_id(run_id, cmd, resolved_cwd, model, project)
+                        .start_run_opencode_serve_with_id(
+                            run_id,
+                            opts.cmd.clone(),
+                            resolved_cwd,
+                            opts.model.clone(),
+                            project,
+                            opts,
+                        )
                         .await;
                 }
                 OpencodeModeSetting::Tui => {
+                    anyhow::ensure!(
+                        opts.provider_session.is_none()
+                            && opts.context_cleared.is_none()
+                            && opts.handoff_snapshot_path.is_none()
+                            && opts.initial_input.is_none(),
+                        "provider session and handoff run start options require opencode serve mode"
+                    );
                     return self
-                        .start_run_pty_with_id(run_id, tool, cmd, resolved_cwd, project)
-                        .await;
+                        .start_run_pty_with_id(run_id, opts.tool, opts.cmd, resolved_cwd, project)
+                        .await
+                        .map(|run_id| StartedRunInfo {
+                            run_id,
+                            thread_id: opts.thread_id,
+                            provider_session_id: opts.provider_session_id,
+                            provider_session: None,
+                        });
                 }
             }
         }
 
-        self.start_run_pty_with_id(run_id, tool, cmd, resolved_cwd, project)
+        self.start_run_pty_with_id(run_id, opts.tool, opts.cmd, resolved_cwd, project)
             .await
+            .map(|run_id| StartedRunInfo {
+                run_id,
+                thread_id: opts.thread_id,
+                provider_session_id: opts.provider_session_id,
+                provider_session: None,
+            })
     }
 
     async fn start_run_pty_with_id(
@@ -2234,7 +2424,8 @@ impl RunManager {
         cwd: String,
         model: Option<String>,
         project: RunProject,
-    ) -> anyhow::Result<String> {
+        opts: StartRunOptions,
+    ) -> anyhow::Result<StartedRunInfo> {
         validate_opencode_structured_model(model.as_deref())?;
         let bin = crate::runners::resolve_tool_bin("opencode", "RELAY_OPENCODE_BIN", "opencode");
         crate::runners::validate_bin_exists(
@@ -2242,27 +2433,153 @@ impl RunManager {
             "opencode (set RELAY_OPENCODE_BIN=/path/to/opencode or install shims to record real path)",
         )?;
 
-        // Ensure the shared serve process is up (refcounted) before creating
-        // the per-run session.
+        if opts.provider_session.is_some()
+            && (opts.context_cleared.is_some() || opts.handoff_snapshot_path.is_some())
+        {
+            anyhow::bail!(
+                "conflicting_run_start_options: provider_session cannot be combined with context_cleared or handoff_snapshot_path"
+            );
+        }
+        if opts.context_cleared.is_some() && opts.handoff_snapshot_path.is_some() {
+            anyhow::bail!(
+                "conflicting_run_start_options: context_cleared cannot be combined with handoff_snapshot_path"
+            );
+        }
+        if opts.handoff_snapshot_path.is_some() && opts.initial_input.is_some() {
+            anyhow::bail!(
+                "conflicting_run_start_options: handoff_snapshot_path cannot be combined with initial_input"
+            );
+        }
+
+        // Validate handoff snapshot before any provider session or event is created.
+        let handoff_initial_prompt: Option<String> =
+            if let Some(path) = opts.handoff_snapshot_path.as_deref() {
+                let template = relay_protocol::handoff_initial_input(path)
+                    .map_err(|e| anyhow::anyhow!("invalid_handoff_snapshot_path: {e}"))?;
+                let root = crate::provider_sessions::handoff_root();
+                let path_owned = path.to_string();
+                tokio::task::spawn_blocking(move || {
+                    crate::provider_sessions::validate_snapshot_path_in(&root, &path_owned)
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("handoff validation task failed: {e}"))?
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+                Some(template)
+            } else {
+                None
+            };
+
+        // Validate an explicit Provider Session to restore before touching the
+        // provider: any failure here is a hard error (never fall back to create).
+        if let Some(desc) = opts.provider_session.as_ref() {
+            relay_protocol::validate_provider_session_descriptor(desc)
+                .map_err(|field| anyhow::anyhow!("invalid_provider_session: {field}"))?;
+            anyhow::ensure!(
+                desc.provider == "opencode",
+                "unsupported_provider: {}",
+                desc.provider
+            );
+            match desc.locator_kind {
+                relay_protocol::ProviderSessionLocatorKind::ProviderApi => {
+                    anyhow::ensure!(
+                        desc.locator == desc.native_session_id,
+                        "invalid_provider_session: locator must equal native_session_id for provider_api"
+                    );
+                }
+                relay_protocol::ProviderSessionLocatorKind::TranscriptFile => {
+                    anyhow::bail!("unsupported_locator: opencode resume requires provider_api");
+                }
+            }
+        }
+
+        // Ensure the shared serve process is up (refcounted) before validating
+        // or creating the per-run session.
         let endpoint = crate::opencode_serve::global().acquire().await?;
         let model_value = model
             .clone()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let session_id = match crate::opencode_serve::create_session(
-            &endpoint,
-            &cwd,
-            &run_id,
-            model_value.as_deref(),
-        )
-        .await
+
+        let (session_id, mut provider_session_json) = if let Some(desc) =
+            opts.provider_session.clone()
         {
-            Ok(id) => id,
-            Err(e) => {
+            // Restore exact provider session through OpenCode API.
+            let fetched =
+                match crate::opencode_serve::get_session_optional(&endpoint, &desc.locator).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        crate::opencode_serve::global().release().await;
+                        return Err(e.context("provider_session_unavailable"));
+                    }
+                };
+            let Some(session) = fetched else {
                 crate::opencode_serve::global().release().await;
-                return Err(e).context("opencode serve session.create");
+                anyhow::bail!("provider_session_not_found");
+            };
+            let recorded_cwd = session
+                .get("directory")
+                .and_then(|v| v.as_str())
+                .or_else(|| session.get("cwd").and_then(|v| v.as_str()))
+                .or(desc.cwd.as_deref());
+            if let Some(session_cwd) = recorded_cwd {
+                let root = std::path::Path::new(&project.descriptor.root_path);
+                if !is_path_within_root(root, std::path::Path::new(session_cwd)) {
+                    crate::opencode_serve::global().release().await;
+                    anyhow::bail!("provider session cwd outside project_root");
+                }
             }
+            if let Some(desc_cwd) = desc.cwd.as_deref() {
+                let root = std::path::Path::new(&project.descriptor.root_path);
+                if !is_path_within_root(root, std::path::Path::new(desc_cwd)) {
+                    crate::opencode_serve::global().release().await;
+                    anyhow::bail!("provider session cwd outside project_root");
+                }
+            }
+            let title = desc.title.clone().or_else(|| {
+                session
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+            });
+            let ps = relay_protocol::ProviderSessionDescriptor {
+                provider: "opencode".to_string(),
+                native_session_id: desc.native_session_id.clone(),
+                locator_kind: relay_protocol::ProviderSessionLocatorKind::ProviderApi,
+                locator: desc.locator.clone(),
+                title,
+                cwd: recorded_cwd.map(|s| s.to_string()),
+            };
+            let v = serde_json::to_value(&ps).context("encode provider_session")?;
+            (desc.locator.clone(), Some(v))
+        } else {
+            let session_id = match crate::opencode_serve::create_session(
+                &endpoint,
+                &cwd,
+                &run_id,
+                model_value.as_deref(),
+            )
+            .await
+            {
+                Ok(id) => id,
+                Err(e) => {
+                    crate::opencode_serve::global().release().await;
+                    return Err(e).context("opencode serve session.create");
+                }
+            };
+            let ps = relay_protocol::ProviderSessionDescriptor {
+                provider: "opencode".to_string(),
+                native_session_id: session_id.clone(),
+                locator_kind: relay_protocol::ProviderSessionLocatorKind::ProviderApi,
+                locator: session_id.clone(),
+                title: None,
+                cwd: Some(cwd.clone()),
+            };
+            let v = serde_json::to_value(&ps).context("encode provider_session")?;
+            (session_id, Some(v))
         };
+        if provider_session_json.is_none() {
+            provider_session_json = None;
+        }
 
         let run = Arc::new(Run {
             run_id: run_id.clone(),
@@ -2296,6 +2613,23 @@ impl RunManager {
             runs.insert(run_id.clone(), run.clone());
         }
 
+        if let Some(cleared) = opts.context_cleared.as_ref() {
+            let mut cleared_data = json!({
+                "previous_run_id": cleared.previous_run_id,
+                "previous_provider_session_id": cleared.previous_provider_session_id,
+            });
+            if let Some(obj) = cleared_data.as_object_mut() {
+                if !obj.contains_key("previous_run_id") {
+                    // serde_json keeps explicit nulls for Option values in json!.
+                }
+            }
+            let mut ev = WsEnvelope::new("run.context_cleared", cleared_data);
+            ev.host_id = Some(self.host_id.clone());
+            ev.run_id = Some(run_id.clone());
+            ev.seq = Some(run.next_seq());
+            let _ = self.events.send(ev);
+        }
+
         let mut started_data = json!({
             "tool": "opencode",
             "cwd": cwd,
@@ -2304,6 +2638,20 @@ impl RunManager {
             "model": model_value,
             "opencode_session_id": session_id,
         });
+        if let Some(obj) = started_data.as_object_mut() {
+            if let Some(ts) = opts.thread_id.as_deref() {
+                obj.insert("thread_id".to_string(), JsonValue::String(ts.to_string()));
+            }
+            if let Some(psid) = opts.provider_session_id.as_deref() {
+                obj.insert(
+                    "provider_session_id".to_string(),
+                    JsonValue::String(psid.to_string()),
+                );
+            }
+            if let Some(ps) = provider_session_json.clone() {
+                obj.insert("provider_session".to_string(), ps);
+            }
+        }
         project.apply_to(&mut started_data);
         let mut started = WsEnvelope::new("run.started", started_data);
         started.host_id = Some(self.host_id.clone());
@@ -2326,7 +2674,36 @@ impl RunManager {
             *slot = Some(handle.abort_handle());
         }
 
-        Ok(run_id)
+        // Deliver initial user input only after a successful restore/start.
+        let initial_delivery: Option<(String, String, String)> =
+            if let Some(template) = handoff_initial_prompt {
+                Some((
+                    "system".to_string(),
+                    format!("handoff-{}", uuid::Uuid::new_v4().simple()),
+                    template,
+                ))
+            } else if let Some(input) = opts.initial_input.as_ref() {
+                Some((
+                    input.actor.clone().unwrap_or_else(|| "web".to_string()),
+                    input.input_id.clone(),
+                    input.text.clone(),
+                ))
+            } else {
+                None
+            };
+        if let Some((actor, input_id, text)) = initial_delivery {
+            if let Err(e) = self.send_input(&run_id, &actor, &input_id, &text).await {
+                tracing::warn!(run_id = %run_id, error = %e, "initial input delivery failed");
+                return Err(e.context("initial_input_delivery_failed"));
+            }
+        }
+
+        Ok(StartedRunInfo {
+            run_id,
+            thread_id: opts.thread_id,
+            provider_session_id: opts.provider_session_id,
+            provider_session: provider_session_json,
+        })
     }
 
     async fn start_run_codex_mcp_with_id(
@@ -3594,7 +3971,8 @@ pub struct RunSummary {
 #[cfg(test)]
 mod tests {
     use super::{
-        opencode_model_choices, opencode_structured_model_choices, replace_top_level_model_value,
+        is_path_within_root, opencode_model_choices, opencode_structured_model_choices,
+        parse_run_start_extensions, replace_top_level_model_value,
         restore_opencode_config_from_backup, set_opencode_default_model,
         set_opencode_default_model_at_path, validate_opencode_structured_model, validate_run_cwd,
     };
@@ -4310,5 +4688,99 @@ mod tests {
         );
 
         fs::remove_dir_all(&temp).ok();
+    }
+    #[test]
+    fn parse_run_start_extensions_accepts_valid_host_fields() {
+        let data = json!({
+            "request_id": "req_1",
+            "tool": "opencode",
+            "cmd": "opencode",
+            "thread_id": "thr_abc",
+            "provider_session_id": "ps_abc",
+            "provider_session": {
+                "provider": "opencode",
+                "native_session_id": "ses_1",
+                "locator_kind": "provider_api",
+                "locator": "ses_1"
+            },
+            "context_cleared": {
+                "previous_run_id": "run_1",
+                "previous_provider_session_id": null
+            },
+            "initial_input": {
+                "input_id": "inp_1",
+                "actor": "web",
+                "text": "hello"
+            }
+        });
+        let ext = parse_run_start_extensions(&data).expect("valid extensions");
+        assert_eq!(ext.thread_id.as_deref(), Some("thr_abc"));
+        assert_eq!(ext.provider_session_id.as_deref(), Some("ps_abc"));
+        assert_eq!(ext.provider_session.as_ref().unwrap().locator, "ses_1");
+        let cleared = ext.context_cleared.as_ref().unwrap();
+        assert_eq!(cleared.previous_run_id.as_deref(), Some("run_1"));
+        assert!(cleared.previous_provider_session_id.is_none());
+        assert_eq!(ext.initial_input.as_ref().unwrap().input_id, "inp_1");
+    }
+
+    #[test]
+    fn parse_run_start_extensions_rejects_malformed_fields() {
+        let bad_thread = json!({ "thread_id": "bad id!" });
+        assert_eq!(
+            parse_run_start_extensions(&bad_thread)
+                .unwrap_err()
+                .to_string(),
+            "invalid_thread_id"
+        );
+        let bad_ps = json!({
+            "provider_session": {
+                "provider": "opencode",
+                "native_session_id": "ses_1",
+                "locator_kind": "provider_api",
+                "locator": "../escape"
+            }
+        });
+        assert!(
+            parse_run_start_extensions(&bad_ps)
+                .unwrap_err()
+                .to_string()
+                .starts_with("invalid_provider_session")
+        );
+        let bad_handoff = json!({ "handoff_snapshot_path": "relative/path.md" });
+        assert_eq!(
+            parse_run_start_extensions(&bad_handoff)
+                .unwrap_err()
+                .to_string(),
+            "invalid_handoff_snapshot_path"
+        );
+        let bad_input = json!({
+            "initial_input": { "input_id": "inp_1", "text": "" }
+        });
+        assert!(
+            parse_run_start_extensions(&bad_input)
+                .unwrap_err()
+                .to_string()
+                .starts_with("invalid_initial_input")
+        );
+    }
+
+    #[test]
+    fn path_within_root_requires_containment() {
+        let root = std::env::temp_dir().join(format!(
+            "relay-root-check-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let inside = root.join("sub");
+        let outside = std::env::temp_dir().join(format!(
+            "relay-outside-check-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&inside).expect("mkdir inside");
+        fs::create_dir_all(&outside).expect("mkdir outside");
+        assert!(is_path_within_root(&root, &inside));
+        assert!(is_path_within_root(&root, &root));
+        assert!(!is_path_within_root(&root, &outside));
+        fs::remove_dir_all(&root).ok();
+        fs::remove_dir_all(&outside).ok();
     }
 }

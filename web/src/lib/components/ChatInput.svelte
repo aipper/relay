@@ -11,6 +11,8 @@
     onSendChatInput = ((text: string) => {}) as (text: string) => void,
     onOpenInputModal = ((text: string) => {}) as (text: string) => void,
     isStale = false,
+    threadBusy = false,
+    endedHint = "",
   } = $props();
 
   const commands = [
@@ -92,7 +94,7 @@
   }
 
   function handleSend() {
-    if (!localText.trim()) return;
+    if (threadBusy || !localText.trim()) return;
     if (isLocalCommand(localText)) {
       handleLocalCommand(localText.trim());
       return;
@@ -235,24 +237,30 @@
       onkeydown={handleKeydown}
       oninput={handleInput}
       placeholder={
-        isStale
+        threadBusy
+          ? (endedHint.includes("恢复") ? "恢复并发送中…" : "发送中…")
+          : isStale
           ? "会话已结束：发送前会先确认，建议新建会话"
           : selectedAwaiting && (awaitingIsApproval(selectedAwaiting) || awaitingWantsYesNo(selectedAwaiting))
             ? "待确认（Proceed?）：输入 y/n 或用上方按钮"
             : "输入消息（/ 命令，# 快速 prompt，Enter 发送）"
       }
-      disabled={!selectedRunId || status !== "connected"}
+      disabled={!selectedRunId || status !== "connected" || threadBusy}
     ></textarea>
     <button
       data-testid="chat-send"
       class="send-btn"
       onclick={handleSend}
-      disabled={!selectedRunId || status !== "connected" || !localText.trim()}
+      disabled={!selectedRunId || status !== "connected" || threadBusy || !localText.trim()}
       type="button"
-      title="发送"
-      aria-label="发送"
+      title={threadBusy ? (endedHint.includes("恢复") ? "恢复并发送中…" : "发送中…") : "发送"}
+      aria-label={threadBusy ? (endedHint.includes("恢复") ? "恢复并发送中…" : "发送中…") : "发送"}
     >
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+      {#if threadBusy && endedHint.includes("恢复")}
+        <span class="send-busy-text">恢复并发送中…</span>
+      {:else}
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+      {/if}
     </button>
   </div>
 </div>
@@ -443,4 +451,8 @@
       padding: 6px 10px;
     }
   }
+
+  .send-busy-text { font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .chat-inputbar .send-btn:has(.send-busy-text) { width: auto; padding: 0 12px; }
+
 </style>

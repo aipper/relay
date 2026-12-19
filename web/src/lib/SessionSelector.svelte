@@ -5,20 +5,29 @@
   export let currentSessionId: string = "";
   export let baseUrl: string = "";
 
-  interface Session {
+  interface ThreadRow {
     id: string;
-    host_id: string;
-    tool: string;
-    opencode_session_id?: string | null;
-    cwd: string;
-    status: string;
-    started_at: string;
+    host_id?: string | null;
+    project_id?: string | null;
+    title?: string;
     last_active_at?: string | null;
+    created_at?: string;
+    run_count?: number;
+    active_run_id?: string | null;
+    current_run?: {
+      id: string;
+      host_id: string;
+      tool: string;
+      cwd: string;
+      status: string;
+      started_at: string;
+      last_active_at?: string | null;
+    } | null;
   }
 
   const dispatch = createEventDispatcher<{ select: string }>();
 
-  let sessions: Session[] = [];
+  let sessions: ThreadRow[] = [];
   let loading = false;
   let error = "";
 
@@ -34,7 +43,7 @@
     loading = true;
     error = "";
     try {
-      const resp = await fetch(`${baseUrl}/sessions?limit=50`, {
+      const resp = await fetch(`${baseUrl}/threads/recent?limit=50`, {
         credentials: "same-origin",
       });
       if (!resp.ok) {
@@ -48,7 +57,7 @@
     }
   }
 
-  function selectSession(session: Session) {
+  function selectSession(session: ThreadRow) {
     dispatch("select", session.id);
   }
 
@@ -91,10 +100,10 @@
       {#each sessions as session (session.id)}
         <li class:active={session.id === currentSessionId}>
           <button class="session-item" on:click={() => selectSession(session)} type="button">
-            <span class="session-id">{session.id}</span>
-            <span class="session-tool">{session.tool}</span>
-            <span class="session-status" data-status={session.status}>{statusLabel(session.status)}</span>
-            <span class="session-time">{formatTime(session.last_active_at ?? session.started_at)}</span>
+            <span class="session-id">{session.title || session.current_run?.cwd || session.id}</span>
+            <span class="session-tool">{session.current_run?.tool || ""}</span>
+            <span class="session-status" data-status={session.current_run?.status || "exited"}>{statusLabel(session.current_run?.status || "exited")}</span>
+            <span class="session-time">{formatTime(session.last_active_at ?? session.current_run?.started_at ?? session.created_at ?? "")}</span>
           </button>
         </li>
       {/each}

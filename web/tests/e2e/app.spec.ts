@@ -70,7 +70,7 @@ test.describe("会话详情", () => {
   });
 
   test("WebSocket 实时更新", async ({ page }) => {
-    await page.waitForResponse(/\/sessions\/run-001\/messages/, { timeout: 10000 }).catch(() => {});
+    await page.waitForResponse(/\/threads\/thr-001\/messages/, { timeout: 10000 }).catch(() => {});
     const connected = await page.evaluate(() => {
       const statusEl = document.querySelector('[class*="status"]');
       return document.body.textContent?.includes("已连接") ?? false;

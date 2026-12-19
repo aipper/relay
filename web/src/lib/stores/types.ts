@@ -30,7 +30,8 @@ export type RunRow = {
   host_id: string;
   project_id?: string | null;
   tool: string;
-  opencode_session_id?: string | null;
+  thread_id?: string | null;
+  provider_session_id?: string | null;
   cwd: string;
   status: string;
   started_at: string;
@@ -54,6 +55,7 @@ export type ChatMessage = {
   actor?: string | null;
   request_id?: string | null;
   seq?: number | null;
+  run_id?: string | null;
   text: string;
   data?: unknown;
 };
@@ -66,8 +68,72 @@ export type ChatMessageApi = {
   kind: string;
   actor?: string | null;
   request_id?: string | null;
+  run_id?: string | null;
   text: string;
   data?: unknown;
+};
+
+export type ThreadSummary = {
+  id: string;
+  project_id?: string | null;
+  host_id?: string | null;
+  title: string;
+  created_at: string;
+  last_active_at?: string | null;
+  active_run_id?: string | null;
+  latest_run_id?: string | null;
+  run_count?: number;
+  current_run?: RunRow | null;
+};
+
+export type ThreadDetail = ThreadSummary & { runs: RunRow[] };
+
+export type ProviderSessionCandidate = {
+  provider: string;
+  native_session_id: string;
+  locator_kind: "provider_api" | "transcript_file" | string;
+  locator: string;
+  resumable: boolean;
+  unavailable_reason?: string | null;
+  title?: string | null;
+  cwd?: string | null;
+  updated_at?: string | null;
+  project?: { root_path: string; name?: string | null; kind?: string | null; git_remote?: string | null; default_branch?: string | null } | null;
+  bound?: boolean;
+  unbound?: boolean;
+  provider_session_id?: string | null;
+  thread_id?: string | null;
+  thread_title?: string | null;
+  project_id?: string | null;
+  archived?: boolean;
+};
+
+
+
+export type ThreadInputResponse = {
+  thread_id: string;
+  run_id: string;
+  resumed: boolean;
+  created_run: boolean;
+  error?: string;
+  message?: string;
+};
+
+export type ThreadClearResult = {
+  thread_id: string;
+  run_id: string;
+  provider_session_id: string;
+  previous_run_id?: string | null;
+  previous_provider_session_id?: string | null;
+};
+
+export type ThreadForkResult = {
+  thread_id: string;
+  source_thread_id: string;
+  run_id: string;
+  provider_session_id: string;
+  handoff_snapshot_id: string;
+  handoff_snapshot_path: string;
 };
 
 export type HostInfo = {
