@@ -12,8 +12,8 @@
 
 ## 1. 文档先行（协议设计）
 
-- [ ] 1.1 先改 `docs/protocol.md`：`run.context` 四态联合快照（字段/必填禁止矩阵、`captured_at`、`model` 256B、`categories` 64/名称 80B、`categories_omitted`、unknown closed-set reason、事实相同去重）、`run.compaction`（trigger、可选 before/after/turns 缺失省略）、`RELAY_LIMITS` context 常量与 8 KiB 顺序、Thread Messages visible kinds、server 二次校验/坏事件消费/去重语义
-- [ ] 1.2 更新 `docs/hostd-local-api.md`：OpenCode serve usage/context 提取与 `estimate=input+cache_read+cache_creation` 口径、window 来源、report/percentage 权威值、compaction 开始/结束收口与触发映射、模型切换/clear/new_run/unsupported/extraction_failed 降级去重、UTF-8 安全截断/日志聚合、无新本地 API 端点
+- [x] 1.1 先改 `docs/protocol.md`：`run.context` 四态联合快照（字段/必填禁止矩阵、`captured_at`、`model` 256B、`categories` 64/名称 80B、`categories_omitted`、unknown closed-set reason、事实相同去重）、`run.compaction`（trigger、可选 before/after/turns 缺失省略）、`RELAY_LIMITS` context 常量与 8 KiB 顺序、Thread Messages visible kinds、server 二次校验/坏事件消费/去重语义
+- [x] 1.2 更新 `docs/hostd-local-api.md`：OpenCode serve usage/context 提取与 `estimate=input+cache_read+cache_creation` 口径、window 来源、report/percentage 权威值、compaction 开始/结束收口与触发映射、模型切换/clear/new_run/unsupported/extraction_failed 降级去重、UTF-8 安全截断/日志聚合、无新本地 API 端点
 
 ## 2. protocol 共享契约
 

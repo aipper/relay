@@ -178,6 +178,7 @@ The server applies payload budgets before persistence/broadcast; `hostd` applies
 - `run.output`: `data.text` is truncated to a UTF-8 character-boundary prefix of at most **64 KiB (65536 bytes)**. Removed byte count is added to `data.truncated_bytes` (unsigned integer).
 - Other structured `data`: the serialized JSON value must be at most **8 KiB (8192 bytes)**. String values whose original UTF-8 byte length is **≤1024 bytes are never shortened** (preserving ids/paths). Strings longer than 1024 bytes are truncated at UTF-8 character boundaries as needed; if the payload is still over 8 KiB, trailing array elements and then trailing object fields are dropped (protected strings are never shortened). Total removed bytes go to top-level `data.truncated_bytes`.
 - `data.truncated_bytes` is reserved (cumulative removed byte count; absent/0 when untouched). Running the budget on an already bounded payload returns byte-identical data and does not increment `truncated_bytes`.
+- `run.context` and `run.compaction` are validated/normalized by the shared context schema before the generic 8 KiB structured budget; see “Context reporting (`run.context` / `run.compaction`)” for the exact normalization order (model/category-name UTF-8 truncation → category tail drop with `categories_omitted` → downgrade to `unknown{reason:"extraction_failed"}` if still over budget; never emit a schema-violating context payload).
 - Browser-originated commands (`run.send_input`, approval commands, etc.) are bounded by the 1 MiB inbound frame limit; any server-persisted derivative (for example `run.permission_decided`) is passed through the structured budget before storage.
 
 ## HTTP Endpoints (MVP)
@@ -272,6 +273,91 @@ Emitted by hostd as the FIRST event (`seq=1`) of the new Run created by a clear 
 - `previous_provider_session_id`: previous Provider Session relay id (nullable when none)
 
 Fork never emits `run.context_cleared` because it creates a new Thread.
+
+### `run.context` (context state snapshot)
+
+Emitted by hostd at most once per distinct context fact for a Run. Hostd is the only estimator/reporter; server validates and persists/forwards without estimating or modifying numbers. Context belongs to the Run event stream and is queried/replayed through the normal messages APIs.
+
+Common `data` fields (all states):
+
+- `state`: `"report" | "estimate" | "percentage" | "unknown"` (required)
+- `captured_at`: RFC3339 timestamp string with timezone (required; hostd capture time, UTC recommended). The event envelope `ts` is emission time and may equal `captured_at`.
+- `model`: optional string, max **256 UTF-8 bytes**. Hostd UTF-8-safely prefix-truncates longer values before emission; server rejects values over the limit.
+
+State-specific fields (a field not listed for a state is forbidden in that state's `data`):
+
+| `state` | Required | Optional | Forbidden |
+|---|---|---|---|
+| `report` | `used_tokens` (non-negative finite integer), `window_tokens` (positive finite integer > 0) | `auto_compact_at_tokens` (non-negative finite integer), `categories` (array, ≤64 items), `categories_omitted` (non-negative integer) | `percent`, `reason` |
+| `estimate` | `used_tokens` (non-negative finite integer) | `window_tokens` (positive finite integer when present) | `percent`, `reason`, `auto_compact_at_tokens`, `categories`, `categories_omitted` |
+| `percentage` | `percent` (non-negative finite JSON number; **not clamped**, may be >100, e.g. `128` or `72.5`) | — | `used_tokens`, `window_tokens`, `auto_compact_at_tokens`, `categories`, `categories_omitted`, `reason` |
+| `unknown` | `reason` (closed set below) | — | `used_tokens`, `window_tokens`, `auto_compact_at_tokens`, `categories`, `categories_omitted`, `percent` |
+
+`categories[]` element shape:
+
+```json
+{ "name": "system", "tokens": 1200, "deferred": false }
+```
+
+- `name`: required non-empty string, max **80 UTF-8 bytes** (hostd UTF-8-safely prefix-truncates longer values; server rejects over-limit).
+- `tokens`: required non-negative finite integer.
+- `deferred`: optional boolean (omitted means `false`).
+- `categories` is ordered provider order; over-limit/tail trimming preserves order and never reorders. Hostd drops only the tail and records the total number dropped in `categories_omitted` (optional integer, absent or `0` means none omitted; canonical dedupe treats absent and `0` as equal). Name truncation does not increment `categories_omitted`.
+- Structured payload budget still applies (8 KiB). Normalization order is fixed: (1) truncate `model`/category names at UTF-8 boundaries; (2) if more than 64 categories, keep the first 64 and add the dropped count to `categories_omitted`; (3) if the serialized `data` still exceeds 8 KiB, drop category tail items one at a time and add each to `categories_omitted`; (4) if still over 8 KiB (or schema cannot be satisfied), hostd instead emits `unknown { reason: "extraction_failed" }`. Server re-validates the same rules; a schema-invalid context payload is never persisted/broadcast.
+
+`unknown.reason` is a closed set:
+
+| `reason` | Meaning |
+|---|---|
+| `unsupported` | Provider/adapter does not expose context/usage reporting. |
+| `extraction_failed` | Provider payload missing/malformed/invalid fields, provider/serve restarted without a reliable re-read, or normalization could not produce a valid snapshot. |
+| `model_changed` | The Run's provider model changed; old context value is no longer comparable. |
+| `after_compaction` | A `run.compaction` was recorded; wait for a new valid `run.context`. |
+| `after_clear` | Run was created by clear and follows `run.context_cleared`; initial context state. |
+| `new_run` | Normal new Run initial state before the first reliable snapshot. |
+
+Semantics:
+
+- **Report vs estimate**: `report` is a provider authoritative aggregate (`used_tokens`/`window_tokens` + optional threshold/categories); `estimate` is the latest primary-thread assistant response's input context size (OpenCode mapping: `input + cache_read + cache_creation`, i.e. OpenCode `tokens.input + tokens.cache.read + tokens.cache.write`; this is context size, not cumulative billing). `window_tokens` is optional for `estimate` and is emitted only when the model context window is known (>0). `percentage` carries only a provider percentage; UI may clamp only the visual bar width, never the text value.
+- **Initial/transition states**: a normal new Run emits one `run.context { state:"unknown", reason:"new_run" }` after `run.started`; a clear-created Run emits `run.context_cleared` (`seq=1`), `run.started` (`seq=2`), then `run.context { state:"unknown", reason:"after_clear" }`. After `run.compaction`, state becomes `unknown reason:"after_compaction"` until a new valid `run.context`. Model switch emits `unknown reason:"model_changed"` until a new valid snapshot. Provider unsupported → `unsupported`; extraction/parse/field failure or provider restart without reliable value → `extraction_failed`.
+- **Dedupe**: hostd suppresses repeating the same `unknown.reason` until a new valid `run.context` is emitted or the state/reason changes. Server additionally computes a canonical fingerprint of each `run.context.data` ignoring `captured_at` (treating absent/`0` `categories_omitted` and omitted/`false` `deferred` canonically equal) and does not persist or broadcast a duplicate snapshot for the same Run. Duplicate/bad context events are still consumed for ack/spool progression.
+- **No local estimation fallback**: hostd/server never synthesize token counts from text length, message count, or transcript bytes. Missing/invalid provider data always becomes `unknown` with a closed-set reason.
+- **Logging**: hostd/server log only aggregate counters/reason distribution for context extraction/validation/dedupe, never raw provider usage payloads, transcript text, or tokens.
+
+### `run.compaction` (context compaction boundary)
+
+Emitted by hostd when the provider compacts a Run's context. `data`:
+
+- `trigger`: `"auto" | "provider_command" | "relay_command"` (required). OpenCode mapping: automatic compaction → `auto`; manual provider compaction command → `provider_command`; Relay-initiated compaction path → `relay_command` (reserved until such a path exists).
+- `tokens_before`: optional non-negative finite integer; omit when provider value is unavailable (**never fill 0**).
+- `tokens_after`: optional non-negative finite integer; omit when unavailable (never fill 0).
+- `turns_covered`: optional positive finite integer; omit when unavailable (never fill 0).
+
+Semantics:
+
+- `tokens_before` may be populated only from a previously observed valid context value or provider-reported value; `tokens_after` only from provider-reported value. Missing fields are omitted from `data`, not set to `0`/null.
+- Hostd MUST settle any open compaction (started without ended) before the turn reaches terminal state (`run.exited`/turn end) by emitting a `run.compaction` with known `trigger` and omitting unavailable optional fields.
+- Recording `run.compaction` transitions the Run's context state to `unknown reason:"after_compaction"` (one deduped `run.context`) until a new valid `run.context` arrives. The compaction event itself remains in history and is projected by Thread Messages/WS.
+- Server validates `run.compaction` with the same shared schema/budget; invalid compaction payloads are not persisted/broadcast and are consumed for ack without disrupting output/tool events or Run terminal state.
+
+### Server context validation and persistence (context-events)
+
+For every incoming `run.context`/`run.compaction` from a host:
+
+1. Validate against the shared protocol schema/limits (including state-specific required/forbidden fields, finite non-negative numbers, closed sets, UTF-8 bounds, structured 8 KiB budget).
+2. Invalid payload: do **not** insert into `events`, do **not** broadcast to apps, increment only an aggregate drop counter (by event type/reason), and treat the frame as consumed for ack/spool progression. Subsequent `run.output`, tool events, approvals, and Run terminal state continue unaffected.
+3. Duplicate `run.context` canonical fact for the same Run: do not persist/broadcast or increment a user-visible event; advance ack/spool normally.
+4. Valid new payload: persist as an ordinary Run event and broadcast on `/ws/app`; `GET /threads/:thread_id/messages` includes `run.context`/`run.compaction` in visible kinds with owning `run_id` and global `events.id`.
+5. Server never estimates token values, derives percentages from token counts to replace provider values, or mutates host-reported numbers.
+
+Context limits (`RELAY_LIMITS`, pinned by tests and matching `protocol/src/limits.rs`):
+
+| Limit | Value | Enforcement |
+|---|---|---|
+| `context_model_max_bytes` | 256 bytes UTF-8 | Host UTF-8-safe prefix truncation; server rejects over-limit |
+| `context_categories_max` | 64 items | Keep provider order, drop tail, add dropped count to `categories_omitted` |
+| `context_category_name_max_bytes` | 80 bytes UTF-8 | Host UTF-8-safe prefix truncation; server rejects over-limit |
+| Context structured payload budget | 8192 bytes | Normalize protocol fields first, then tail-drop categories counting omitted, else downgrade to `unknown{extraction_failed}`; server re-validates |
 
 ## Commands (web/cli → server → hostd)
 
@@ -615,7 +701,7 @@ Thread summary:
 `GET /threads/:thread_id/messages` (cookie/Bearer auth) is the cross-Run Thread projection:
 
 - Query: optional `limit` (default 200, clamped 1..500), `before_id` (only global `events.id < before_id`), `after_id` (only global `events.id > after_id`), `include_output` (default `true`; `false` excludes `run.output`). Returns a bare JSON array ordered by global `events.id` ascending.
-- Each message is the existing message shape plus `run_id` (owning Run) and the global `id` (`events.id`); `seq` remains the Run-local host sequence (nullable). Visible kinds are the existing messages-API set plus `run.context_cleared`. `before_id`/`after_id` are stable cursors across Runs.
+- Each message is the existing message shape plus `run_id` (owning Run) and the global `id` (`events.id`); `seq` remains the Run-local host sequence (nullable). Visible kinds are the existing messages-API set plus `run.context_cleared`, `run.context`, and `run.compaction`. `before_id`/`after_id` are stable cursors across Runs.
 - `/sessions`, `/sessions/recent`, `/sessions/:id`, and `/sessions/:id/messages` are removed and return `404`. `/runs*` and `/runs/:run_id/messages` remain the execution-stream endpoints; `/auth/session` stays the App Session endpoint.
 
 `POST /threads/:thread_id/input` (cookie/Bearer auth) request body `{ "input_id": "<uuid>", "text": "...", "actor": "web" | "cli" }` (`actor` optional, default `web`):
