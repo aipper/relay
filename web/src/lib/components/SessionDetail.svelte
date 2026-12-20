@@ -3,6 +3,7 @@
   import AwaitingCard from "./AwaitingCard.svelte";
   import ChatFeed from "./ChatFeed.svelte";
   import ChatInput from "./ChatInput.svelte";
+  import ContextMeter from "./ContextMeter.svelte";
   import OutputView from "./OutputView.svelte";
   import TodoPanel from "./TodoPanel.svelte";
 
@@ -10,6 +11,8 @@
   export let selectedRunId: string = "";
   export let selectedThreadId: string = "";
   export let selectedThreadTitle: string = "";
+  export let contextSnapshot: any = null;
+  export let contextFallbackReason: string = "new_run";
   export let hasActiveRun: boolean = true;
   export let resumeState: string = "active";
   export let threadInputBusy: boolean = false;
@@ -201,11 +204,7 @@
     {#if modelSwitchError}
       <span class="model-switch-error" role="alert">{modelSwitchError}</span>
     {/if}
-    <div class="ctx-bar" data-kind={uiBlocks.length < 80 ? "ok" : uiBlocks.length < 150 ? "warn" : "high"} title="当前上下文消息数（估算，非 token 精确值）">
-      <span class="ctx-label">上下文</span>
-      <span class="ctx-track"><span class="ctx-fill" style="width:{Math.min(uiBlocks.length / 200, 1) * 100}%"></span></span>
-      <span class="ctx-count">{uiBlocks.length}</span>
-    </div>
+    <ContextMeter snapshot={contextSnapshot} fallbackReason={contextFallbackReason} model={selectedRun.model ?? ""} />
     <button class="ctx-refresh" type="button" on:click={onRefreshMessages} disabled={!selectedRunId || !authenticated} title="刷新会话消息">刷新</button>
     {#if selectedThreadId}
       <button
@@ -495,18 +494,6 @@
     overflow-wrap: anywhere;
   }
 
-  .ctx-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 11px;
-    color: var(--muted);
-    margin-left: auto;
-    flex: 0 1 260px;
-    max-width: 360px;
-    min-width: 140px;
-  }
-
   .ctx-refresh {
     flex: 0 0 auto;
     height: 28px;
@@ -533,39 +520,6 @@
   .ctx-refresh:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
-  }
-
-  .ctx-label {
-    font-weight: 800;
-    flex: 0 0 auto;
-  }
-
-  .ctx-track {
-    flex: 1 1 auto;
-    height: 6px;
-    border-radius: 999px;
-    background: var(--bg-canvas);
-    border: 1px solid var(--border);
-    overflow: hidden;
-  }
-
-  .ctx-fill {
-    display: block;
-    height: 100%;
-    border-radius: 999px;
-    background: var(--success);
-  }
-
-  .ctx-bar[data-kind="warn"] .ctx-fill { background: var(--warning); }
-  .ctx-bar[data-kind="high"] .ctx-fill { background: var(--danger); }
-  .ctx-bar[data-kind="warn"] .ctx-count { color: color-mix(in srgb, var(--warning) 62%, var(--text)); }
-  .ctx-bar[data-kind="high"] .ctx-count { color: color-mix(in srgb, var(--danger) 70%, var(--text)); }
-
-  .ctx-count {
-    font-family: "Geist Mono", monospace;
-    font-weight: 700;
-    color: var(--text);
-    flex: 0 0 auto;
   }
 
   .detail-actions {
@@ -815,12 +769,6 @@
     .ctx-time,
     .ctx-session {
       display: none;
-    }
-    .ctx-bar {
-      margin-left: 0;
-      flex: 1 1 auto;
-      max-width: none;
-      min-width: 0;
     }
     .detail-head {
       gap: 6px;

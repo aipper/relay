@@ -38,7 +38,7 @@ test.describe("Thread 模型 UI", () => {
     await expect(page.getByTestId("thread-id")).toHaveText("thr-001", { timeout: 10000 });
     await expect(page.getByTestId("run-boundary")).toHaveCount(1);
     await page.getByTestId("thread-clear-btn").click();
-    await expect(page.getByText("已开启新上下文")).toBeVisible({ timeout: 15000 });
+    await expect(page.locator(".toast")).toContainText("已开启新上下文", { timeout: 15000 });
     await expect(page.getByTestId("context-cleared-boundary")).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId("context-cleared-boundary")).toContainText("上下文已清空");
     await expect(page.getByTestId("run-boundary")).toHaveCount(2);

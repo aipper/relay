@@ -69,6 +69,10 @@ pub struct RelayMetrics {
     pub host_offline_events: AtomicU64,
     pub host_connection_limits: AtomicU64,
     pub frame_too_large: AtomicU64,
+    /// Invalid `run.context` / `run.compaction` payloads dropped before persistence.
+    pub context_events_dropped: AtomicU64,
+    /// Duplicate fact-identical `run.context` snapshots dropped before persistence.
+    pub context_events_duplicate: AtomicU64,
 }
 
 impl RelayMetrics {
@@ -120,6 +124,29 @@ impl RelayMetrics {
 
     pub fn inc_frame_too_large(&self) -> u64 {
         self.frame_too_large.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Aggregate only: never logs payload values or provider usage data.
+    pub fn inc_context_event_dropped(&self) -> u64 {
+        let total = self.context_events_dropped.fetch_add(1, Ordering::Relaxed) + 1;
+        tracing::warn!(
+            context_events_dropped_total = total,
+            "invalid context event dropped"
+        );
+        total
+    }
+
+    /// Aggregate only: duplicate context snapshot consumed/acked without persistence.
+    pub fn inc_context_event_duplicate(&self) -> u64 {
+        let total = self
+            .context_events_duplicate
+            .fetch_add(1, Ordering::Relaxed)
+            + 1;
+        tracing::debug!(
+            context_events_duplicate_total = total,
+            "duplicate context event skipped"
+        );
+        total
     }
 }
 

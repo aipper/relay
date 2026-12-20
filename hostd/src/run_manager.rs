@@ -2,7 +2,11 @@ use anyhow::Context;
 use chrono::Utc;
 use portable_pty::{CommandBuilder, MasterPty, PtySize};
 use regex::Regex;
-use relay_protocol::{PermissionAction, PermissionActionBehavior, WsEnvelope, redaction::Redactor};
+use relay_protocol::{
+    PermissionAction, PermissionActionBehavior, RUN_COMPACTION_EVENT, RUN_CONTEXT_EVENT,
+    RunCompactionTrigger, RunContextUnknownReason, WsEnvelope, normalize_run_compaction_data,
+    normalize_run_context_data, redaction::Redactor, run_context_fingerprint,
+};
 use serde_json::Value as JsonValue;
 use serde_json::json;
 use std::fs;
@@ -533,6 +537,34 @@ pub struct RunManager {
     runs: Arc<RwLock<HashMap<String, Arc<Run>>>>,
 }
 
+#[derive(Clone, Default)]
+struct PendingCompaction {
+    trigger: Option<RunCompactionTrigger>,
+    tokens_before: Option<u64>,
+}
+
+#[derive(Default)]
+struct RunContextTracker {
+    last_unknown_reason: Option<RunContextUnknownReason>,
+    last_model: Option<String>,
+    last_valid_fingerprint: Option<String>,
+    last_observed_tokens: Option<u64>,
+    open_compaction: Option<PendingCompaction>,
+    settled_without_end: bool,
+}
+
+impl RunContextTracker {
+    fn with_model(model: Option<String>) -> Self {
+        let last_model = model
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        Self {
+            last_model,
+            ..Default::default()
+        }
+    }
+}
+
 struct Run {
     run_id: String,
     seq: AtomicI64,
@@ -558,6 +590,7 @@ struct Run {
     tmux_session: Option<String>,
     default_approve_text: String,
     default_deny_text: String,
+    context: StdMutex<RunContextTracker>,
 }
 
 #[derive(Clone)]
@@ -619,6 +652,319 @@ impl Run {
     }
 }
 
+fn lock_context_tracker(run: &Run) -> std::sync::MutexGuard<'_, RunContextTracker> {
+    run.context.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn send_context_envelope(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    event_type: &str,
+    data: JsonValue,
+) {
+    let mut env = WsEnvelope::new(event_type, data);
+    env.host_id = Some(host_id.to_string());
+    env.run_id = Some(run.run_id.clone());
+    env.seq = Some(run.next_seq());
+    let _ = events.send(env);
+}
+
+fn emit_context_unknown(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    reason: RunContextUnknownReason,
+    model: Option<String>,
+) {
+    let data = {
+        let mut tracker = lock_context_tracker(run);
+        if tracker.last_unknown_reason == Some(reason) {
+            return;
+        }
+        tracker.last_unknown_reason = Some(reason);
+        tracker.last_valid_fingerprint = None;
+        if !matches!(reason, RunContextUnknownReason::AfterCompaction) {
+            tracker.last_observed_tokens = None;
+        }
+        let chosen_model = model.or_else(|| tracker.last_model.clone());
+        let now = Utc::now().to_rfc3339();
+        let raw = crate::context_report::unknown_raw(reason, &now, chosen_model.as_deref());
+        normalize_run_context_data(&raw, &now)
+    };
+    send_context_envelope(events, host_id, run, RUN_CONTEXT_EVENT, data);
+    crate::context_report::record_unknown_emitted(reason);
+}
+
+/// Emit a normalized `run.context`. Invalid raw payloads are downgraded by
+/// normalization to `unknown{extraction_failed}`; duplicate facts are
+/// suppressed host-side before the server sees them.
+fn emit_context_raw(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    raw: JsonValue,
+) {
+    let now = Utc::now().to_rfc3339();
+    let data = normalize_run_context_data(&raw, &now);
+    let state = data
+        .get("state")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    if state == "unknown" {
+        let reason = data
+            .get("reason")
+            .and_then(JsonValue::as_str)
+            .and_then(RunContextUnknownReason::parse)
+            .unwrap_or(RunContextUnknownReason::ExtractionFailed);
+        let model = data
+            .get("model")
+            .and_then(JsonValue::as_str)
+            .map(|s| s.to_string());
+        emit_context_unknown(events, host_id, run, reason, model);
+        return;
+    }
+    let fingerprint = run_context_fingerprint(&data).unwrap_or_default();
+    {
+        let mut tracker = lock_context_tracker(run);
+        if tracker.last_valid_fingerprint.as_deref() == Some(fingerprint.as_str()) {
+            return;
+        }
+        tracker.last_valid_fingerprint = Some(fingerprint);
+        tracker.last_unknown_reason = None;
+        if let Some(used) = data.get("used_tokens").and_then(JsonValue::as_u64) {
+            tracker.last_observed_tokens = Some(used);
+        }
+        if let Some(model) = data.get("model").and_then(JsonValue::as_str)
+            && !model.is_empty()
+        {
+            tracker.last_model = Some(model.to_string());
+        }
+    }
+    send_context_envelope(events, host_id, run, RUN_CONTEXT_EVENT, data);
+    if state.as_str() == "estimate" {
+        crate::context_report::record_estimate_emitted();
+    } else {
+        tracing::debug!(context_state = state.as_str(), "context snapshot emitted");
+    }
+}
+
+fn note_model_change(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    model: Option<String>,
+    force_switch: bool,
+) {
+    let Some(new_model) = model
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    let changed = {
+        let mut tracker = lock_context_tracker(run);
+        let changed = match tracker.last_model.as_deref() {
+            Some(prev) => prev != new_model,
+            None => force_switch,
+        };
+        if tracker.last_model.as_deref() != Some(new_model.as_str()) {
+            tracker.last_model = Some(new_model.clone());
+        }
+        if changed {
+            tracker.last_observed_tokens = None;
+        }
+        changed
+    };
+    if changed {
+        emit_context_unknown(
+            events,
+            host_id,
+            run,
+            RunContextUnknownReason::ModelChanged,
+            Some(new_model),
+        );
+    }
+}
+
+fn emit_compaction_event(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    trigger: RunCompactionTrigger,
+    tokens_before: Option<u64>,
+    tokens_after: Option<u64>,
+    turns_covered: Option<u64>,
+) {
+    let mut raw = json!({ "trigger": trigger.as_str() });
+    if let Some(obj) = raw.as_object_mut() {
+        if let Some(v) = tokens_before {
+            obj.insert("tokens_before".to_string(), JsonValue::from(v));
+        }
+        if let Some(v) = tokens_after {
+            obj.insert("tokens_after".to_string(), JsonValue::from(v));
+        }
+        if let Some(v) = turns_covered.filter(|v| *v > 0) {
+            obj.insert("turns_covered".to_string(), JsonValue::from(v));
+        }
+    }
+    let Ok(data) = normalize_run_compaction_data(&raw) else {
+        tracing::debug!("run.compaction payload invalid; skipped");
+        return;
+    };
+    {
+        let mut tracker = lock_context_tracker(run);
+        tracker.last_observed_tokens = tokens_after;
+        tracker.last_valid_fingerprint = None;
+    }
+    send_context_envelope(events, host_id, run, RUN_COMPACTION_EVENT, data);
+}
+
+fn handle_compaction_started(run: &Run, payload: &JsonValue) {
+    let trigger =
+        crate::context_report::compaction_trigger_from_payload(payload, RunCompactionTrigger::Auto);
+    let (before, _, _) = crate::context_report::compaction_fields_from_payload(payload);
+    let mut tracker = lock_context_tracker(run);
+    tracker.settled_without_end = false;
+    if tracker.open_compaction.is_none() {
+        let tokens_before = before.or(tracker.last_observed_tokens);
+        tracker.open_compaction = Some(PendingCompaction {
+            trigger: Some(trigger),
+            tokens_before,
+        });
+    }
+}
+
+fn handle_compaction_ended(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    payload: &JsonValue,
+) {
+    let (ended_before, ended_after, turns) =
+        crate::context_report::compaction_fields_from_payload(payload);
+    let (pending, was_settled) = {
+        let mut tracker = lock_context_tracker(run);
+        let pending = tracker.open_compaction.take();
+        let was_settled = tracker.settled_without_end;
+        if pending.is_none() && was_settled {
+            tracker.settled_without_end = false;
+        }
+        (pending, was_settled)
+    };
+    if pending.is_none() && was_settled {
+        return;
+    }
+    let trigger = pending.as_ref().and_then(|p| p.trigger).unwrap_or_else(|| {
+        crate::context_report::compaction_trigger_from_payload(payload, RunCompactionTrigger::Auto)
+    });
+    let tokens_before = ended_before.or_else(|| pending.and_then(|p| p.tokens_before));
+    emit_compaction_event(
+        events,
+        host_id,
+        run,
+        trigger,
+        tokens_before,
+        ended_after,
+        turns,
+    );
+    emit_context_unknown(
+        events,
+        host_id,
+        run,
+        RunContextUnknownReason::AfterCompaction,
+        None,
+    );
+}
+
+fn handle_legacy_compacted(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    payload: &JsonValue,
+) {
+    let (before, after, turns) = crate::context_report::compaction_fields_from_payload(payload);
+    let trigger =
+        crate::context_report::compaction_trigger_from_payload(payload, RunCompactionTrigger::Auto);
+    let tokens_before = {
+        let mut tracker = lock_context_tracker(run);
+        tracker.open_compaction = None;
+        tracker.settled_without_end = false;
+        before.or(tracker.last_observed_tokens)
+    };
+    emit_compaction_event(events, host_id, run, trigger, tokens_before, after, turns);
+    emit_context_unknown(
+        events,
+        host_id,
+        run,
+        RunContextUnknownReason::AfterCompaction,
+        None,
+    );
+}
+
+fn settle_open_compaction(events: &broadcast::Sender<WsEnvelope>, host_id: &str, run: &Run) {
+    let pending = {
+        let mut tracker = lock_context_tracker(run);
+        tracker.open_compaction.take()
+    };
+    let Some(pending) = pending else {
+        return;
+    };
+    emit_compaction_event(
+        events,
+        host_id,
+        run,
+        pending.trigger.unwrap_or(RunCompactionTrigger::Auto),
+        pending.tokens_before,
+        None,
+        None,
+    );
+    {
+        let mut tracker = lock_context_tracker(run);
+        tracker.settled_without_end = true;
+    }
+    emit_context_unknown(
+        events,
+        host_id,
+        run,
+        RunContextUnknownReason::AfterCompaction,
+        None,
+    );
+}
+
+fn process_assistant_context_info(manager: &RunManager, run: &Run, info: &JsonValue) {
+    if info.get("role").and_then(JsonValue::as_str) != Some("assistant") {
+        return;
+    }
+    let model = crate::context_report::model_key_from_info(info);
+    note_model_change(&manager.events, &manager.host_id, run, model.clone(), false);
+    match crate::context_report::context_from_assistant_info(info) {
+        Ok(Some(ctx)) => {
+            note_model_change(
+                &manager.events,
+                &manager.host_id,
+                run,
+                ctx.model.clone(),
+                false,
+            );
+            let now = Utc::now().to_rfc3339();
+            emit_context_raw(&manager.events, &manager.host_id, run, ctx.to_raw(&now));
+        }
+        Ok(None) => {}
+        Err(_) => {
+            crate::context_report::record_invalid_provider_payload();
+            emit_context_unknown(
+                &manager.events,
+                &manager.host_id,
+                run,
+                RunContextUnknownReason::ExtractionFailed,
+                model,
+            );
+        }
+    }
+}
+
 fn emit_run_metadata(
     events: &broadcast::Sender<WsEnvelope>,
     host_id: &str,
@@ -652,6 +998,8 @@ async fn finalize_serve_run_exit(
     {
         handle.abort();
     }
+
+    settle_open_compaction(&events, &host_id, &run);
 
     let mut env = WsEnvelope::new("run.exited", json!({ "exit_code": exit_code }));
     env.host_id = Some(host_id);
@@ -926,10 +1274,12 @@ async fn serve_catch_up(manager: &RunManager, run: &Arc<Run>, state: &mut ServeP
     let (Some(session_id), Some(endpoint)) = (session_id, endpoint) else {
         return;
     };
-    let Ok(messages) = crate::opencode_serve::fetch_messages(&endpoint, &session_id).await else {
+    let Ok(messages) =
+        crate::opencode_serve::fetch_context_messages(&endpoint, &session_id, Some(&run.cwd)).await
+    else {
         return;
     };
-    for msg in messages {
+    for msg in &messages {
         let role = msg
             .info
             .get("role")
@@ -952,6 +1302,30 @@ async fn serve_catch_up(manager: &RunManager, run: &Arc<Run>, state: &mut ServeP
                 part,
             );
         }
+    }
+    match crate::context_report::latest_context_from_messages(&messages) {
+        crate::context_report::LatestExtraction::Extracted(ctx) => {
+            note_model_change(
+                &manager.events,
+                &manager.host_id,
+                run,
+                ctx.model.clone(),
+                false,
+            );
+            let now = Utc::now().to_rfc3339();
+            emit_context_raw(&manager.events, &manager.host_id, run, ctx.to_raw(&now));
+        }
+        crate::context_report::LatestExtraction::Invalid => {
+            crate::context_report::record_invalid_provider_payload();
+            emit_context_unknown(
+                &manager.events,
+                &manager.host_id,
+                run,
+                RunContextUnknownReason::ExtractionFailed,
+                None,
+            );
+        }
+        crate::context_report::LatestExtraction::NoAssistant => {}
     }
 }
 
@@ -1059,7 +1433,12 @@ async fn map_serve_event(
         .ok()
         .and_then(|v| v.clone())
         .unwrap_or_default();
-    if let Some(sid) = ev.payload.get("sessionID").and_then(|v| v.as_str())
+    if let Some(sid) = ev
+        .payload
+        .get("sessionID")
+        .or_else(|| ev.payload.get("session_id"))
+        .or_else(|| ev.payload.get("info").and_then(|i| i.get("sessionID")))
+        .and_then(|v| v.as_str())
         && !our_session.is_empty()
         && sid != our_session
     {
@@ -1075,6 +1454,7 @@ async fn map_serve_event(
             {
                 state.roles.insert(mid.to_string(), role.to_string());
             }
+            process_assistant_context_info(manager, run, &info);
         }
         "message.part.delta" => {
             if ev.payload.get("field").and_then(|v| v.as_str()) != Some("text") {
@@ -1139,11 +1519,26 @@ async fn map_serve_event(
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             if status_type == "idle" {
+                settle_open_compaction(&manager.events, &manager.host_id, run);
                 serve_catch_up(manager, run, state).await;
             }
         }
         "session.idle" => {
+            settle_open_compaction(&manager.events, &manager.host_id, run);
             serve_catch_up(manager, run, state).await;
+        }
+        "session.next.model.switched" | "session.model.switched" | "session.next.model.changed" => {
+            let model = crate::context_report::model_key_from_payload(&ev.payload);
+            note_model_change(&manager.events, &manager.host_id, run, model, true);
+        }
+        "session.next.compaction.started" | "session.compaction.started" => {
+            handle_compaction_started(run, &ev.payload);
+        }
+        "session.next.compaction.ended" | "session.compaction.ended" => {
+            handle_compaction_ended(&manager.events, &manager.host_id, run, &ev.payload);
+        }
+        "session.compacted" => {
+            handle_legacy_compacted(&manager.events, &manager.host_id, run, &ev.payload);
         }
         "session.error" => {
             let error = ev.payload.get("error").cloned().unwrap_or(JsonValue::Null);
@@ -1351,6 +1746,13 @@ async fn pump_serve_events(manager: RunManager, run_id: String) {
                 backoff_ms = 500;
                 tracing::debug!(run_id=%run_id, generation=endpoint.generation, "serve sse connected");
                 if last_generation.is_some() && last_generation != Some(endpoint.generation) {
+                    emit_context_unknown(
+                        &manager.events,
+                        &manager.host_id,
+                        &run,
+                        RunContextUnknownReason::ExtractionFailed,
+                        None,
+                    );
                     emit_run_metadata(
                         &manager.events,
                         &manager.host_id,
@@ -2117,6 +2519,7 @@ impl RunManager {
             tmux_session: tmux_session.clone(),
             default_approve_text: spec.approve_text.clone(),
             default_deny_text: spec.deny_text.clone(),
+            context: StdMutex::new(RunContextTracker::default()),
         });
 
         {
@@ -2146,6 +2549,14 @@ impl RunManager {
         started.run_id = Some(run_id.clone());
         started.seq = Some(run.next_seq());
         let _ = self.events.send(started);
+
+        emit_context_unknown(
+            &self.events,
+            &self.host_id,
+            &run,
+            RunContextUnknownReason::Unsupported,
+            None,
+        );
 
         let runner_mode = if tmux_session.is_some() {
             "tmux"
@@ -2606,6 +3017,7 @@ impl RunManager {
             tmux_session: None,
             default_approve_text: String::new(),
             default_deny_text: String::new(),
+            context: StdMutex::new(RunContextTracker::with_model(model_value.clone())),
         });
 
         {
@@ -2658,6 +3070,13 @@ impl RunManager {
         started.run_id = Some(run_id.clone());
         started.seq = Some(run.next_seq());
         let _ = self.events.send(started);
+
+        let initial_reason = if opts.context_cleared.is_some() {
+            RunContextUnknownReason::AfterClear
+        } else {
+            RunContextUnknownReason::NewRun
+        };
+        emit_context_unknown(&self.events, &self.host_id, &run, initial_reason, None);
 
         let mut ready = WsEnvelope::new("run.ready", json!({ "runner_mode": "serve" }));
         ready.host_id = Some(self.host_id.clone());
@@ -2873,6 +3292,7 @@ impl RunManager {
             tmux_session: None,
             default_approve_text: "y\n".to_string(),
             default_deny_text: "n\n".to_string(),
+            context: StdMutex::new(RunContextTracker::default()),
         });
 
         {
@@ -2893,6 +3313,14 @@ impl RunManager {
         started.run_id = Some(run_id.clone());
         started.seq = Some(run.next_seq());
         let _ = self.events.send(started);
+
+        emit_context_unknown(
+            &self.events,
+            &self.host_id,
+            &run,
+            RunContextUnknownReason::Unsupported,
+            None,
+        );
 
         let mut ready = WsEnvelope::new("run.ready", json!({ "runner_mode": "structured" }));
         ready.host_id = Some(self.host_id.clone());
@@ -3971,10 +4399,11 @@ pub struct RunSummary {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_path_within_root, opencode_model_choices, opencode_structured_model_choices,
-        parse_run_start_extensions, replace_top_level_model_value,
-        restore_opencode_config_from_backup, set_opencode_default_model,
-        set_opencode_default_model_at_path, validate_opencode_structured_model, validate_run_cwd,
+        RunContextTracker, is_path_within_root, opencode_model_choices,
+        opencode_structured_model_choices, parse_run_start_extensions,
+        replace_top_level_model_value, restore_opencode_config_from_backup,
+        set_opencode_default_model, set_opencode_default_model_at_path,
+        validate_opencode_structured_model, validate_run_cwd,
     };
     use serde_json::json;
     use std::fs;
@@ -4247,6 +4676,7 @@ mod tests {
             tmux_session: None,
             default_approve_text: String::new(),
             default_deny_text: String::new(),
+            context: std::sync::Mutex::new(RunContextTracker::default()),
         });
         (manager, run)
     }
@@ -4782,5 +5212,321 @@ mod tests {
         assert!(!is_path_within_root(&root, &outside));
         fs::remove_dir_all(&root).ok();
         fs::remove_dir_all(&outside).ok();
+    }
+
+    #[tokio::test]
+    async fn context_message_updated_emits_estimate_and_degrades_by_closed_reason() {
+        let (manager, run) = test_serve_run("ses_test");
+        let mut rx = manager.subscribe();
+        let mut state = ServePumpState::default();
+
+        let valid_info = json!({
+            "id": "msg_a", "role": "assistant", "sessionID": "ses_test",
+            "providerID": "openai", "modelID": "gpt-5",
+            "model": { "limit": { "context": 200000 } },
+            "tokens": {
+                "input": 1000, "output": 99999, "reasoning": 42,
+                "cache": { "read": 200, "write": 30 }
+            }
+        });
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.updated",
+                json!({"sessionID": "ses_test", "info": valid_info}),
+            ),
+        )
+        .await;
+        let events = drain(&mut rx);
+        let ctx_events: Vec<_> = events
+            .iter()
+            .filter(|e| e.r#type == "run.context")
+            .collect();
+        assert_eq!(ctx_events.len(), 1, "events={events:?}");
+        let data = &ctx_events[0].data;
+        assert_eq!(data["state"], "estimate");
+        assert_eq!(
+            data["used_tokens"], 1230,
+            "input+cache.read+cache.write, not output"
+        );
+        assert_eq!(data["window_tokens"], 200000);
+        assert_eq!(data["model"], "openai/gpt-5");
+        assert!(data.get("percent").is_none());
+        assert!(data.get("reason").is_none());
+
+        // Same fact repeated (new captured_at) is suppressed host-side.
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.updated",
+                json!({"sessionID": "ses_test", "info": valid_info}),
+            ),
+        )
+        .await;
+        assert!(drain(&mut rx).iter().all(|e| e.r#type != "run.context"));
+
+        // Malformed tokens -> unknown extraction_failed, repeated is deduped.
+        let bad_info = json!({
+            "id": "msg_b", "role": "assistant", "sessionID": "ses_test",
+            "tokens": { "input": 10, "cache": { "read": 1 } }
+        });
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.updated",
+                json!({"sessionID": "ses_test", "info": bad_info.clone()}),
+            ),
+        )
+        .await;
+        let events = drain(&mut rx);
+        let ctx_events: Vec<_> = events
+            .iter()
+            .filter(|e| e.r#type == "run.context")
+            .collect();
+        assert_eq!(ctx_events.len(), 1);
+        assert_eq!(ctx_events[0].data["state"], "unknown");
+        assert_eq!(ctx_events[0].data["reason"], "extraction_failed");
+        for forbidden in ["used_tokens", "window_tokens", "percent", "categories"] {
+            assert!(ctx_events[0].data.get(forbidden).is_none());
+        }
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.updated",
+                json!({"sessionID": "ses_test", "info": bad_info}),
+            ),
+        )
+        .await;
+        assert!(drain(&mut rx).iter().all(|e| e.r#type != "run.context"));
+
+        // Model switch -> unknown model_changed with new model, then valid snapshot.
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "session.next.model.switched",
+                json!({
+                    "sessionID": "ses_test",
+                    "model": { "providerID": "openai", "modelID": "gpt-6" }
+                }),
+            ),
+        )
+        .await;
+        let events = drain(&mut rx);
+        let ctx_events: Vec<_> = events
+            .iter()
+            .filter(|e| e.r#type == "run.context")
+            .collect();
+        assert_eq!(ctx_events.len(), 1);
+        assert_eq!(ctx_events[0].data["reason"], "model_changed");
+        assert_eq!(ctx_events[0].data["model"], "openai/gpt-6");
+
+        let new_info = json!({
+            "id": "msg_c", "role": "assistant", "sessionID": "ses_test",
+            "providerID": "openai", "modelID": "gpt-6",
+            "tokens": { "input": 40, "cache": { "read": 0, "write": 0 } }
+        });
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.updated",
+                json!({"sessionID": "ses_test", "info": new_info}),
+            ),
+        )
+        .await;
+        let events = drain(&mut rx);
+        let ctx_events: Vec<_> = events
+            .iter()
+            .filter(|e| e.r#type == "run.context")
+            .collect();
+        assert_eq!(ctx_events.len(), 1);
+        assert_eq!(ctx_events[0].data["state"], "estimate");
+        assert_eq!(ctx_events[0].data["used_tokens"], 40);
+        assert!(
+            ctx_events[0].data.get("window_tokens").is_none(),
+            "unknown window omitted"
+        );
+    }
+
+    #[tokio::test]
+    async fn context_compaction_events_settle_and_transition_unknown() {
+        let (manager, run) = test_serve_run("ses_test");
+        let mut rx = manager.subscribe();
+        let mut state = ServePumpState::default();
+
+        let valid_info = json!({
+            "id": "msg_a", "role": "assistant", "sessionID": "ses_test",
+            "tokens": { "input": 500, "cache": { "read": 0, "write": 0 } }
+        });
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.updated",
+                json!({"sessionID": "ses_test", "info": valid_info}),
+            ),
+        )
+        .await;
+        assert_eq!(
+            drain(&mut rx)
+                .iter()
+                .filter(|e| e.r#type == "run.context")
+                .count(),
+            1
+        );
+
+        // started alone emits nothing; ended emits compaction + unknown after_compaction.
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "session.next.compaction.started",
+                json!({"sessionID": "ses_test", "reason": "auto"}),
+            ),
+        )
+        .await;
+        assert!(drain(&mut rx).is_empty());
+
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "session.next.compaction.ended",
+                json!({
+                    "sessionID": "ses_test",
+                    "tokensAfter": 120,
+                    "turnsCovered": 2
+                }),
+            ),
+        )
+        .await;
+        let events = drain(&mut rx);
+        let compaction = events
+            .iter()
+            .find(|e| e.r#type == "run.compaction")
+            .expect("run.compaction");
+        assert_eq!(compaction.data["trigger"], "auto");
+        assert_eq!(compaction.data["tokens_before"], 500);
+        assert_eq!(compaction.data["tokens_after"], 120);
+        assert_eq!(compaction.data["turns_covered"], 2);
+        assert!(compaction.data.get("percent").is_none());
+        let unknown = events
+            .iter()
+            .find(|e| e.r#type == "run.context")
+            .expect("after_compaction run.context");
+        assert_eq!(unknown.data["state"], "unknown");
+        assert_eq!(unknown.data["reason"], "after_compaction");
+        assert!(unknown.data.get("used_tokens").is_none());
+        assert!(unknown.data.get("window_tokens").is_none());
+
+        // New valid snapshot clears suppression; manual compaction settled on idle
+        // before turn terminal, then late ended is ignored.
+        let next_info = json!({
+            "id": "msg_b", "role": "assistant", "sessionID": "ses_test",
+            "tokens": { "input": 700, "cache": { "read": 0, "write": 0 } }
+        });
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.updated",
+                json!({"sessionID": "ses_test", "info": next_info}),
+            ),
+        )
+        .await;
+        assert!(drain(&mut rx).iter().any(|e| e.r#type == "run.context"));
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "session.next.compaction.started",
+                json!({"sessionID": "ses_test", "reason": "manual"}),
+            ),
+        )
+        .await;
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event("session.idle", json!({"sessionID": "ses_test"})),
+        )
+        .await;
+        let events = drain(&mut rx);
+        let compaction = events
+            .iter()
+            .find(|e| e.r#type == "run.compaction")
+            .expect("settled compaction");
+        assert_eq!(compaction.data["trigger"], "provider_command");
+        assert_eq!(compaction.data["tokens_before"], 700);
+        // Unavailable optional fields are omitted, never filled with 0.
+        assert!(compaction.data.get("tokens_after").is_none());
+        assert!(compaction.data.get("turns_covered").is_none());
+        let unknown = events
+            .iter()
+            .find(|e| e.r#type == "run.context")
+            .expect("after_compaction run.context");
+        assert_eq!(unknown.data["reason"], "after_compaction");
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "session.next.compaction.ended",
+                json!({"sessionID": "ses_test", "tokensAfter": 80}),
+            ),
+        )
+        .await;
+        assert!(drain(&mut rx).iter().all(|e| e.r#type != "run.compaction"));
+    }
+
+    #[tokio::test]
+    async fn context_unknown_dedupe_and_clear_initial_state() {
+        let (manager, run) = test_serve_run("ses_test");
+        let mut rx = manager.subscribe();
+        super::emit_context_unknown(
+            &manager.events,
+            &manager.host_id,
+            &run,
+            relay_protocol::RunContextUnknownReason::AfterClear,
+            None,
+        );
+        super::emit_context_unknown(
+            &manager.events,
+            &manager.host_id,
+            &run,
+            relay_protocol::RunContextUnknownReason::AfterClear,
+            None,
+        );
+        let events = drain(&mut rx);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data["state"], "unknown");
+        assert_eq!(events[0].data["reason"], "after_clear");
+        assert!(events[0].data.get("used_tokens").is_none());
+        super::emit_context_unknown(
+            &manager.events,
+            &manager.host_id,
+            &run,
+            relay_protocol::RunContextUnknownReason::NewRun,
+            None,
+        );
+        let events = drain(&mut rx);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data["reason"], "new_run");
     }
 }

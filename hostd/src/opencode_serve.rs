@@ -433,6 +433,35 @@ pub async fn fetch_messages(
     Ok(out)
 }
 
+/// Best-effort context message fetch across OpenCode serve shapes: legacy
+/// `GET /session/:id/message` first, then v2 `GET /api/session/:id/context`.
+/// Never fails the caller on shape drift; returns whichever parses.
+pub async fn fetch_context_messages(
+    ep: &ServeEndpoint,
+    session_id: &str,
+    directory: Option<&str>,
+) -> anyhow::Result<Vec<ServeMessage>> {
+    if let Ok(msgs) = fetch_messages(ep, session_id).await
+        && msgs
+            .iter()
+            .any(|m| m.info.get("role").and_then(|v| v.as_str()) == Some("assistant"))
+    {
+        return Ok(msgs);
+    }
+    let path = match directory.filter(|d| !d.is_empty()) {
+        Some(dir) => format!(
+            "/api/session/{}/context?directory={}",
+            url_encode(session_id),
+            url_encode(dir)
+        ),
+        None => format!("/api/session/{}/context", url_encode(session_id)),
+    };
+    let (status, resp) = http_request(ep, "GET", &path, None).await?;
+    ensure_ok(status, &resp, "session.context.get")?;
+    let v: JsonValue = serde_json::from_slice(&resp).context("decode session.context.get")?;
+    Ok(crate::context_report::parse_v2_context_response(&v))
+}
+
 /// Reply to a permission request. `reply` is one of `once` / `always` /
 /// `reject`. Uses the current `POST /permission/:id/reply` API and falls back
 /// to the deprecated `POST /session/:sid/permissions/:pid` on 404.

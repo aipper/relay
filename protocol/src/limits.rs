@@ -57,6 +57,12 @@ pub struct RelayLimits {
     pub handoff_snapshot_max_bytes: usize,
     /// Bounded wait for the active Run to reach a terminal status on Thread clear.
     pub thread_clear_stop_timeout_ms: u64,
+    /// Max UTF-8 bytes of `run.context.model` (context-events, ADR 0012–0013).
+    pub context_model_max_bytes: usize,
+    /// Max entries in `run.context.categories`.
+    pub context_categories_max: usize,
+    /// Max UTF-8 bytes of one `run.context.categories[].name`.
+    pub context_category_name_max_bytes: usize,
 }
 
 pub const RELAY_LIMITS: RelayLimits = RelayLimits {
@@ -84,6 +90,9 @@ pub const RELAY_LIMITS: RelayLimits = RelayLimits {
     push_send_timeout_secs: 10,
     handoff_snapshot_max_bytes: 65_536,
     thread_clear_stop_timeout_ms: 15_000,
+    context_model_max_bytes: 256,
+    context_categories_max: 64,
+    context_category_name_max_bytes: 80,
 };
 
 impl RelayLimits {
@@ -157,5 +166,8 @@ mod tests {
         assert_eq!(l.handoff_snapshot_max_bytes, 65_536);
         assert_eq!(l.thread_clear_stop_timeout_ms, 15_000);
         assert_eq!(l.thread_clear_stop_timeout(), Duration::from_millis(15_000));
+        assert_eq!(l.context_model_max_bytes, 256);
+        assert_eq!(l.context_categories_max, 64);
+        assert_eq!(l.context_category_name_max_bytes, 80);
     }
 }

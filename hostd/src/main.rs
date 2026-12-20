@@ -1,4 +1,5 @@
 mod config;
+mod context_report;
 mod fs_git;
 mod local_api;
 mod opencode_serve;

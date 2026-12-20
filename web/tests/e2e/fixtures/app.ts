@@ -38,6 +38,7 @@ export const test = base.extend<TestFixtures>({
       const seedPerf = seedParams.get("e2e_perf") === "1";
       const seedPaged = seedParams.get("e2e_paged") === "1";
       const seedStates = seedParams.get("e2e_states") === "1";
+      const seedContext = seedParams.get("e2e_context") ?? "";
       const PERF_MESSAGES = (() => {
         if (!seedPerf) return DEFAULT_MESSAGES;
         const base = Date.now() - 1_500_000;
@@ -220,10 +221,49 @@ export const test = base.extend<TestFixtures>({
         else if (seedPaged && threadId === "thr-001") rows = PAGED_MESSAGES;
         return rows.map((m) => ({ ...m, run_id: m.run_id ?? runId }));
       };
+      const seedContextEvents = (threadId: string, msgs: any[]) => {
+        if (threadId !== "thr-001" || !seedContext) return;
+        const runId = "run-001";
+        const ts = nowIso();
+        const push = (kind: string, data: unknown, seq: number) => {
+          msgs.push({ id: nextMessageId++, ts, role: "system", kind, run_id: runId, seq, text: kind, data });
+        };
+        const baseReport = () => push("run.context", {
+          state: "report", captured_at: ts, model: "openai/gpt-5", used_tokens: 12300, window_tokens: 128000,
+          auto_compact_at_tokens: 100000,
+          categories: [{ name: "system", tokens: 300 }, { name: "messages", tokens: 12000, deferred: true }],
+          categories_omitted: 2,
+        }, 10);
+        if (seedContext === "report") {
+          baseReport();
+        } else if (seedContext === "estimate") {
+          push("run.context", { state: "estimate", captured_at: ts, used_tokens: 12300, window_tokens: 128000 }, 10);
+        } else if (seedContext === "estimate_nowindow") {
+          push("run.context", { state: "estimate", captured_at: ts, used_tokens: 12300 }, 10);
+        } else if (seedContext === "percentage") {
+          push("run.context", { state: "percentage", captured_at: ts, percent: 128.5 }, 10);
+        } else if (seedContext === "unknown_unsupported") {
+          push("run.context", { state: "unknown", captured_at: ts, reason: "unsupported" }, 10);
+        } else if (seedContext === "model_changed") {
+          baseReport();
+          push("run.context", { state: "unknown", captured_at: ts, reason: "model_changed" }, 11);
+        } else if (seedContext === "compaction") {
+          baseReport();
+          push("run.compaction", {
+            trigger: "auto", tokens_before: 12000, tokens_after: 2000, turns_covered: 3,
+          }, 11);
+          push("run.context", { state: "unknown", captured_at: ts, reason: "after_compaction" }, 12);
+        } else if (seedContext === "compaction_min") {
+          baseReport();
+          push("run.compaction", { trigger: "provider_command" }, 11);
+          push("run.context", { state: "unknown", captured_at: ts, reason: "after_compaction" }, 12);
+        }
+      };
       const ensureThreadMessages = (threadId: string) => {
         if (!THREAD_MESSAGES[threadId]) {
           const run = latestRunForThread(threadId) ?? latestChronologicalRun(threadId);
           THREAD_MESSAGES[threadId] = baseMessagesFor(threadId, run?.id ?? "");
+          seedContextEvents(threadId, THREAD_MESSAGES[threadId]);
         }
         return THREAD_MESSAGES[threadId];
       };

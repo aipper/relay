@@ -24,6 +24,7 @@ import {
   type AppRoute,
 } from "./utils";
 import { reduceToBlocksIncremental, type ReduceCache } from "../blocks/reduce";
+import { resolveThreadContext, type ResolvedThreadContext, type ContextUnknownReason } from "../context";
 import type { UiBlock } from "../blocks/types";
 
 const START_CWD_STORAGE_KEY = "relay.startCwdByHost.v1";
@@ -71,6 +72,7 @@ class RelayStore {
   providerSessionRestoreBusy = $state(false);
   providerSessionRestoreError = $state("");
   messagesByRun = $state.raw<Record<string, ChatMessage[]>>({});
+  contextLiveByRun = $state.raw<Record<string, ChatMessage[]>>({});
   hasOlderMessagesByRun = $state<Record<string, boolean>>({});
   loadingEarlierByRun = $state<Record<string, boolean>>({});
   awaitingByRun = $state<Record<string, any | undefined>>({});
@@ -197,6 +199,38 @@ class RelayStore {
     ?? this.selectedThread?.current_run
     ?? null,
   );
+  selectedThreadContextRunId = $derived.by(() => {
+    const thread = this.selectedThread;
+    if (thread) {
+      const active = (thread.active_run_id ?? "").trim();
+      if (active) return active;
+      const latest = (thread.latest_run_id ?? "").trim();
+      if (latest) return latest;
+      const cur = (thread.current_run?.id ?? "").trim();
+      if (cur) return cur;
+      let best = "";
+      let bestTs = "";
+      for (const r of this.selectedThreadRuns) {
+        const ts = r.started_at ?? r.last_active_at ?? "";
+        if (!best || ts > bestTs) { best = r.id; bestTs = ts; }
+      }
+      if (best) return best;
+    }
+    return this.selectedRunId || "";
+  });
+  selectedThreadContext: ResolvedThreadContext = $derived.by(() => {
+    const contextRunId = this.selectedThreadContextRunId;
+    if (!contextRunId) return { runId: "", snapshot: null, fallbackReason: "new_run" as ContextUnknownReason };
+    const base = this.messagesByRun[this.selectedRunId ?? ""] ?? [];
+    const live = this.contextLiveByRun[contextRunId] ?? [];
+    let maxSeq = -1;
+    for (const m of base) {
+      if ((m.run_id ?? "") !== contextRunId) continue;
+      if (typeof m.seq === "number" && m.seq > maxSeq) maxSeq = m.seq;
+    }
+    const freshLive = live.filter((m) => typeof m.seq !== "number" || m.seq > maxSeq);
+    return resolveThreadContext(freshLive.length > 0 ? [...base, ...freshLive] : base, contextRunId);
+  });
   selectedRunReady = $derived(this.selectedRunId ? (this.runReadyByRun[this.selectedRunId] ?? true) : true);
   selectedOutput = $derived(this.selectedRunId ? this.outputByRun[this.selectedRunId] ?? "" : "");
   selectedAwaiting = $derived(this.selectedRunId ? this.awaitingByRun[this.selectedRunId] ?? null : null);
@@ -386,7 +420,7 @@ class RelayStore {
   }
 
   #resetWsState() {
-    this.events = []; this.outputByRun = {}; this.runReadyByRun = {};
+    this.events = []; this.outputByRun = {}; this.runReadyByRun = {}; this.contextLiveByRun = {};
     this.#wsSubscribedRunId = ""; this.awaitingByRun = {}; this.hosts = [];
     this.connectionIssue = null;
     if (this.#ws) { try { this.#ws.close(); } catch {} this.#ws = null; }
@@ -554,6 +588,15 @@ class RelayStore {
           nextAwaiting[msg.run_id] = undefined;
         }
       }
+      if (msg.run_id && (msg.type === "run.context" || msg.type === "run.compaction" || msg.type === "run.context_cleared")) {
+        const cm = this.#envToMessage(msg);
+        if (cm) {
+          const prevLive = this.contextLiveByRun[msg.run_id] ?? [];
+          if (!prevLive.some((x) => x.key === cm.key || (typeof cm.seq === "number" && x.seq === cm.seq))) {
+            this.contextLiveByRun = { ...this.contextLiveByRun, [msg.run_id]: [...prevLive, cm] };
+          }
+        }
+      }
       if (this.selectedRunId && msg.run_id === this.selectedRunId && this.view === "sessions") {
         const m = this.#envToMessage(msg);
         if (m) newMessages.push(m);
@@ -602,6 +645,9 @@ class RelayStore {
     }
     if (env.type === "run.context_cleared") {
       return { key: `${env.ts}:run.context_cleared:${env.seq ?? uid()}`, ts: env.ts, role: "system", kind: env.type, run_id: runId, seq, text: "context cleared", data: env.data };
+    }
+    if (env.type === "run.context" || env.type === "run.compaction") {
+      return { key: `${env.ts}:${env.type}:${env.seq ?? uid()}`, ts: env.ts, role: "system", kind: env.type, run_id: runId, seq, text: env.type === "run.context" ? "context updated" : "context compacted", data: env.data };
     }
     if (env.type === "run.started" || env.type === "run.exited") {
       return { key: `${env.ts}:${env.type}:${env.seq ?? uid()}`, ts: env.ts, role: "system", kind: env.type, run_id: runId, seq, text: env.type === "run.started" ? "run started" : "run exited", data: env.data };

@@ -914,6 +914,8 @@ WHERE r.thread_id = ?1
     'run.input',
     'run.exited',
     'run.context_cleared',
+    'run.context',
+    'run.compaction',
     'tool.call',
     'tool.result'
   )
@@ -3676,7 +3678,7 @@ JOIN runs r ON r.id = e.run_id
 WHERE r.thread_id = ?1 AND e.id = ?2
   AND e.type IN (
     'run.started','run.output','run.permission_requested','run.permission_decided',
-    'run.input','run.exited','run.context_cleared','tool.call','tool.result'
+    'run.input','run.exited','run.context_cleared','run.context','run.compaction','tool.call','tool.result'
   )
 LIMIT 1
 "#,
@@ -3697,7 +3699,7 @@ JOIN runs r ON r.id = e.run_id
 WHERE r.thread_id = ?1
   AND e.type IN (
     'run.started','run.output','run.permission_requested','run.permission_decided',
-    'run.input','run.exited','run.context_cleared','tool.call','tool.result'
+    'run.input','run.exited','run.context_cleared','run.context','run.compaction','tool.call','tool.result'
   )
 ORDER BY e.id DESC LIMIT 1
 "#,
@@ -3732,7 +3734,7 @@ JOIN runs r ON r.id = e.run_id
 WHERE r.thread_id = ?1 AND e.id <= ?2
   AND e.type IN (
     'run.started','run.output','run.permission_requested','run.permission_decided',
-    'run.input','run.exited','run.context_cleared','tool.call','tool.result'
+    'run.input','run.exited','run.context_cleared','run.context','run.compaction','tool.call','tool.result'
   )
 ORDER BY e.id ASC
 "#,

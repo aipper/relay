@@ -33,7 +33,8 @@ test.describe("卡 3/5 详情 transcript 与事件徽章（4.3）", () => {
     await expect(bar).toContainText("run-001");
     await expect(bar).toContainText("opencode");
     await expect(bar).toContainText("上下文");
-    await expect(page.locator(".ctx-bar .ctx-count")).toBeVisible();
+    await expect(page.getByTestId("context-meter")).toBeVisible();
+    await expect(page.getByTestId("context-meter")).toHaveAttribute("data-state", "unknown");
 
     const geometry = await page.evaluate(() => {
       const feed = document.querySelector(".chat-feed") as HTMLElement;
@@ -111,7 +112,7 @@ test.describe("卡 3/5 详情 transcript 与事件徽章（4.3）", () => {
       const barEl = document.querySelector("[data-testid=detail-context-bar]") as HTMLElement;
       const host = document.querySelector(".ctx-host") as HTMLElement;
       const cwd = document.querySelector(".ctx-cwd") as HTMLElement;
-      const gauge = document.querySelector(".ctx-bar") as HTMLElement;
+      const gauge = document.querySelector(".context-meter") as HTMLElement;
       return {
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,

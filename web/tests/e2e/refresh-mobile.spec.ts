@@ -27,7 +27,7 @@ test.describe("卡 8/9 移动端与 tab 条（4.4）", () => {
     await expect(bar).toContainText("host-dev");
     await expect(bar).toContainText("/home/ab/projects/relay");
     await expect(bar).toContainText("上下文");
-    await expect(bar.locator(".ctx-bar")).toBeVisible();
+    await expect(bar.locator(".context-meter")).toBeVisible();
 
     // 单 tab 条已删除：不存在「事件」tab；刷新按钮位于上下文条内。
     await expect(page.getByRole("tab", { name: "事件" })).toHaveCount(0);

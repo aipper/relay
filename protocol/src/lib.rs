@@ -3,12 +3,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod close_codes;
+pub mod context_events;
 pub mod limits;
 pub mod payload;
 pub mod redaction;
 pub mod scalars;
 pub mod thread_model;
 
+pub use context_events::*;
 pub use thread_model::*;
 
 /// Current relay wire protocol version reported in `host.hello`.

@@ -192,6 +192,9 @@
             selectedRunId={relay.selectedRunId}
             selectedThreadId={relay.selectedThreadId}
             selectedThreadTitle={relay.selectedThread?.title ?? ""}
+            contextRunId={relay.selectedThreadContext.runId}
+            contextSnapshot={relay.selectedThreadContext.snapshot}
+            contextFallbackReason={relay.selectedThreadContext.fallbackReason}
             hasActiveRun={relay.selectedThreadHasActiveRun}
             resumeState={relay.selectedThreadResumeState}
             threadInputBusy={relay.threadInputBusy}

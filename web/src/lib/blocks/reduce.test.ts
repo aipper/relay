@@ -258,3 +258,27 @@ describe("reduceToBlocksIncremental", () => {
     expect(cc.blocks).toHaveLength(0);
   });
 });
+
+describe("reduceToBlocks context events", () => {
+  it("保留 run.context / run.compaction 的系统块顺序、run_id 与 data", () => {
+    const opts = { runTool: "opencode", pinnedRequestId: null };
+    const msgs = [
+      m({ kind: "run.context_cleared", role: "system", text: "context cleared", run_id: "run-2", data: { previous_run_id: "run-1" } }),
+      m({ kind: "run.context", role: "system", text: "context updated", run_id: "run-2", seq: 2, data: { state: "report", captured_at: "2026-12-20T12:00:00Z", used_tokens: 10, window_tokens: 100 } }),
+      m({ kind: "run.compaction", role: "system", text: "context compacted", run_id: "run-2", seq: 3, data: { trigger: "auto", tokens_before: 10 } }),
+      m({ kind: "run.context", role: "system", text: "context updated", run_id: "run-2", seq: 4, data: { state: "unknown", captured_at: "2026-12-20T12:00:01Z", reason: "after_compaction" } }),
+    ];
+    const out = reduceToBlocks(msgs, opts);
+    expect(out.map((b) => b.kind)).toEqual(["run.context_cleared", "run.context", "run.compaction", "run.context"]);
+    expect(out[1]).toMatchObject({ run_id: "run-2", data: { state: "report", used_tokens: 10, window_tokens: 100 } });
+    expect(out[2]).toMatchObject({ run_id: "run-2", data: { trigger: "auto", tokens_before: 10 } });
+    expect(out[3]).toMatchObject({ data: { state: "unknown", reason: "after_compaction" } });
+
+    // Incremental append keeps old block refs and appends context snapshots/compaction in arrival order.
+    const c1 = reduceToBlocksIncremental(null, msgs.slice(0, 2), opts);
+    const c2 = reduceToBlocksIncremental(c1, msgs, opts);
+    expect(c2.blocks.map((b) => b.kind)).toEqual(["run.context_cleared", "run.context", "run.compaction", "run.context"]);
+    expect(c2.blocks[0]).toBe(c1.blocks[0]);
+    expect(c2.blocks[1]).toBe(c1.blocks[1]);
+  });
+});

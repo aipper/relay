@@ -24,12 +24,14 @@ use futures_util::StreamExt;
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation};
 use rand_core::OsRng;
 use relay_protocol::{
-    HostHello, WsEnvelope,
+    HostHello, RUN_COMPACTION_EVENT, RUN_CONTEXT_EVENT, WsEnvelope,
     close_codes::HostCloseReason,
     limits::{RELAY_LIMITS, RelayLimits},
     payload::bound_envelope_payload,
     redaction::Redactor,
+    run_context_fingerprint,
     scalars::{is_valid_identifier, validate_envelope_identifiers},
+    validate_run_compaction_data, validate_run_context_data,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -78,6 +80,8 @@ struct AppState {
     pending_host_rpcs:
         Arc<tokio::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<WsEnvelope>>>>,
     provider_resume_locks: Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// Best-effort per-Run canonical fingerprint of the last persisted `run.context`.
+    context_fingerprints: Arc<tokio::sync::Mutex<HashMap<String, String>>>,
 }
 
 #[derive(Deserialize)]
@@ -915,6 +919,8 @@ fn build_chat_message(
         "run.started" => ("system", "run started".to_string(), None, parsed_data),
         "run.exited" => ("system", "run exited".to_string(), None, parsed_data),
         "run.context_cleared" => ("system", "context cleared".to_string(), None, parsed_data),
+        "run.context" => ("system", "context updated".to_string(), None, parsed_data),
+        "run.compaction" => ("system", "context compacted".to_string(), None, parsed_data),
         _ => return None,
     };
 
@@ -3634,6 +3640,27 @@ async fn handle_host_socket(state: AppState, socket: WebSocket, host_id: String)
         }};
     }
 
+    macro_rules! ack_seq {
+        ($run_id:expr, $seq:expr) => {{
+            let mut sent = true;
+            if let Some(last_seq) = $seq {
+                let ack = WsEnvelope::new(
+                    "run.ack",
+                    serde_json::json!({
+                        "run_id": $run_id,
+                        "last_seq": last_seq
+                    }),
+                );
+                if let Ok(payload) = serde_json::to_string(&ack)
+                    && !try_send_msg!(Message::Text(payload))
+                {
+                    sent = false;
+                }
+            }
+            sent
+        }};
+    }
+
     'main: loop {
         tokio::select! {
             biased;
@@ -3701,6 +3728,44 @@ async fn handle_host_socket(state: AppState, socket: WebSocket, host_id: String)
                         }
                         let run_id = env.run_id.clone().unwrap_or_else(|| "unknown".into());
                         let seq = env.seq;
+
+                        // Context events are strictly validated and fact-deduped at the
+                        // server boundary. Bad/duplicate context frames are consumed for
+                        // ack/spool progression but never persisted, broadcast, or pushed.
+                        let mut context_fingerprint_to_record: Option<String> = None;
+                        if env.r#type == RUN_CONTEXT_EVENT || env.r#type == RUN_COMPACTION_EVENT {
+                            let valid = if env.r#type == RUN_CONTEXT_EVENT {
+                                validate_run_context_data(&env.data)
+                            } else {
+                                validate_run_compaction_data(&env.data)
+                            };
+                            if valid.is_err() {
+                                state.metrics.inc_context_event_dropped();
+                                if !ack_seq!(run_id, seq) { break 'main; }
+                                continue;
+                            }
+                            if env.r#type == RUN_CONTEXT_EVENT {
+                                match run_context_fingerprint(&env.data) {
+                                    Ok(fp) => {
+                                        let duplicate = {
+                                            let map = state.context_fingerprints.lock().await;
+                                            map.get(&run_id) == Some(&fp)
+                                        };
+                                        if duplicate {
+                                            state.metrics.inc_context_event_duplicate();
+                                            if !ack_seq!(run_id, seq) { break 'main; }
+                                            continue;
+                                        }
+                                        context_fingerprint_to_record = Some(fp);
+                                    }
+                                    Err(_) => {
+                                        state.metrics.inc_context_event_dropped();
+                                        if !ack_seq!(run_id, seq) { break 'main; }
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
 
                         if env.r#type == "rpc.response" {
                             if let Err(err) =
@@ -3943,15 +4008,18 @@ async fn handle_host_socket(state: AppState, socket: WebSocket, host_id: String)
                         }
 
                         // Enforce the single payload budget at the server boundary
-                        // before persistence, ack, and broadcast.
-                        let _ = bound_envelope_payload(&mut env.data, &env.r#type);
+                        // before persistence, ack, and broadcast. Context events are
+                        // already bounded/normalized by their strict schema validator.
+                        if env.r#type != RUN_CONTEXT_EVENT && env.r#type != RUN_COMPACTION_EVENT {
+                            let _ = bound_envelope_payload(&mut env.data, &env.r#type);
+                        }
 
                         // Persist minimal event. Skip RPC responses that don't belong to any run to avoid polluting
                         // the DB with an "unknown" run_id.
                         let should_persist = !(env.run_id.is_none() && env.r#type == "rpc.response");
                         if should_persist {
                             let data_json = serde_json::to_string(&env.data).ok();
-                            let _ = db::insert_event(
+                            let insert_res = db::insert_event(
                                 &state.db,
                                 &run_id,
                                 seq,
@@ -3966,24 +4034,20 @@ async fn handle_host_socket(state: AppState, socket: WebSocket, host_id: String)
                                 data_json.as_deref(),
                             )
                             .await;
+                            if insert_res.is_ok()
+                                && let Some(fp) = context_fingerprint_to_record.take()
+                            {
+                                let mut map = state.context_fingerprints.lock().await;
+                                if map.len() >= 4096 {
+                                    map.clear();
+                                }
+                                map.insert(run_id.clone(), fp);
+                            }
                         }
 
                         // Ack to host for spool replay.
-                        if should_persist {
-                            if let Some(last_seq) = seq {
-                                let ack = WsEnvelope::new(
-                                    "run.ack",
-                                    serde_json::json!({
-                                        "run_id": run_id,
-                                        "last_seq": last_seq
-                                    }),
-                                );
-                                if let Ok(payload) = serde_json::to_string(&ack) {
-                                    if !try_send_msg!(Message::Text(payload)) {
-                                        break 'main;
-                                    }
-                                }
-                            }
+                        if should_persist && !ack_seq!(run_id, seq) {
+                            break 'main;
                         }
 
                         state.push.trigger_from_envelope(&env);
@@ -4251,6 +4315,7 @@ async fn main() -> anyhow::Result<()> {
         push: push_service,
         pending_host_rpcs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         provider_resume_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+        context_fingerprints: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
     };
 
     let mut state = state;
@@ -4827,6 +4892,7 @@ mod tests {
             push: push_service,
             pending_host_rpcs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             provider_resume_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            context_fingerprints: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         };
         state.push.start_worker(state.db.clone(), limits);
         let token = jsonwebtoken::encode(
@@ -5549,6 +5615,255 @@ mod tests {
         let _ = host.close(None).await;
         handle.abort();
     }
+    #[tokio::test]
+    async fn host_context_events_are_validated_deduped_projected_and_acked() {
+        let (state, token, addr, handle) = spawn_test_server(fast_limits()).await;
+        let mut host = connect_ws(addr, "/ws/host?host_id=host-ctx&host_token=ctx-token")
+            .await
+            .unwrap();
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "host.hello",
+                "ts": Utc::now().to_rfc3339(),
+                "data": {
+                    "protocol_version": relay_protocol::PROTOCOL_VERSION,
+                    "capabilities": ["rpc.run.start"]
+                }
+            }),
+        )
+        .await;
+        for _ in 0..80 {
+            if state.hosts_tx.read().await.is_online("host-ctx") {
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        let mut app = connect_ws(addr, &format!("/ws/app?token={token}"))
+            .await
+            .unwrap();
+        send_json(
+            &mut app,
+            serde_json::json!({
+                "type": "run.subscribe",
+                "ts": Utc::now().to_rfc3339(),
+                "run_id": "run-ctx",
+                "data": {}
+            }),
+        )
+        .await;
+
+        let base_ts = "2026-12-20T12:00:00Z";
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.started",
+                "ts": Utc::now().to_rfc3339(),
+                "host_id": "host-ctx",
+                "run_id": "run-ctx",
+                "seq": 1,
+                "data": {
+                    "tool": "opencode",
+                    "cwd": "/work",
+                    "project": {
+                        "root_path": "/work",
+                        "name": "work",
+                        "kind": "folder",
+                        "git_remote": null,
+                        "default_branch": null
+                    }
+                }
+            }),
+        )
+        .await;
+        let report = serde_json::json!({
+            "type": "run.context",
+            "ts": Utc::now().to_rfc3339(),
+            "host_id": "host-ctx",
+            "run_id": "run-ctx",
+            "seq": 2,
+            "data": {
+                "state": "report",
+                "captured_at": base_ts,
+                "model": "openai/gpt-5",
+                "used_tokens": 1200,
+                "window_tokens": 128000,
+                "categories": [{"name": "system", "tokens": 300}]
+            }
+        });
+        send_json(&mut host, report.clone()).await;
+        // Invalid: report missing window_tokens and with a forbidden reason field.
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.context",
+                "ts": Utc::now().to_rfc3339(),
+                "host_id": "host-ctx",
+                "run_id": "run-ctx",
+                "seq": 3,
+                "data": {
+                    "state": "report",
+                    "captured_at": base_ts,
+                    "used_tokens": 10,
+                    "reason": "new_run"
+                }
+            }),
+        )
+        .await;
+        // Fact-identical duplicate (only captured_at differs) must be consumed + acked.
+        let mut duplicate = report.clone();
+        duplicate["seq"] = serde_json::json!(4);
+        duplicate["data"]["captured_at"] = serde_json::json!("2026-12-20T12:00:05Z");
+        send_json(&mut host, duplicate).await;
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.compaction",
+                "ts": Utc::now().to_rfc3339(),
+                "host_id": "host-ctx",
+                "run_id": "run-ctx",
+                "seq": 5,
+                "data": {"trigger": "auto", "tokens_before": 1200}
+            }),
+        )
+        .await;
+        send_json(
+            &mut host,
+            serde_json::json!({
+                "type": "run.output",
+                "ts": Utc::now().to_rfc3339(),
+                "host_id": "host-ctx",
+                "run_id": "run-ctx",
+                "seq": 6,
+                "data": {"stream": "stdout", "text": "after-bad-context"}
+            }),
+        )
+        .await;
+
+        // Host receives acks for every seq, including dropped invalid and duplicate frames.
+        let mut acked = Vec::new();
+        timeout(StdDuration::from_secs(3), async {
+            while !acked.contains(&6) {
+                match host.next().await {
+                    Some(Ok(TMessage::Text(text))) => {
+                        let env: WsEnvelope = serde_json::from_str(&text).unwrap();
+                        if env.r#type == "run.ack"
+                            && let Some(last_seq) =
+                                env.data.get("last_seq").and_then(|v| v.as_i64())
+                        {
+                            acked.push(last_seq);
+                        }
+                    }
+                    Some(Ok(_)) => continue,
+                    _ => panic!("host socket closed before acks"),
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for context acks");
+        for seq in 2..=6 {
+            assert!(acked.contains(&seq), "missing ack for seq {seq}: {acked:?}");
+        }
+        assert_eq!(
+            state.metrics.context_events_dropped.load(Ordering::Relaxed),
+            1
+        );
+        assert_eq!(
+            state
+                .metrics
+                .context_events_duplicate
+                .load(Ordering::Relaxed),
+            1
+        );
+
+        // DB has exactly started + one report + compaction + later output; invalid/dup never persisted.
+        let mut kinds: Vec<String> = Vec::new();
+        for _ in 0..100 {
+            kinds = sqlx::query_scalar::<_, String>(
+                "SELECT type FROM events WHERE run_id='run-ctx' ORDER BY id ASC",
+            )
+            .fetch_all(&state.db)
+            .await
+            .unwrap();
+            if kinds.iter().any(|k| k == "run.output") {
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        assert_eq!(
+            kinds,
+            vec!["run.started", "run.context", "run.compaction", "run.output"]
+        );
+
+        // App WS receives only valid new context events and later normal output.
+        let mut app_kinds = Vec::new();
+        timeout(StdDuration::from_secs(3), async {
+            while !app_kinds.iter().any(|k: &String| k == "run.output") {
+                match app.next().await {
+                    Some(Ok(TMessage::Text(text))) => {
+                        let env: WsEnvelope = serde_json::from_str(&text).unwrap();
+                        if env.r#type.starts_with("run.") {
+                            app_kinds.push(env.r#type);
+                        }
+                    }
+                    Some(Ok(_)) => continue,
+                    _ => panic!("app socket closed before context broadcast"),
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for app context broadcast");
+        assert_eq!(
+            app_kinds
+                .iter()
+                .filter(|k| k.as_str() == "run.context")
+                .count(),
+            1
+        );
+        assert_eq!(
+            app_kinds
+                .iter()
+                .filter(|k| k.as_str() == "run.compaction")
+                .count(),
+            1
+        );
+        assert!(app_kinds.iter().any(|k| k == "run.output"));
+
+        // Thread Messages projection exposes the new visible kinds with parsed data.
+        let thread_id: String = sqlx::query_scalar("SELECT thread_id FROM runs WHERE id='run-ctx'")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        let auth = hdr("Authorization", format!("Bearer {token}"));
+        let (status, _, body) = http_raw(
+            addr,
+            "GET",
+            &format!("/threads/{thread_id}/messages?include_output=false"),
+            &[auth],
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let msgs: JsonValue = serde_json::from_str(&body).unwrap();
+        let msgs = msgs.as_array().unwrap();
+        let kinds: Vec<&str> = msgs.iter().map(|m| m["kind"].as_str().unwrap()).collect();
+        assert!(kinds.contains(&"run.context"), "kinds={kinds:?}");
+        assert!(kinds.contains(&"run.compaction"), "kinds={kinds:?}");
+        let report_msg = msgs.iter().find(|m| m["kind"] == "run.context").unwrap();
+        assert_eq!(report_msg["data"]["state"], "report");
+        assert_eq!(report_msg["data"]["used_tokens"], 1200);
+        assert_eq!(report_msg["data"]["window_tokens"], 128000);
+        let compaction_msg = msgs.iter().find(|m| m["kind"] == "run.compaction").unwrap();
+        assert_eq!(compaction_msg["data"]["trigger"], "auto");
+        assert_eq!(compaction_msg["data"]["tokens_before"], 1200);
+        assert!(compaction_msg["data"].get("tokens_after").is_none());
+        assert!(compaction_msg["data"].get("turns_covered").is_none());
+
+        let _ = host.close(None).await;
+        let _ = app.close(None).await;
+        handle.abort();
+    }
+
     fn hdr(k: &str, v: impl Into<String>) -> (String, String) {
         (k.to_string(), v.into())
     }

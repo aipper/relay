@@ -1,6 +1,13 @@
 <script lang="ts">
   import type { UiBlock } from "../blocks/types";
   import { eventBadgeFor } from "../blocks/badges";
+  import {
+    compactionTriggerLabel,
+    contextSummaryLine,
+    formatCompactTokens,
+    parseCompactionData,
+    parseContextSnapshot,
+  } from "../context";
 
   export let blocks: UiBlock[];
   export let renderMarkdownBasic: (src: string) => string;
@@ -110,6 +117,43 @@
         {/if}
         <time class="chat-time">{formatAbsTime(b.ts)}</time>
         <span aria-hidden="true">◇</span>
+      </div>
+    {:else if b.kind === "run.compaction"}
+      {@const compaction = parseCompactionData(b.data)}
+      <div
+        class="run-compaction"
+        data-testid="run-compaction-row"
+        data-trigger={compaction?.trigger ?? ""}
+        role="separator"
+        aria-label={`上下文已压缩 · ${compactionTriggerLabel(compaction?.trigger ?? "")}`}
+      >
+        <span class="run-boundary-line" aria-hidden="true"></span>
+        <span class="event-badge" data-kind="system">系统</span>
+        <span class="run-compaction-label">上下文已压缩</span>
+        <span class="run-compaction-trigger">触发：{compactionTriggerLabel(compaction?.trigger ?? "")}</span>
+        {#if compaction?.tokens_before !== undefined}
+          <span data-testid="compaction-tokens-before">压缩前 {formatCompactTokens(compaction.tokens_before)}</span>
+        {/if}
+        {#if compaction?.tokens_after !== undefined}
+          <span data-testid="compaction-tokens-after">压缩后 {formatCompactTokens(compaction.tokens_after)}</span>
+        {/if}
+        {#if compaction?.turns_covered !== undefined}
+          <span data-testid="compaction-turns-covered">覆盖 {compaction.turns_covered} 轮</span>
+        {/if}
+        <time class="chat-time">{formatAbsTime(b.ts)}</time>
+        <span class="run-boundary-line" aria-hidden="true"></span>
+      </div>
+    {:else if b.kind === "run.context"}
+      {@const contextSnap = parseContextSnapshot(b.data)}
+      <div
+        class="context-snapshot-row"
+        data-testid="context-snapshot-row"
+        data-run-id={b.run_id ?? ""}
+        data-state={contextSnap?.state ?? "unknown"}
+      >
+        <span class="event-badge" data-kind="system">上下文</span>
+        <span class="context-snapshot-text">{contextSummaryLine(contextSnap)}</span>
+        <time class="chat-time">{formatAbsTime(b.ts)}</time>
       </div>
     {:else if b.kind === "run.permission_requested"}
       <div class="chat-row" data-role="system">
@@ -538,4 +582,34 @@
   .context-cleared code { font-size: 11px; color: var(--text); }
   .context-cleared .chat-time { color: var(--text); }
 
+  .run-compaction, .context-snapshot-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+    color: var(--text-dim);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .run-compaction {
+    justify-content: center;
+    margin: 12px 0 10px;
+    padding: 6px 10px;
+    border: 1px dashed var(--border-strong, var(--border));
+    border-radius: 999px;
+    background: var(--surface-2);
+  }
+  .run-compaction-label { color: var(--text); }
+  .run-compaction-trigger { color: var(--text-dim); }
+  .run-compaction .chat-time { color: var(--text-dim); }
+  .context-snapshot-row {
+    margin: 6px 0;
+    padding: 2px 0;
+  }
+  .context-snapshot-text {
+    min-width: 0;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
 </style>
