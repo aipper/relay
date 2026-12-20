@@ -39,3 +39,11 @@ _Avoid_: branch, clone
 **Handoff Snapshot**:
 从源 **Thread** 某一边界构造的有界只读历史文件，保存在目标 **Host** 的 relay 状态目录中，供 Fork 的新 **Run** 通过路径引用。
 _Avoid_: transcript copy, context dump
+
+**Context Snapshot (`run.context`)**:
+Host 在某个 **Run** 内上报的上下文状态联合快照，状态为 `report` / `estimate` / `percentage` / `unknown`；没有可靠值时显式为 `unknown` 并带 closed-set reason，不以旧值或本地字符估算填充。
+_Avoid_: token estimate dashboard, fake context meter
+
+**Compaction (`run.compaction`)**:
+Provider 对本 **Run** 上下文执行压缩的边界事件，记录 trigger 与可选的压缩前后 token/轮次数；缺失字段省略，不填 0；压缩后上下文状态降为 `unknown` 直到新的合法 `run.context`。
+_Avoid_: context cleared, transcript summary

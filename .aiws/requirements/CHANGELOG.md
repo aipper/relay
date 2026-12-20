@@ -1,5 +1,9 @@
 # Requirements Changelog
 
+## 2026-12-20
+- SRV-005：Context 状态快照与压缩事件（ADR 0012–0013，路线图 P3 `context-events`）：新增 `run.context` 四态联合快照（`report`/`estimate`/`percentage`/`unknown`，`captured_at`、可选 `model`/`auto_compact_at_tokens`/`categories[]`、`unknown` closed-set reason 去重）与 `run.compaction`（trigger、可选 before/after/turns 缺失省略）；限额入 `RELAY_LIMITS`（model 256B、categories 64 项/名称 80B、结构化 8 KiB）；hostd 从 OpenCode usage/context 采集并按 UTF-8 安全归一化/降级，server 二次校验/去重/坏事件不落库不广播不打断输出/Run 终态；`run.context_cleared` 后新 Run 初始 `unknown`。
+- WEB-083：PWA 删除 `uiBlocks.length` 假仪表，新增真实四态上下文仪表（report/estimate/percentage/unknown、percentage 文本不截断仅条形视觉截断、unknown 不沿用旧 Run 值）与 compaction 历史块；Thread 顶部显示活动或最新 Run 上下文值，旧值随历史保留。
+
 ## 2026-12-18
 - SRV-004：Thread / Provider Session 模型（ADR 0001–0011）：`threads`/`provider_sessions` 表与唯一绑定、`runs.thread_id` 不可改与单活动 Run、`/threads*` 取代 `/sessions*`、Thread 跨 Run 消息投影（全局 `events.id` 游标）、`rpc.provider_sessions.list/search/resume`、自动恢复/clear/`run.context_cleared` 边界、Fork + Host 状态目录 Handoff Snapshot 路径。
 - WEB-073：PWA Thread 生命周期重写：侧栏一 Thread 一行与跨 Run 时间线/Run 边界、无活动 Run 自动恢复提示与失败“开启新上下文”、clear/Fork 入口与状态、Provider Session 导入 UI（显式 Project，替换裸 Session ID 输入）。

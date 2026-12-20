@@ -1,0 +1,23 @@
+{
+  "ws_change_version": 2,
+  "id": "context-events",
+  "title": "Context 状态快照与压缩事件 + PWA 真实上下文仪表（ADR 0012–0013）",
+  "phase": "in-progress",
+  "created_at": "2026-12-20T11:34:17Z",
+  "base_truth_files": {
+    "AI_PROJECT.md": {
+      "mtime": 1785393132,
+      "sha256": "394d09dd6af812711bddd7219d4eb25954d4fde452ff9e3ca978d760c21f9af6"
+    },
+    "AI_WORKSPACE.md": {
+      "mtime": 1789634275,
+      "sha256": "d27fb1bca53205ea6ab8cff4af4e7dfbc1d91a612b2f0d5995732faf367bfb4e"
+    },
+    "REQUIREMENTS.md": {
+      "mtime": 1797766489,
+      "sha256": "69ffe5228aa2aed8f32ada18997252fe4ed58c841565f04819e3556346184700"
+    }
+  },
+  "base_branch": "main",
+  "base_branch_set_at": "2026-12-20T11:34:17Z"
+}

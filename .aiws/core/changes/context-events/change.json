@@ -1,0 +1,1 @@
+{"schema_version":1,"kind":"change","id":"context-events","title":"Context 状态快照与压缩事件 + PWA 真实上下文仪表（ADR 0012–0013）","status":"active","revision":1,"coordinator_owner_id":"cli-coordinator","created_at":"2026-12-20T11:34:17.000Z","updated_at":"2026-12-20T11:34:17.000Z"}

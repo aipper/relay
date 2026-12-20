@@ -92,12 +92,14 @@
 - 目标：
   - 使用统一模型：**Thread**（Project 下持久工作历史，UI“会话”仅指 Thread）/ **Run**（一次执行实例与 `(run_id, seq)` 事件流）/ **Provider Session**（provider 原生可恢复句柄）/ **App Session**（仅认证）；术语真值见 `GLOSSARY.md`，决策见 `docs/adr/0001`–`0013`。
   - Thread 列表/历史时间线可在 PWA 查看与切换：跨多个 Run 以全局 `events.id` 游标投影，并显示 Run 边界与 `run.context_cleared` 清空分界；同一 Thread 至多一个活动 Run。
+  - 上下文状态由 Host 以 `run.context` 状态快照与 `run.compaction` 压缩边界上报，PWA 展示真实四态上下文仪表与压缩记录（详细条款见 `SRV-005` 与 `WEB-083`）。
   - 支持无活动 Run 的 Thread 发送时自动恢复最新 Provider Session（失败明确报错、不静默新建）、clear（同 Thread 换新 Provider Session + 新 Run、旧历史只读保留）与 Fork（同 Project 新 Thread + 新 Provider Session + 只读 Handoff Snapshot 路径）。
 - 非目标：
   - 不实现 Happy 的跨端加密同步与离线合并策略。
 - 验收（dev）：
   - `/threads`、`/threads/recent`、`/threads/:thread_id`、`/threads/:thread_id/messages` 提供 Thread 列表、详情与跨 Run 消息投影；`/sessions*` 别名被移除；`/runs*` 继续作为执行流接口；`/auth/session` 仅作为 App Session 端点。
   - web 端能按 Thread 选择/切换并展示对应历史，无活动 Run 时发送自动恢复（或硬失败），可 clear 与 Fork；详细条款见 `SRV-004` 与 `WEB-073`。
+  - hostd 从 provider 原生 usage/context 上报 `run.context`（`report`/`estimate`/`percentage`/`unknown`）与 `run.compaction`，server 二次校验/去重/透传，web 用真实上下文仪表替换消息数估算；详细条款见 `SRV-005` 与 `WEB-083`。
 
 #### H2：Messages / Rendering（对齐 Happy 的 “chat interface + markdown”）
 
@@ -441,6 +443,18 @@
   - Thread 上下文条/头部提供“新上下文”（clear）与“Fork 当前会话”入口：clear 需处理旧 Run 停止等待/失败报错/新 Run 切换与历史保留；Fork 以新 Thread 打开（带进行中状态与失败错误，不回退内联），核心交互支持当前最新边界，协议为逐消息边界保留游标；错误/加载/禁用状态有可测中文文案与 `aria-live`/`role="alert"`。
   - Provider Session 导入 UI：Launch/启动页用 host 原生 Provider Session 搜索/列表替换裸 `Session ID` 输入；默认突出未绑定条目，已绑定条目标明所属 Thread 并可打开；恢复未绑定会话必须由用户显式选择/确认 Project（可用 hostd 解析结果预填），不可恢复原因可见且不可点击恢复；修复旧“继续此会话”静默新开 provider session 的缺陷。
   - 验收：vitest（Thread/Run 分组、恢复/clear/fork 状态、线程游标 helper）；Playwright desktop/tablet/mobile 覆盖 Thread 切换不重复、活动/历史 Run、自动恢复成功/失败硬错、clear 分界/旧历史、Fork 新 Thread + 快照路径/失败不内联、Provider Session 未绑定导入显式 Project；1440/768/390 Thread 列表/时间线/Run 边界/恢复提示/Fork 状态截图与 DOM/对比度/A11y 探针按冻结 `## Frontend plan`；`cd web && bun run test:unit`、`node node_modules/vite/bin/vite.js build`、Playwright 全项目、`cargo test --workspace` 全绿；旧 `session-fork.spec.ts` 的误导性裸 Session ID 断言更新为 Provider Session 导入语义。
+- [Req_ID: SRV-005] Context 状态快照与压缩事件：Host 上报 + Server 校验/去重（ADR 0012–0013，路线图 P3 `context-events`）：
+  - 协议事件：新增 `run.context` 状态联合快照（`report`/`estimate`/`percentage`/`unknown`，含必填 `captured_at`、可选 `model`；`report` 必填 `used_tokens`+`window_tokens>0` 并可带 `auto_compact_at_tokens`/`categories[]`/`categories_omitted`；`estimate` 必填 `used_tokens` 并可带 `window_tokens`；`percentage` 必填 `percent` 且不截断允许 >100；`unknown` 必填 closed-set `reason` 并剔除全部数值/类别字段；所有 token 数为非负有限整数、`percent` 为非负有限数）；新增 `run.compaction`（必填 `trigger`：`auto`/`provider_command`/`relay_command`；可选 `tokens_before`/`tokens_after`/`turns_covered`，缺失省略绝不填 0）；`run.context_cleared` 保持 thread-model 首事件语义，新 Run 上下文初始为 `unknown`。
+  - 限额与归一化：`model` ≤256 字节、`categories` ≤64 项、类别名 ≤80 字节进入 `RELAY_LIMITS` 与协议文档 pin 测试；hostd 发出前按 UTF-8 安全截断/归一化，类别超限保留顺序仅丢尾部并累计 `categories_omitted`；序列化仍受结构化 payload 8 KiB 上限约束（先做协议归一化，超限丢类别尾部并计数，仍超限则降级 `unknown reason=extraction_failed`，绝不发坏 schema）。
+  - Hostd 采集与降级：至少 OpenCode（serve 最后/最新主线程 assistant 响应 usage 或 `/context`；`estimate.used_tokens = input + cache_read + cache_creation`，是模型本次读入上下文大小非累计账单；`window_tokens` 仅在模型上下文上限已知时携带；`report`/`percentage` 仅在 provider 给出权威结构值时上报）；provider 不支持、格式解析失败/字段非法、模型切换、compaction、clear、新 Run、provider 重启无可靠值统一降级为 `unknown` closed-set reason（`unsupported`/`extraction_failed`/`model_changed`/`after_compaction`/`after_clear`/`new_run`）；同一 reason 不重复刷事件直到新合法 `run.context` 或状态变化；绝不本地字符估算兜底，日志只记聚合计数/原因分布，不打印原始 usage/transcript。
+  - Compaction 与模型切换协同：收到 provider compaction 开始/结束或检测到模型切换后按语义落 `run.compaction`/`unknown`，compaction 必须在 turn 终态前收口未终结项；compaction 后状态转 `unknown`（`after_compaction`）直到新的合法 `run.context` 到达；模型切换后 `unknown model_changed` 直到新合法快照。
+  - Server 校验/去重/投影：server 落库/转发前按同一 schema 二次校验，坏事件不持久化不广播、只记聚合计数并作为已消费推进 ack/spool（不打断普通输出、工具事件或 Run 终态）；事实相同的重复快照（忽略 `captured_at`、省略/0 `categories_omitted` 等价）不重复落库/广播；server 不自行估算或改写 host 上报数值；Thread Messages/WS 暴露 `run.context`、`run.compaction` 事件。
+  - 测试：protocol round-trip/各状态必填与禁止字段/limits pin/UTF-8 截断/omitted 计数；hostd 真实 usage 映射、compaction 收口、model_changed/after_clear/new_run/unsupported/extraction_failed 去重与不吃本地字符估算、日志不含原始 usage；server 二次校验坏事件丢弃不打断流/Run 终态、去重、Thread Messages/WS 投影；`cargo fmt --check`、`cargo clippy --all-targets --all-features`、`cargo test --workspace` 全绿。
+- [Req_ID: WEB-083] PWA 真实上下文仪表与压缩历史展示（ADR 0012–0013）：
+  - 删除基于 `uiBlocks.length` 的假上下文仪表；新增真实上下文仪表支持 `report`/`estimate`/`percentage`/`unknown` 四态并沿用既有 `web/src/app.css` tokens（不新增颜色 hex/前端依赖）：`report` 显示 used/window（及可选自动压缩阈值与可访问的分类明细）；`estimate` 标注“估算”，显示 used 与可选 window；`percentage` 文本如实显示 provider percent（允许 >100，如 `128%`），仅条形视觉截断到 100%；`unknown` 显示“待上报/未知”与本地化 reason，不带旧值/百分比/used；所有状态暴露稳定 `data-testid` 与无障碍文本。
+  - Thread 顶部显示当前活动 Run 或最新 Run 的上下文值；无快照默认 `unknown`（新 Run 待上报）；compaction/clear/model_changed/切换 Run 或 Thread 时立即清掉旧 Run 数值，绝不沿用旧 Run；旧 Run 的 `run.context`/`run.compaction` 事件保留为时间线系统块；`run.compaction` 块显示“上下文已压缩”+ trigger 本地化文案与可选 before/after/turns（缺失省略不显示 0）；`run.context_cleared` 清空分界保持并复位仪表。
+  - 测试与验收：vitest 覆盖 token/percent 格式化（含 >100 不截断文本）、四态解析、Thread 当前/最新 Run 选择、unknown 清除旧值与 compaction 文案；Playwright desktop/tablet/mobile 覆盖 report/estimate/percentage(>100)/unknown 展示、compaction 后 unknown、clear 复位、WS 新事件更新与去重、旧 Run 历史保留；1440/768/390 截图 + DOM/对比度/A11y 探针按冻结 `## Frontend plan`；`cd web && node node_modules/vitest/vitest.mjs run`、`vite build`、Playwright 全项目全绿。
+
 ## 配置与安全（Configuration & Security Requirements）
 
 - 禁止提交 secrets；运行时配置放在 `conf/env`（或 `.env`）并确保被 `.gitignore` 忽略。
