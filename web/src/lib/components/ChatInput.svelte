@@ -243,7 +243,7 @@
           ? "会话已结束：发送前会先确认，建议新建会话"
           : selectedAwaiting && (awaitingIsApproval(selectedAwaiting) || awaitingWantsYesNo(selectedAwaiting))
             ? "待确认（Proceed?）：输入 y/n 或用上方按钮"
-            : "输入消息（/ 命令，# 快速 prompt，Enter 发送）"
+            : "输入消息（/ 命令）"
       }
       disabled={!selectedRunId || status !== "connected" || threadBusy}
     ></textarea>
@@ -446,9 +446,10 @@
       height: 32px;
     }
     .chat-textarea {
-      font-size: 15px;
+      font-size: var(--fs-input);
+      line-height: 1.4;
       min-height: 32px;
-      padding: 6px 10px;
+      padding: 5px 8px;
     }
   }
 

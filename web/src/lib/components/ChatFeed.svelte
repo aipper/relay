@@ -308,6 +308,9 @@
       padding: var(--s-2);
       border-radius: var(--radius-md);
     }
+    .scroll-btn {
+      bottom: calc(168px + env(safe-area-inset-bottom, 0px));
+    }
     .quick-options {
       gap: 6px;
       margin-top: 8px;

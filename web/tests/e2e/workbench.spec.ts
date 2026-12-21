@@ -175,4 +175,120 @@ test.describe("工作台式详情（WEB-085）", () => {
     await expect(page.locator("#wb-panel-todos")).toContainText("检查 workbench 截图");
     await expect(page.getByTestId("wb-tab-todos").locator(".wb-count")).toHaveText("1");
   });
+
+  test("390：H5 字号阶梯统一，scroll-btn 不遮挡 composer，控件触控高度达标", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await login(page);
+
+    // 概览：统计卡 2×2、字号 12/24；会话行 14/12；tab 14。
+    const overview = await page.evaluate(() => {
+      const stats = document.querySelector(".stat-cards") as HTMLElement;
+      const label = document.querySelector(".stat-card-label") as HTMLElement;
+      const value = document.querySelector(".stat-card-value") as HTMLElement;
+      const tab = document.querySelector(".sl-tab") as HTMLElement;
+      const title = document.querySelector("button.sl-row .sl-title") as HTMLElement;
+      const meta = document.querySelector("button.sl-row .sl-meta") as HTMLElement;
+      return {
+        cols: getComputedStyle(stats).gridTemplateColumns.split(" ").filter(Boolean).length,
+        labelFs: getComputedStyle(label).fontSize,
+        valueFs: getComputedStyle(value).fontSize,
+        tabFs: getComputedStyle(tab).fontSize,
+        titleFs: getComputedStyle(title).fontSize,
+        metaFs: getComputedStyle(meta).fontSize,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      };
+    });
+    expect(overview.cols).toBe(2);
+    expect(overview.labelFs).toBe("12px");
+    expect(overview.valueFs).toBe("24px");
+    expect(overview.tabFs).toBe("14px");
+    expect(overview.titleFs).toBe("14px");
+    expect(overview.metaFs).toBe("12px");
+    expect(overview.scrollWidth).toBeLessThanOrEqual(overview.innerWidth);
+
+    await openRelayRun(page);
+    await expect(page.locator(".event-badge").first()).toBeVisible({ timeout: 10000 });
+
+    // 详情：标题 16 / 头部按钮 13+34px / 上下文 12 / 事件元信息 12 / composer 16。
+    const detail = await page.evaluate(() => {
+      const fs = (sel: string) => getComputedStyle(document.querySelector(sel) as HTMLElement).fontSize;
+      const btn = document.querySelector(".detail-actions button") as HTMLElement;
+      const title = document.querySelector(".detail-title-main") as HTMLElement;
+      const feed = document.querySelector(".chat-feed") as HTMLElement;
+      feed.scrollTop = 0;
+      feed.dispatchEvent(new Event("scroll"));
+      return {
+        titleFs: fs(".detail-title-main"),
+        titleOverflow: title.scrollWidth > title.clientWidth + 1,
+        btnFs: getComputedStyle(btn).fontSize,
+        btnMinH: Math.round(btn.getBoundingClientRect().height),
+        ctxFs: fs(".context-bar"),
+        badgeFs: fs(".event-badge"),
+        timeFs: fs(".chat-time"),
+        inputFs: fs(".chat-textarea"),
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      };
+    });
+    expect(detail.titleFs).toBe("16px");
+    expect(detail.btnFs).toBe("13px");
+    expect(detail.btnMinH).toBeGreaterThanOrEqual(34);
+    expect(detail.ctxFs).toBe("12px");
+    expect(detail.badgeFs).toBe("12px");
+    expect(detail.timeFs).toBe("12px");
+    expect(detail.inputFs).toBe("16px");
+    expect(detail.scrollWidth).toBeLessThanOrEqual(detail.innerWidth);
+
+    // scroll-btn 悬浮在 composer 上方，不遮挡输入区。
+    const scrollBtn = page.locator(".scroll-btn");
+    await expect(scrollBtn).toBeVisible();
+    const gap = await page.evaluate(() => {
+      const b = document.querySelector(".scroll-btn")!.getBoundingClientRect();
+      const c = document.querySelector(".chat-input-wrapper")!.getBoundingClientRect();
+      return { btnBottom: Math.round(b.bottom), composerTop: Math.round(c.top) };
+    });
+    expect(gap.btnBottom).toBeLessThanOrEqual(gap.composerTop - 8);
+
+    // 工作台抽屉：标题 15 / tab 14 / 按钮 13+40px / 输入 16；终端工具条 36px + 13px。
+    await page.getByTestId("workbench-toggle").click();
+    await expect(page.getByTestId("workbench-pane")).toBeVisible();
+    const drawer = await page.evaluate(() => {
+      const fs = (sel: string) => getComputedStyle(document.querySelector(sel) as HTMLElement).fontSize;
+      const btn = document.querySelector(".wb-btn") as HTMLElement;
+      return {
+        titleFs: fs(".wb-title"),
+        tabFs: fs(".wb-tab"),
+        labelFs: fs(".wb-label"),
+        btnFs: getComputedStyle(btn).fontSize,
+        btnH: Math.round(btn.getBoundingClientRect().height),
+        inputFs: fs(".wb-input"),
+      };
+    });
+    expect(drawer.titleFs).toBe("15px");
+    expect(drawer.tabFs).toBe("14px");
+    expect(drawer.labelFs).toBe("12px");
+    expect(drawer.btnFs).toBe("13px");
+    expect(drawer.btnH).toBeGreaterThanOrEqual(40);
+    expect(drawer.inputFs).toBe("16px");
+
+    await page.getByTestId("wb-tab-terminal").click();
+    const term = await page.evaluate(() => {
+      const input = document.querySelector("#wb-panel-terminal .output-searchbar input") as HTMLElement;
+      const btn = document.querySelector("#wb-panel-terminal .output-toolbar button") as HTMLElement;
+      return {
+        inputFs: getComputedStyle(input).fontSize,
+        inputH: Math.round(input.getBoundingClientRect().height),
+        btnFs: getComputedStyle(btn).fontSize,
+        btnH: Math.round(btn.getBoundingClientRect().height),
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      };
+    });
+    expect(term.inputFs).toBe("16px");
+    expect(term.inputH).toBeGreaterThanOrEqual(36);
+    expect(term.btnFs).toBe("13px");
+    expect(term.btnH).toBeGreaterThanOrEqual(36);
+    expect(term.scrollWidth).toBeLessThanOrEqual(term.innerWidth);
+  });
 });

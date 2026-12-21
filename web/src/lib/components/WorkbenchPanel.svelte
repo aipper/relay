@@ -781,20 +781,79 @@
     .wb-panel {
       padding: 10px;
     }
-    .wb-input,
-    .wb-todo-wrap :global(input:not([type="checkbox"])) {
-      font-size: 16px;
+    .wb-title {
+      font-size: 15px;
+    }
+    .wb-sub {
+      font-size: var(--fs-meta);
     }
     .wb-tab {
       height: 40px;
+      font-size: var(--fs-ui);
+    }
+    .wb-count {
+      font-size: var(--fs-micro);
+    }
+    .wb-label,
+    .wb-subhead {
+      font-size: var(--fs-meta);
+    }
+    .wb-input,
+    .wb-todo-wrap :global(input:not([type="checkbox"])) {
+      font-size: var(--fs-input);
     }
     .wb-btn {
       height: 40px;
       min-height: 40px;
+      font-size: 13px;
     }
     .wb-close {
       width: 40px;
       height: 40px;
+    }
+    .wb-empty,
+    .wb-error,
+    .wb-warn {
+      font-size: 13px;
+    }
+    .wb-pre {
+      font-size: var(--fs-meta);
+    }
+    .wb-match {
+      font-size: var(--fs-meta);
+    }
+    .wb-match code {
+      font-size: var(--fs-micro);
+    }
+    .wb-todo-wrap :global(button) {
+      min-height: 40px;
+      font-size: 13px;
+    }
+    .wb-todo-wrap :global(li) {
+      font-size: 13px;
+    }
+    .wb-todo-wrap :global(strong) {
+      font-size: var(--fs-meta);
+    }
+    .wb-panel.terminal :global(.output-searchbar input) {
+      height: 36px;
+      font-size: var(--fs-input);
+      padding: 0 8px;
+    }
+    .wb-panel.terminal :global(.output-toolbar button) {
+      height: 36px;
+      min-height: 36px;
+      padding: 0 8px;
+      font-size: 13px;
+    }
+    .wb-panel.terminal :global(.output-count) {
+      font-size: var(--fs-meta);
+    }
+    .wb-panel.terminal :global(.output-feed) {
+      min-height: 180px;
+    }
+    .wb-panel.terminal :global(.output-pre) {
+      font-size: var(--fs-meta);
     }
   }
 </style>

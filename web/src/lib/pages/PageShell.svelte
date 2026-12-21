@@ -408,4 +408,14 @@
       height: 20px;
     }
   }
+
+  @media (max-width: 767px) {
+    .conn-badge {
+      font-size: var(--fs-meta);
+    }
+
+    .nav-label {
+      font-size: var(--fs-micro);
+    }
+  }
 </style>

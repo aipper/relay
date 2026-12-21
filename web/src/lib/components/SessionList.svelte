@@ -1281,7 +1281,27 @@
 
   @media (max-width: 640px) {
     .sl-search input {
-      font-size: 16px;
+      font-size: var(--fs-input);
+    }
+
+    .sl-tab {
+      font-size: var(--fs-ui);
+    }
+
+    .sl-project-name {
+      font-size: 13px;
+    }
+
+    .sl-title {
+      font-size: var(--fs-ui);
+    }
+
+    .sl-meta {
+      font-size: var(--fs-meta);
+    }
+
+    .sl-count {
+      font-size: var(--fs-micro);
     }
 
     .sl-row {

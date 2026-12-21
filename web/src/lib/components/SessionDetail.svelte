@@ -991,10 +991,21 @@
       margin-top: var(--s-1);
       padding: var(--s-2);
       gap: var(--s-1) var(--s-2);
-      font-size: 11px;
+      font-size: var(--fs-meta);
     }
     .ctx-item code {
-      font-size: 11px;
+      font-size: var(--fs-meta);
+    }
+    .model-select {
+      font-size: 13px;
+    }
+    .ctx-refresh {
+      height: 44px;
+      padding: 0 12px;
+      font-size: 13px;
+    }
+    .thread-action-btn {
+      font-size: 13px;
     }
     .ctx-cwd {
       flex: 1 1 140px;
@@ -1019,7 +1030,7 @@
       gap: 2px;
     }
     .detail-title-main {
-      font-size: 13px;
+      font-size: var(--fs-title);
       line-height: 1.25;
       white-space: nowrap;
       overflow: hidden;
@@ -1034,11 +1045,12 @@
       display: none;
     }
     .workbench-toggle {
-      padding: 0 7px;
+      padding: 0 8px;
     }
     .detail-actions button {
-      font-size: 12px;
-      padding: 4px 8px;
+      font-size: 13px;
+      min-height: 34px;
+      padding: 0 9px;
       border-radius: 10px;
     }
   }

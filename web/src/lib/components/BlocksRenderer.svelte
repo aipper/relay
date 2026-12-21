@@ -554,6 +554,10 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      font-size: var(--fs-meta);
+    }
+    .event-badge {
+      font-size: var(--fs-meta);
     }
   }
 

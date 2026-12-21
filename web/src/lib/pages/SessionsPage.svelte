@@ -423,20 +423,44 @@
   .stat-card[data-kind="pending"] .stat-card-value { color: color-mix(in srgb, var(--warning) 62%, var(--text)); }
 
   .mobile-overview-chrome .stat-cards {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--s-2);
   }
 
   .mobile-overview-chrome .stat-card {
-    padding: var(--s-2);
+    padding: var(--s-2) var(--s-3);
+    gap: 2px;
   }
 
   .mobile-overview-chrome .stat-card-label {
-    font-size: 11px;
+    font-size: var(--fs-meta);
   }
 
   .mobile-overview-chrome .stat-card-value {
-    font-size: 18px;
+    font-size: var(--fs-metric);
+    line-height: 1.15;
+  }
+
+  .mobile-overview-chrome .stat-card-sub {
+    font-size: var(--fs-meta);
+  }
+
+  .mobile-overview-chrome .icon-btn {
+    font-size: var(--fs-ui);
+  }
+
+  @media (max-width: 767px) {
+    .overview-heading h2 {
+      font-size: 15px;
+    }
+
+    .pending-title {
+      font-size: 14px;
+    }
+
+    .pending-meta {
+      font-size: var(--fs-meta);
+    }
   }
 
   .tools-bar {

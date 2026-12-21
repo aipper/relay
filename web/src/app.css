@@ -97,6 +97,13 @@
   --r-pill: 999px;
   --t-fast: 120ms;
   --t-base: 180ms;
+  /* H5 typography scale: micro / meta / ui / title / input / metric */
+  --fs-micro: 11px;
+  --fs-meta: 12px;
+  --fs-ui: 14px;
+  --fs-title: 16px;
+  --fs-input: 16px;
+  --fs-metric: 24px;
 }
 
 :root body {

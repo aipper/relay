@@ -462,6 +462,12 @@
 
 
 
+- [Req_ID: WEB-086] H5 字号层级统一与可读性优化：
+    - 统一 H5（≤767px，390×844）字号阶梯：micro 11 / meta 12 / UI 14 / title 16 / input 16 / metric 24；概览统计卡改为 2×2 网格（标签 12 / 数值 24），会话行标题 14 / meta 12 / tab 14。
+    - 详情标题 16px、头部按钮 13px/34px、上下文条 12px、快捷按钮 13px、事件徽章与时间 12px、composer 输入 16px 且占位文案不换行；工作台抽屉标题 15 / tab 14 / 控件 13 / 输入 16，终端工具条按钮 36px。
+    - 修复 H5 对话区「↓ 最新」悬浮按钮遮挡 composer；桌面（≥768px）排版不变；双主题对比度 ≥4.5、无横向溢出。
+    - 验证：unit/build、聚焦与全量 Playwright、H5 390×844 截图；证据 `.aiws/changes/h5-typography-polish/evidence/verify-2026-12-21.md`。
+
 - [Req_ID: WEB-085] PWA 工作台式详情改版（参考 Kettu 工作台思路，独立实现）：
     - 详情页提供可折叠右侧工作台，包含 文件 / Diff / 终端 / 待办 四个 tab；复用既有 store 的文件读取/搜索、Git 状态/Diff、OutputView 与 TodoPanel 能力，不新增协议。
     - ≥1280px（1440）默认展开 360px 工作台并持久化开关偏好；<1280px（1024/768/390）默认收起，点「工作台」以右侧抽屉+遮罩打开，关闭按钮/遮罩/Esc 关闭并归还焦点。
