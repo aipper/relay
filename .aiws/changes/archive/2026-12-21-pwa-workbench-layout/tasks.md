@@ -23,8 +23,8 @@
 - [x] 2.1 `cd web && bun run test:unit && bun run build`
 - [x] 2.2 focused Playwright（workbench/layout/contrast/mobile/sidebar）
 - [x] 2.3 全量 Playwright + 1440/1024/768/390 截图 + 对比度门禁
-- [ ] 2.4 `requirements_contract.py validate` 与 `ws_change_check.py --strict --check-evidence --check-scope`
+- [x] 2.4 `requirements_contract.py validate` 与 `ws_change_check.py --strict --check-evidence --check-scope`
 
 ## 3. 交付与归档
 
-- [ ] 3.1 写 evidence + spec/quality review，提交、归档并 ff 合并 main
+- [x] 3.1 写 evidence + spec/quality review，提交、归档并 ff 合并 main
