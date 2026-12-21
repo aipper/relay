@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "goal_candidate",
+  "goal_contract_version": 1,
+  "goal_id": "relay-backlog",
+  "candidate_id": "web-032-error-summary",
+  "title": "详情页错误摘要 exit_code + stderr（WEB-032）",
+  "status": "queued",
+  "record_revision": 1,
+  "goal_record_revision": 2,
+  "owner_id": "cli-coordinator",
+  "source_revision": "WEB-032",
+  "created_at": "2026-12-21T07:43:30.125Z",
+  "updated_at": "2026-12-21T07:43:30.125Z",
+  "content_sha256": "9d5d4671496f9fef50e6db265a40ef1deb5ab98452beb046f4fd5c070543d5e0"
+}

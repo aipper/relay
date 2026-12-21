@@ -1,6 +1,8 @@
 # Requirements Changelog
 
 ## 2026-12-21
+- WEB-060：输出页自动滚动暂停后 10s 无操作自动恢复（含暂停按钮与手动滚动重置计时，不弹 toast）；补齐 store 输出文本/搜索高亮派生与 OutputView 自动滚底、已暂停右上角状态。
+## 2026-12-21
 - SRV-006：Pi RPC runtime 集成：hostd 以 `pi --mode rpc` 子进程运行 `tool:"pi"`，映射 `run.output`、`tool.call`/`tool.result`（`actor:"pi"`）、`run.context` estimate（`input + cacheRead + cacheWrite`，排除 output，跳过 0/aborted）、`run.compaction` 与 `run.exited`；支持 `provider_session`（`provider:"pi"`, `transcript_file` 位于 `<relay_state_dir>/pi-sessions`）扫描/恢复与上下文 catch-up、`pi --list-models` + settings 默认模型、`rpc.host.set_default_model` 可选 `tool:"pi"`；CLI 增加 `relay pi` 与 `--tool pi`，PWA 支持 Pi 启动/模型/导入与 run.output 渲染；保持 opencode/协议兼容。
 
 ## 2026-12-20

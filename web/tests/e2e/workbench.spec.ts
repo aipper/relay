@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "./fixtures/app";
 
-async function login(page: Page) {
-  await page.goto("/");
+async function login(page: Page, path = "/") {
+  await page.goto(path);
   await page.waitForLoadState("domcontentloaded");
   await page.waitForTimeout(400);
   if (await page.getByRole("textbox", { name: "用户名" }).isVisible().catch(() => false)) {
@@ -42,6 +42,33 @@ async function measure(page: Page) {
 test.describe("工作台式详情（WEB-085）", () => {
   test.beforeEach(async ({}, testInfo) => {
     test.skip(testInfo.project.name !== "desktop", "固定 1440/1024/768/390 视口矩阵");
+  });
+
+  test("1440：输出暂停后 10s 无操作自动恢复，手动滚动重置计时且不提示", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await login(page, "/?e2e_output=long");
+    await openRelayRun(page);
+    await page.getByTestId("wb-tab-terminal").click();
+
+    const panel = page.locator("#wb-panel-terminal");
+    const feed = panel.locator(".output-feed");
+    await expect(feed).toContainText("line 240:");
+    await expect.poll(async () => feed.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight))).toBeLessThanOrEqual(8);
+
+    const actions = panel.locator(".output-actions");
+    await actions.getByRole("button", { name: "暂停" }).click();
+    await expect(panel.getByRole("button", { name: "已暂停" })).toBeVisible();
+
+    await page.waitForTimeout(3000);
+    await feed.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event("scroll")); });
+    await expect(actions.getByRole("button", { name: "跳到最新" })).toBeVisible();
+    await page.waitForTimeout(8000);
+    await expect(panel.getByRole("button", { name: "已暂停" })).toBeVisible();
+
+    await expect(actions.getByRole("button", { name: "暂停" })).toBeVisible({ timeout: 5000 });
+    await expect(panel.getByRole("button", { name: "已暂停" })).toHaveCount(0);
+    await expect.poll(async () => feed.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight))).toBeLessThanOrEqual(8);
+    await expect(page.locator(".toast")).toHaveCount(0);
   });
 
   test("1440：默认展开三栏，四 tab 可切换，可收起并持久化偏好", async ({ page }) => {

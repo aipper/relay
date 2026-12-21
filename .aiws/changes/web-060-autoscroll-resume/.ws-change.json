@@ -1,0 +1,9 @@
+{
+  "ws_change_version": 2,
+  "id": "web-060-autoscroll-resume",
+  "title": "输出暂停后 10s 自动恢复（WEB-060）",
+  "phase": "in-progress",
+  "created_at": "2026-12-21T07:45:18Z",
+  "base_branch": "main",
+  "base_branch_set_at": "2026-12-21T07:45:21Z"
+}

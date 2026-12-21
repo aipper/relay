@@ -16,6 +16,7 @@ import {
   fetchWithTimeout, isRecord, dataString, dataBool, dataAny,
   toWsBase, isProbablyInsecureUrl, parseHostToolStatuses,
   appendTerminalChunk,
+  computeOutputMatches, renderOutputHtml,
   truncateTail, truncateHead, inferDefaultApiBaseUrl,
   uid, compareTsDesc,
   buildProjectGroups,
@@ -88,8 +89,6 @@ class RelayStore {
   outputSearchText = $state("");
   outputSearchActive = $state("");
   outputSearchCursor = $state(0);
-  outputSearchMatches = $state<OutputMatch[]>([]);
-  outputHtml = $state("");
   isMobile = $state(false);
   sessionSearch = $state("");
   hostGroupCollapsed = $state<Record<string, boolean>>({});
@@ -234,6 +233,10 @@ class RelayStore {
   });
   selectedRunReady = $derived(this.selectedRunId ? (this.runReadyByRun[this.selectedRunId] ?? true) : true);
   selectedOutput = $derived(this.selectedRunId ? this.outputByRun[this.selectedRunId] ?? "" : "");
+  outputDisplayText = $derived(this.tailLines(this.selectedOutput, this.outputBufferLines));
+  outputLines = $derived(this.outputDisplayText.split(/\r?\n/));
+  outputSearchMatches = $derived(this.outputSearchActive ? computeOutputMatches(this.outputLines, this.outputSearchActive, this.selectedRunId) : []);
+  outputHtml = $derived(renderOutputHtml(this.outputLines, this.outputSearchMatches, this.outputSearchCursor));
   selectedAwaiting = $derived(this.selectedRunId ? this.awaitingByRun[this.selectedRunId] ?? null : null);
   selectedMessages = $derived(this.selectedRunId ? this.messagesByRun[this.selectedRunId] ?? [] : []);
   selectedHasOlderMessages = $derived(this.selectedRunId ? Boolean(this.hasOlderMessagesByRun[this.selectedRunId]) : false);
@@ -316,6 +319,7 @@ class RelayStore {
   #wsSubscribedRunId = "";
   #pendingRpc = new Map<string, (msg: WsEnvelope) => void>();
   #toastTimer: ReturnType<typeof setTimeout> | null = null;
+  #outputAutoResumeTimer: ReturnType<typeof setTimeout> | null = null;
   #todoSuggestionsTimer: ReturnType<typeof setTimeout> | null = null;
   #lastSeenApprovalRequest: Record<string, string> = {};
   #lastSeenPromptRequest: Record<string, string> = {};
@@ -422,6 +426,7 @@ class RelayStore {
   }
 
   #resetWsState() {
+    this.#clearOutputAutoResumeTimer();
     this.events = []; this.outputByRun = {}; this.runReadyByRun = {}; this.contextLiveByRun = {};
     this.#wsSubscribedRunId = ""; this.awaitingByRun = {}; this.hosts = [];
     this.connectionIssue = null;
@@ -1028,6 +1033,7 @@ class RelayStore {
   }
 
   disconnect(preserveDeepLink = false) {
+    this.#clearOutputAutoResumeTimer();
     if (this.#ws) { this.#ws.close(); this.#ws = null; }
     this.authenticated = false; this.sessionChecked = true;
     this.status = "disconnected"; this.connectionIssue = null; this.sessionExpiresAt = "";
@@ -1416,7 +1422,12 @@ class RelayStore {
     this.staleConfirmOpen = false;
     this.pendingStaleText = "";
     this.sessionDetailTab = "messages";
+    this.#clearOutputAutoResumeTimer();
     this.outputAutoScroll = true;
+    this.outputIsAtBottom = true;
+    this.outputSearchText = "";
+    this.outputSearchActive = "";
+    this.outputSearchCursor = 0;
     let detail = await this.loadThreadDetail(id);
     if (!detail) detail = this.threads.find((t) => t.id === id) ? { ...(this.threads.find((t) => t.id === id) as ThreadSummary), runs: this.selectedThreadDetail?.id === id ? this.selectedThreadDetail.runs : [] } : null;
     const summary = detail ?? null;
@@ -2000,7 +2011,6 @@ class RelayStore {
   }
 
   handleChatInputKeydown(ev: KeyboardEvent) { ev.preventDefault(); this.sendChatInput(); }
-  handleOutputScroll() {}
   async refreshSelectedSession() {
     await Promise.all([this.refreshHosts(), this.refreshThreads(), this.refreshProjects()]);
     if (this.selectedThreadId) await this.loadThreadDetail(this.selectedThreadId);
@@ -2016,9 +2026,39 @@ class RelayStore {
   nextOutputMatch() { if (this.outputSearchMatches.length) this.outputSearchCursor = (this.outputSearchCursor + 1) % this.outputSearchMatches.length; }
   prevOutputMatch() { if (this.outputSearchMatches.length) this.outputSearchCursor = (this.outputSearchCursor - 1 + this.outputSearchMatches.length) % this.outputSearchMatches.length; }
   clearOutputSearch() { this.outputSearchText = ""; this.outputSearchActive = ""; this.outputSearchCursor = 0; }
-  toggleOutputAutoScroll() { this.outputAutoScroll = !this.outputAutoScroll; }
-  jumpToLatest() { this.outputAutoScroll = true; }
-  resumeOutputAutoScroll() { this.outputAutoScroll = true; }
+  #clearOutputAutoResumeTimer() {
+    if (this.#outputAutoResumeTimer) { clearTimeout(this.#outputAutoResumeTimer); this.#outputAutoResumeTimer = null; }
+  }
+  #scheduleOutputAutoResume() {
+    this.#clearOutputAutoResumeTimer();
+    this.#outputAutoResumeTimer = setTimeout(() => {
+      this.#outputAutoResumeTimer = null;
+      this.outputAutoScroll = true;
+    }, 10_000);
+  }
+  #pauseOutputAutoScroll() {
+    this.outputAutoScroll = false;
+    this.#scheduleOutputAutoResume();
+  }
+  handleOutputScroll(atBottom: boolean) {
+    this.outputIsAtBottom = atBottom;
+    if (!atBottom) {
+      if (this.outputAutoScroll) this.#pauseOutputAutoScroll();
+      else this.#scheduleOutputAutoResume();
+    } else if (!this.outputAutoScroll) {
+      this.#scheduleOutputAutoResume();
+    }
+  }
+  toggleOutputAutoScroll() {
+    if (this.outputAutoScroll) this.#pauseOutputAutoScroll();
+    else this.resumeOutputAutoScroll();
+  }
+  jumpToLatest() { this.resumeOutputAutoScroll(); }
+  resumeOutputAutoScroll() {
+    this.#clearOutputAutoResumeTimer();
+    this.outputAutoScroll = true;
+    this.outputIsAtBottom = true;
+  }
   focusOutputSearch() { this.outputSearchInputEl?.focus(); }
   handleOutputSearchKeydown(ev: KeyboardEvent) {
     if (ev.key === "Enter") { ev.preventDefault(); this.runOutputSearch(); }

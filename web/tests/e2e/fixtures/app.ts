@@ -39,6 +39,10 @@ export const test = base.extend<TestFixtures>({
       const seedPaged = seedParams.get("e2e_paged") === "1";
       const seedStates = seedParams.get("e2e_states") === "1";
       const seedContext = seedParams.get("e2e_context") ?? "";
+      const seedOutput = seedParams.get("e2e_output") === "long";
+      const LONG_OUTPUT_TEXT = Array.from({ length: 240 }, (_, idx) =>
+        `line ${idx + 1}: relay output streaming sample for autoscroll verification`,
+      ).join("\n") + "\n";
       const PERF_MESSAGES = (() => {
         if (!seedPerf) return DEFAULT_MESSAGES;
         const base = Date.now() - 1_500_000;
@@ -70,7 +74,7 @@ export const test = base.extend<TestFixtures>({
         });
       })();
       const WS_STREAM: Record<string, object[]> = {
-        "run-001": [{ type: "run.output", ts: new Date(Date.now() - 20_000).toISOString(), run_id: "run-001", seq: 10, data: { text: "[mock] real-time update from WebSocket\n" } }],
+        "run-001": [{ type: "run.output", ts: new Date(Date.now() - 20_000).toISOString(), run_id: "run-001", seq: 10, data: { text: seedOutput ? LONG_OUTPUT_TEXT : "[mock] real-time update from WebSocket\n" } }],
         "run-003": [{ type: "run.permission_requested", ts: new Date(Date.now() - 5_000).toISOString(), run_id: "run-003", data: { request_id: "req-001", reason: "tool", op_tool: "fs.write", op_args_summary: '{"path":"/etc/passwd"}', op_args: { path: "/etc/passwd", mode: "append" }, approve_text: "同意", deny_text: "拒绝", prompt: "Tool fs.write wants to write to /etc/passwd. Allow?" } }],
       };
       if (seedStates) {

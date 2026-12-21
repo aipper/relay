@@ -291,7 +291,7 @@
             onCopyOutput={() => relay.copyOutput()}
             onJumpToLatest={() => relay.jumpToLatest()}
             onResumeOutputAutoScroll={() => relay.resumeOutputAutoScroll()}
-            onOutputScroll={() => relay.handleOutputScroll()}
+            onOutputScroll={(atBottom: boolean) => relay.handleOutputScroll(atBottom)}
             onSearchKeydown={(e: KeyboardEvent) => relay.handleOutputSearchKeydown(e)}
             onResumeSession={() => relay.bootstrap()}
             onRefreshSelectedSession={() => relay.refreshSelectedSession()}

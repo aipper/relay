@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tick } from "svelte";
+
   export let outputAutoScroll: boolean = false;
   export let selectedRunId: string = "";
   export let status: string = "";
@@ -20,11 +22,47 @@
   export let onJumpToLatest: () => void = () => {};
   export let onResumeOutputAutoScroll: () => void = () => {};
   export let onOpenInputModal: (text?: string) => void = () => {};
-  export let onOutputScroll: () => void = () => {};
+  export let onOutputScroll: (atBottom: boolean) => void = () => {};
   export let onSearchKeydown: (e: KeyboardEvent) => void = () => {};
 
   let outputSearchInputEl: HTMLInputElement;
   let outputFeedEl: HTMLDivElement;
+
+  const OUTPUT_BOTTOM_THRESHOLD = 8;
+
+  function outputAtBottom(el: HTMLDivElement): boolean {
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= OUTPUT_BOTTOM_THRESHOLD;
+  }
+
+  async function scrollOutputToBottom(): Promise<void> {
+    await tick();
+    const el = outputFeedEl;
+    if (!el || !outputAutoScroll) return;
+    el.scrollTop = el.scrollHeight;
+    onOutputScroll(true);
+  }
+
+  async function scrollToCurrentOutputMatch(): Promise<void> {
+    const m = outputSearchMatches[outputSearchCursor];
+    if (!m) return;
+    await tick();
+    document.getElementById(m.id)?.scrollIntoView({ block: "center" });
+  }
+
+  function handleOutputScroll(): void {
+    if (!outputFeedEl) return;
+    onOutputScroll(outputAtBottom(outputFeedEl));
+  }
+
+  $: if (outputAutoScroll && outputFeedEl) {
+    const _outputKey = `${selectedRunId}:${outputDisplayText.length}:${outputHtml.length}`;
+    void scrollOutputToBottom();
+  }
+
+  $: if (outputSearchActive && outputSearchMatches.length) {
+    const _matchKey = `${outputSearchCursor}:${outputSearchMatches.length}`;
+    void scrollToCurrentOutputMatch();
+  }
 </script>
 
 <div class="output-toolbar">
@@ -55,12 +93,14 @@
     <button on:click={onCopyOutput} disabled={!outputDisplayText}>复制输出</button>
   </div>
 </div>
-<div class="output-feed" bind:this={outputFeedEl} on:scroll={onOutputScroll}>
-  {#if outputSearchActive}
-    <pre class="output-pre">{@html outputHtml}</pre>
-  {:else}
-    <pre class="output-pre">{outputDisplayText}</pre>
-  {/if}
+<div class="output-feed-wrap">
+  <div class="output-feed" bind:this={outputFeedEl} on:scroll={handleOutputScroll}>
+    {#if outputSearchActive}
+      <pre class="output-pre">{@html outputHtml}</pre>
+    {:else}
+      <pre class="output-pre">{outputDisplayText}</pre>
+    {/if}
+  </div>
   {#if !outputAutoScroll}
     <button class="paused-badge" on:click={onResumeOutputAutoScroll} type="button">已暂停</button>
   {/if}
@@ -110,15 +150,18 @@
     align-items: center;
   }
 
-  .output-feed {
+  .output-feed-wrap {
     margin-top: 10px;
+    position: relative;
+  }
+
+  .output-feed {
     max-height: clamp(320px, 60vh, 720px);
     overflow: auto;
     border-radius: var(--radius-lg);
     border: 1px solid var(--border);
     background: var(--surface-muted);
     padding: 0;
-    position: relative;
   }
 
   .output-pre {

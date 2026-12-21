@@ -108,7 +108,7 @@
   export let onCopyOutput: () => void = () => {};
   export let onJumpToLatest: () => void = () => {};
   export let onResumeOutputAutoScroll: () => void = () => {};
-  export let onOutputScroll: () => void = () => {};
+  export let onOutputScroll: (atBottom: boolean) => void = () => {};
   export let onSearchKeydown: (e: KeyboardEvent) => void = () => {};
 
   export let onResumeSession: () => void = () => {};
