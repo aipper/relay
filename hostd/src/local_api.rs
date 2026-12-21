@@ -1289,7 +1289,7 @@ async fn provider_sessions_resume(
     let provider = relay_protocol::normalize_provider(req.provider.as_deref())
         .map_err(|_| (StatusCode::BAD_REQUEST, "invalid_provider".to_string()))?;
     let desc = relay_protocol::ProviderSessionDescriptor {
-        provider,
+        provider: provider.clone(),
         native_session_id: req.native_session_id.clone(),
         locator_kind: req.locator_kind,
         locator: req.locator.clone(),
@@ -1315,11 +1315,12 @@ async fn provider_sessions_resume(
             ));
         }
     }
+    let tool = provider.clone();
     let info = state
         .rm
         .start_run_with_options(crate::run_manager::StartRunOptions {
-            tool: "opencode".to_string(),
-            cmd: "opencode".to_string(),
+            tool: tool.clone(),
+            cmd: tool,
             cwd: Some(req.project_root),
             model: req.model.filter(|s| !s.trim().is_empty()),
             project_id: Some(req.project_id),

@@ -3,6 +3,7 @@ mod context_report;
 mod fs_git;
 mod local_api;
 mod opencode_serve;
+mod pi_rpc;
 mod provider_sessions;
 mod run_manager;
 mod runners;
@@ -173,7 +174,7 @@ async fn handle_provider_sessions_resume(
         },
     };
     let desc = relay_protocol::ProviderSessionDescriptor {
-        provider,
+        provider: provider.clone(),
         native_session_id,
         locator_kind,
         locator,
@@ -183,10 +184,11 @@ async fn handle_provider_sessions_resume(
     if let Err(field) = relay_protocol::validate_provider_session_descriptor(&desc) {
         return fail(format!("invalid_provider_session: {field}"));
     }
+    let tool = provider.clone();
     let outcome = rm
         .start_run_with_options(run_manager::StartRunOptions {
-            tool: "opencode".to_string(),
-            cmd: "opencode".to_string(),
+            tool: tool.clone(),
+            cmd: tool,
             cwd: Some(project_root),
             model,
             project_id: Some(project_id),
@@ -518,6 +520,7 @@ async fn connect_and_run(
                             let tool_status = |tool: &str| -> serde_json::Value {
                                 let (env_var, default_bin) = match tool {
                                     "opencode" => ("RELAY_OPENCODE_BIN", "opencode"),
+                                    "pi" => ("RELAY_PI_BIN", "pi"),
                                     _ => ("", tool),
                                 };
                                 let resolved = if env_var.is_empty() {
@@ -545,12 +548,29 @@ async fn connect_and_run(
                                         "models_error": models_error,
                                         "models_note": models_note,
                                     })
+                                } else if tool == "pi" {
+                                    let (models, default_model, models_error, models_note) = match crate::pi_rpc::pi_model_choices() {
+                                        Ok((models, default_model)) => {
+                                            (models, default_model, None::<String>, None::<String>)
+                                        }
+                                        Err(e) => (Vec::new(), None, Some(e.to_string()), None::<String>),
+                                    };
+                                    json!({
+                                        "tool": tool,
+                                        "bin": resolved,
+                                        "ok": err.is_none(),
+                                        "error": err,
+                                        "models": models,
+                                        "default_model": default_model,
+                                        "models_error": models_error,
+                                        "models_note": models_note,
+                                    })
                                 } else {
                                     json!({ "tool": tool, "bin": resolved, "ok": err.is_none(), "error": err })
                                 }
                             };
 
-                            let tools = ["opencode"]
+                            let tools = ["opencode", "pi"]
                                 .into_iter()
                                 .map(tool_status)
                                 .collect::<Vec<_>>();
@@ -621,11 +641,12 @@ async fn connect_and_run(
                                 continue;
                             }
 
-                            let tools = ["opencode"]
+                            let tools = ["opencode", "pi"]
                                 .into_iter()
                                 .map(|tool| {
                                     let (env_var, default_bin) = match tool {
                                         "opencode" => ("RELAY_OPENCODE_BIN", "opencode"),
+                                        "pi" => ("RELAY_PI_BIN", "pi"),
                                         _ => ("", tool),
                                     };
                                     let resolved = crate::runners::resolve_tool_bin(tool, env_var, default_bin);
@@ -768,45 +789,56 @@ async fn connect_and_run(
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("")
                                 .to_string();
+                            let tool = env
+                                .data
+                                .get("tool")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("opencode")
+                                .to_string();
                             let rpc_type = env.r#type.clone();
                             let request_id_task = request_id.to_string();
                             let out_tx_task = out_tx.clone();
                             task_set.spawn(async move {
                                 let outcome = tokio::task::spawn_blocking(move || {
-                                    crate::run_manager::set_opencode_default_model(&new_model)
+                                    if tool == "pi" {
+                                        let o = crate::pi_rpc::set_pi_default_model(&new_model)?;
+                                        Ok::<_, anyhow::Error>((o.previous_model, o.new_model, o.backup_path, false))
+                                    } else {
+                                        let o = crate::run_manager::set_opencode_default_model(&new_model)?;
+                                        Ok((o.previous_model, o.new_model, o.backup_path, true))
+                                    }
                                 })
                                 .await;
                                 let (ok, payload) = match outcome {
-                                    Ok(Ok(o)) => {
-                                        let backup_file = o
-                                            .backup_path
+                                    Ok(Ok((previous_model, new_model, backup_path, is_opencode))) => {
+                                        let backup_file = backup_path
                                             .file_name()
                                             .and_then(|n| n.to_str())
                                             .unwrap_or("")
                                             .to_string();
-                                        // Config changed: restart serve so the new
-                                        // default takes effect (serve never
-                                        // hot-reloads opencode.json).
-                                        let (restarted, restart_error) =
-                                            match crate::opencode_serve::global()
-                                                .restart()
-                                                .await
-                                            {
+                                        // OpenCode config changed: restart serve so the new
+                                        // default takes effect (serve never hot-reloads
+                                        // opencode.json). Pi reads settings per process.
+                                        let (restarted, restart_error) = if is_opencode {
+                                            match crate::opencode_serve::global().restart().await {
                                                 Ok(r) => (r, None),
                                                 Err(e) => (false, Some(format!("{e:#}"))),
-                                            };
+                                            }
+                                        } else {
+                                            (false, None)
+                                        };
                                         tracing::info!(
                                             request_id = %request_id_task,
                                             backup_file = %backup_file,
                                             serve_restarted = restarted,
-                                            "opencode default model updated"
+                                            "host default model updated"
                                         );
                                         (
                                             true,
                                             json!({
                                                 "result": json!({
-                                                    "previous_default_model": o.previous_model,
-                                                    "new_default_model": o.new_model,
+                                                    "previous_default_model": previous_model,
+                                                    "new_default_model": new_model,
                                                     "backup_file": backup_file,
                                                     "serve_restarted": restarted,
                                                     "serve_restart_error": restart_error,
@@ -818,7 +850,7 @@ async fn connect_and_run(
                                         tracing::warn!(
                                             request_id = %request_id_task,
                                             error = %format!("{e:#}"),
-                                            "opencode default model update rejected"
+                                            "host default model update rejected"
                                         );
                                         (false, json!({ "error": format!("{e:#}") }))
                                     }
@@ -826,7 +858,7 @@ async fn connect_and_run(
                                         tracing::warn!(
                                             request_id = %request_id_task,
                                             error = %e,
-                                            "opencode default model update task failed"
+                                            "host default model update task failed"
                                         );
                                         (false, json!({ "error": "internal error" }))
                                     }

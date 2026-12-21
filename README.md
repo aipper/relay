@@ -86,16 +86,17 @@ You can start a run on a specific host via WS-RPC. If `--cmd` is omitted, it def
 
 ### OpenCode (current runtime)
 
-If `opencode` is installed on the host machine, you can start it as a run by using:
+If `opencode` or `pi` is installed on the host machine, you can start it as a run by using:
 
 ```sh
 cd cli
 bun run dev opencode --sock ./.relay-tmp/relay-hostd-dev-8787.sock
+bun run dev pi --sock ./.relay-tmp/relay-hostd-dev-8787.sock
 ```
 
-To override the binary path on the host, set `RELAY_OPENCODE_BIN=/path/to/opencode` in the hostd environment.
+To override the binary paths on the host, set `RELAY_OPENCODE_BIN=/path/to/opencode` or `RELAY_PI_BIN=/path/to/pi` in the hostd environment.
 
-The current runtime surface is intentionally narrowed to `opencode` only. `codex` may be reintroduced later, but is not enabled in the current build.
+The current runtime surface is `opencode` (managed serve) and `pi` (RPC `pi --mode rpc`). `codex` may be reintroduced later, but is not enabled in the current build.
 
 ### Run `opencode` directly in any project (no Bun)
 

@@ -33,9 +33,10 @@
 
 ## 当前运行时范围（优先于历史规划文字）
 
-- 当前 build 只支持 `opencode` 作为可启动的 run tool。
+- 当前 build 支持 `opencode`（hostd 托管 serve）与 `pi`（hostd 托管 `pi --mode rpc`）作为可启动的 run tool。
+- `pi` 集成范围（SRV-006）：`tool:"pi"` 启动/输入/abort/停止、`run.context` estimate（`input + cacheRead + cacheWrite`）、`run.compaction`、`tool.call`/`tool.result`（`actor:"pi"`）、`provider_session`（`provider:"pi"` + `locator_kind:"transcript_file"`，位于 `<relay_state_dir>/pi-sessions`）扫描与恢复、模型发现与默认模型切换、CLI `relay pi` 与 PWA 选择/模型/会话导入。
 - `codex` 属于后续计划，不属于当前验收范围，也不应在当前 UI / CLI / host capability 中作为已支持工具暴露。
-- `claude`、`iflow`（以及其他非 `opencode` tool）已不属于当前产品范围。
+- `claude`、`iflow`（以及其他非 `opencode`/`pi` tool）已不属于当前产品范围。
 - 本文件后续若仍出现旧的多后端规划文字，应视为历史背景，不覆盖本节对当前运行时范围的约束。
 
 ## 目标（Goals）

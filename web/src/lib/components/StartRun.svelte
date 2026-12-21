@@ -51,12 +51,12 @@
     {:else if currentStartToolStatuses && currentStartToolOptions.length > 0}
       当前主机可用工具：{currentStartToolOptions.map((option) => option.label).join(" / ")}
     {:else if currentStartToolStatuses && currentStartToolOptions.length === 0}
-      当前主机未检测到可用的受支持工具（opencode）。
+      当前主机未检测到可用的受支持工具。
     {:else}
       将根据所选 host 动态检测可用工具。
     {/if}
   </div>
-  {#if startTool === "opencode"}
+  {#if startTool === "opencode" || startTool === "pi"}
     <label>
       模型
       <select bind:value={startOpencodeModel} style="width:100%;padding:10px;box-sizing:border-box" disabled={currentStartHostToolsLoading || currentStartOpencodeModels.length === 0}>
@@ -71,13 +71,13 @@
     </label>
     <div style="font-size:12px;color:#475569;margin:-4px 0 10px 0">
       {#if currentStartHostToolsLoading}
-        正在读取该主机的 opencode 模型配置…
+        正在读取该主机的 {startTool} 模型配置…
       {:else if currentStartOpencodeModelsError}
-        当前主机的 opencode 模型配置读取失败：{currentStartOpencodeModelsError}
+        当前主机的 {startTool} 模型配置读取失败：{currentStartOpencodeModelsError}
       {:else if currentStartOpencodeModels.length > 0}
-        将以本次启动覆盖 opencode 模型。{#if currentStartOpencodeDefaultModel}当前默认：<code>{currentStartOpencodeDefaultModel}</code>。{/if}
+        将以本次启动覆盖 {startTool} 模型。{#if currentStartOpencodeDefaultModel}当前默认：<code>{currentStartOpencodeDefaultModel}</code>。{/if}
       {:else}
-        未从该主机读取到显式模型列表，将沿用 opencode 主机默认模型。
+        未从该主机读取到显式模型列表，将沿用 {startTool} 主机默认模型。
       {/if}
       {#if !currentStartHostToolsLoading && currentStartOpencodeModelsNote}
         <br />{currentStartOpencodeModelsNote}

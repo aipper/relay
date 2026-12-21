@@ -46,6 +46,67 @@ fn validate_run_cwd(cwd: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn resolve_pi_session_file(raw: &str, session_root: &std::path::Path) -> Option<String> {
+    let path = std::path::Path::new(raw);
+    if !path.is_absolute() {
+        return None;
+    }
+    if let Ok(canon) = fs::canonicalize(path)
+        && canon.is_file()
+    {
+        return Some(canon.to_string_lossy().to_string());
+    }
+    // Pi may report the session path from get_state before flushing the file
+    // to disk on the first prompt. Normalize it lexically within the known
+    // session root so provider_session is still emitted at run start.
+    let root = fs::canonicalize(session_root).ok()?;
+    let parent = path.parent()?;
+    let parent_canon = fs::canonicalize(parent).ok()?;
+    if !parent_canon.starts_with(&root) {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?;
+    if name.is_empty() || name == "." || name == ".." {
+        return None;
+    }
+    let candidate = parent_canon.join(name);
+    candidate
+        .starts_with(&root)
+        .then(|| candidate.to_string_lossy().to_string())
+}
+
+fn read_pi_session_header_cwd(path: &std::path::Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    let first = raw.lines().next()?;
+    let header: JsonValue = serde_json::from_str(first).ok()?;
+    if header.get("type").and_then(JsonValue::as_str) != Some("session") {
+        return None;
+    }
+    header
+        .get("cwd")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn kill_pi_process(pid: u32, signal: &str) {
+    if pid == 0 {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::Pid;
+        let sig = match signal {
+            "kill" => Signal::SIGKILL,
+            "int" => Signal::SIGINT,
+            _ => Signal::SIGTERM,
+        };
+        let _ = kill(Pid::from_raw(pid as i32), sig);
+    }
+}
+
 fn opencode_global_config_path() -> Option<std::path::PathBuf> {
     if let Ok(v) = std::env::var("XDG_CONFIG_HOME") {
         let v = v.trim();
@@ -585,6 +646,7 @@ struct Run {
     opencode_serve: bool,
     opencode_session_id: StdMutex<Option<String>>,
     serve_sse_abort: StdMutex<Option<tokio::task::AbortHandle>>,
+    pi: StdMutex<Option<crate::pi_rpc::PiRunState>>,
     opencode_call_lock: Mutex<()>,
     opencode_model: Option<String>,
     tmux_session: Option<String>,
@@ -1047,10 +1109,11 @@ fn serve_emit_output(
     let _ = events.send(env);
 }
 
-fn serve_emit_tool_call(
+fn emit_tool_call_with_actor(
     events: &broadcast::Sender<WsEnvelope>,
     host_id: &str,
     run: &Run,
+    actor: &str,
     request_id: &str,
     tool: &str,
     args: JsonValue,
@@ -1060,7 +1123,7 @@ fn serve_emit_tool_call(
         json!({
             "request_id": request_id,
             "tool": tool,
-            "actor": "opencode",
+            "actor": actor,
             "args": args
         }),
     );
@@ -1070,10 +1133,22 @@ fn serve_emit_tool_call(
     let _ = events.send(call);
 }
 
-fn serve_emit_tool_result(
+fn serve_emit_tool_call(
     events: &broadcast::Sender<WsEnvelope>,
     host_id: &str,
     run: &Run,
+    request_id: &str,
+    tool: &str,
+    args: JsonValue,
+) {
+    emit_tool_call_with_actor(events, host_id, run, "opencode", request_id, tool, args);
+}
+
+fn emit_tool_result_with_actor(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    actor: &str,
     request_id: &str,
     tool: &str,
     ok: bool,
@@ -1082,7 +1157,7 @@ fn serve_emit_tool_result(
     let mut data = serde_json::Map::new();
     data.insert("request_id".to_string(), json!(request_id));
     data.insert("tool".to_string(), json!(tool));
-    data.insert("actor".to_string(), json!("opencode"));
+    data.insert("actor".to_string(), json!(actor));
     data.insert("ok".to_string(), json!(ok));
     if ok {
         data.insert("result".to_string(), payload);
@@ -1097,6 +1172,20 @@ fn serve_emit_tool_result(
     result.run_id = Some(run.run_id.clone());
     result.seq = Some(run.next_seq());
     let _ = events.send(result);
+}
+
+fn serve_emit_tool_result(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    request_id: &str,
+    tool: &str,
+    ok: bool,
+    payload: JsonValue,
+) {
+    emit_tool_result_with_actor(
+        events, host_id, run, "opencode", request_id, tool, ok, payload,
+    );
 }
 
 #[derive(Debug, PartialEq)]
@@ -1732,6 +1821,457 @@ async fn resume_serve_session(manager: &RunManager, run: &Arc<Run>, state: &mut 
     }
 }
 
+#[derive(Default)]
+struct PiPumpState {
+    last_message_role: Option<String>,
+    streamed_assistant: bool,
+    called_tools: HashSet<String>,
+}
+
+fn pi_handle(run: &Run) -> Option<crate::pi_rpc::PiRpcHandle> {
+    run.pi
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|state| state.handle.clone()))
+}
+
+fn pi_catch_up_context(events: &broadcast::Sender<WsEnvelope>, host_id: &str, run: &Run) {
+    let (session_file, stored_model, context_window) = run
+        .pi
+        .lock()
+        .ok()
+        .and_then(|guard| {
+            guard.as_ref().map(|state| {
+                (
+                    state.session_file.clone(),
+                    state.model.clone(),
+                    state.context_window,
+                )
+            })
+        })
+        .unwrap_or((None, None, None));
+    let Some(path) = session_file else {
+        return;
+    };
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return;
+    };
+    for line in raw.lines().rev() {
+        let Ok(entry) = serde_json::from_str::<JsonValue>(line) else {
+            continue;
+        };
+        if entry.get("type").and_then(JsonValue::as_str) != Some("message") {
+            continue;
+        }
+        let Some(message) = entry.get("message") else {
+            continue;
+        };
+        if crate::pi_rpc::message_role(message) != Some("assistant") {
+            continue;
+        }
+        if message.get("stopReason").and_then(JsonValue::as_str) == Some("aborted") {
+            continue;
+        }
+        let Some(used) = crate::pi_rpc::message_usage_tokens(message) else {
+            continue;
+        };
+        if used == 0 {
+            continue;
+        }
+        let model = crate::pi_rpc::model_key_from_pi_message(message).or(stored_model.clone());
+        note_model_change(events, host_id, run, model.clone(), false);
+        let ctx = crate::context_report::LatestContext {
+            used_tokens: used,
+            window_tokens: context_window,
+            model,
+        };
+        let now = Utc::now().to_rfc3339();
+        emit_context_raw(events, host_id, run, ctx.to_raw(&now));
+        return;
+    }
+}
+
+async fn pi_send_prompt(
+    events: broadcast::Sender<WsEnvelope>,
+    host_id: String,
+    run: Arc<Run>,
+    prompt: String,
+) {
+    let Some(handle) = pi_handle(&run) else {
+        serve_emit_output(
+            &events,
+            &host_id,
+            &run,
+            "stderr",
+            "pi runtime unavailable".to_string(),
+        );
+        return;
+    };
+    match handle
+        .request(
+            json!({ "type": "prompt", "message": prompt }),
+            Duration::from_secs(60),
+        )
+        .await
+    {
+        Ok(resp) => match crate::pi_rpc::response_data(&resp) {
+            Ok(data) => {
+                tracing::debug!(
+                    run_id = %run.run_id,
+                    disposition = ?data.get("disposition"),
+                    "pi prompt accepted"
+                );
+            }
+            Err(e) => {
+                serve_emit_output(
+                    &events,
+                    &host_id,
+                    &run,
+                    "stderr",
+                    format!("pi prompt failed: {e:#}"),
+                );
+            }
+        },
+        Err(e) => {
+            serve_emit_output(
+                &events,
+                &host_id,
+                &run,
+                "stderr",
+                format!("pi prompt failed: {e:#}"),
+            );
+        }
+    }
+}
+
+async fn map_pi_event(
+    manager: &RunManager,
+    run: &Arc<Run>,
+    state: &mut PiPumpState,
+    rec: &JsonValue,
+) {
+    let etype = rec.get("type").and_then(JsonValue::as_str).unwrap_or("");
+    match etype {
+        "message_start" => {
+            if let Some(message) = rec.get("message") {
+                state.last_message_role = crate::pi_rpc::message_role(message).map(str::to_string);
+                if state.last_message_role.as_deref() == Some("assistant") {
+                    state.streamed_assistant = false;
+                }
+            }
+        }
+        "message_update" => {
+            if matches!(
+                state.last_message_role.as_deref(),
+                Some("user") | Some("toolResult")
+            ) {
+                return;
+            }
+            let Some(ev) = rec.get("assistantMessageEvent") else {
+                return;
+            };
+            match ev.get("type").and_then(JsonValue::as_str).unwrap_or("") {
+                "text_delta" => {
+                    let delta = ev.get("delta").and_then(JsonValue::as_str).unwrap_or("");
+                    if !delta.is_empty() {
+                        state.streamed_assistant = true;
+                        serve_emit_output(
+                            &manager.events,
+                            &manager.host_id,
+                            run,
+                            "stdout",
+                            delta.to_string(),
+                        );
+                    }
+                }
+                "error" => {
+                    let reason = ev
+                        .get("reason")
+                        .or_else(|| ev.get("error"))
+                        .map(|v| {
+                            v.as_str()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| v.to_string())
+                        })
+                        .unwrap_or_else(|| "provider stream error".to_string());
+                    serve_emit_output(
+                        &manager.events,
+                        &manager.host_id,
+                        run,
+                        "stderr",
+                        format!("pi: {reason}"),
+                    );
+                }
+                _ => {}
+            }
+        }
+        "message_end" => {
+            let Some(message) = rec.get("message") else {
+                return;
+            };
+            let role = crate::pi_rpc::message_role(message).unwrap_or("");
+            state.last_message_role = if role.is_empty() {
+                None
+            } else {
+                Some(role.to_string())
+            };
+            if role != "assistant" {
+                return;
+            }
+            if !state.streamed_assistant {
+                let text = crate::pi_rpc::extract_text_blocks(
+                    message.get("content").unwrap_or(&JsonValue::Null),
+                );
+                if !text.is_empty() {
+                    serve_emit_output(&manager.events, &manager.host_id, run, "stdout", text);
+                }
+            }
+            state.streamed_assistant = false;
+            if let Some(err) = crate::pi_rpc::assistant_error_text(message) {
+                serve_emit_output(
+                    &manager.events,
+                    &manager.host_id,
+                    run,
+                    "stderr",
+                    format!("pi: {err}"),
+                );
+            }
+            let stop = message
+                .get("stopReason")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("");
+            if stop == "aborted" {
+                return;
+            }
+            let Some(used) = crate::pi_rpc::message_usage_tokens(message) else {
+                return;
+            };
+            if used == 0 {
+                return;
+            }
+            let message_model = crate::pi_rpc::model_key_from_pi_message(message);
+            let (stored_model, context_window) = run
+                .pi
+                .lock()
+                .ok()
+                .and_then(|mut guard| {
+                    guard.as_mut().map(|st| {
+                        if let Some(model) = message_model.clone() {
+                            st.model = Some(model.clone());
+                        }
+                        (st.model.clone(), st.context_window)
+                    })
+                })
+                .unwrap_or((message_model.clone(), None));
+            let model = message_model.or(stored_model);
+            note_model_change(&manager.events, &manager.host_id, run, model.clone(), false);
+            let ctx = crate::context_report::LatestContext {
+                used_tokens: used,
+                window_tokens: context_window,
+                model,
+            };
+            let now = Utc::now().to_rfc3339();
+            emit_context_raw(&manager.events, &manager.host_id, run, ctx.to_raw(&now));
+        }
+        "tool_execution_start" => {
+            let call_id = rec
+                .get("toolCallId")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .to_string();
+            if call_id.is_empty() || !state.called_tools.insert(call_id.clone()) {
+                return;
+            }
+            let tool = rec
+                .get("toolName")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("unknown");
+            let args = manager.redact_json_value(rec.get("args").unwrap_or(&JsonValue::Null));
+            emit_tool_call_with_actor(
+                &manager.events,
+                &manager.host_id,
+                run,
+                "pi",
+                &call_id,
+                tool,
+                args,
+            );
+        }
+        "tool_execution_end" => {
+            let call_id = rec
+                .get("toolCallId")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("");
+            if call_id.is_empty() {
+                return;
+            }
+            let tool = rec
+                .get("toolName")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("unknown");
+            let ok = rec.get("isError").and_then(JsonValue::as_bool) != Some(true);
+            let result = rec.get("result").cloned().unwrap_or(JsonValue::Null);
+            if ok {
+                let payload = manager.redact_json_value(&result);
+                emit_tool_result_with_actor(
+                    &manager.events,
+                    &manager.host_id,
+                    run,
+                    "pi",
+                    call_id,
+                    tool,
+                    true,
+                    payload,
+                );
+            } else {
+                let mut text = crate::pi_rpc::extract_text_blocks(
+                    result.get("content").unwrap_or(&JsonValue::Null),
+                );
+                if text.trim().is_empty() {
+                    text = result
+                        .as_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| result.to_string());
+                }
+                let redacted = manager.redact_json_value(&json!(text));
+                emit_tool_result_with_actor(
+                    &manager.events,
+                    &manager.host_id,
+                    run,
+                    "pi",
+                    call_id,
+                    tool,
+                    false,
+                    redacted,
+                );
+            }
+        }
+        "compaction_start" => {
+            handle_compaction_started(run, rec);
+        }
+        "compaction_end" => {
+            let mut payload = rec.clone();
+            if let Some(result) = rec.get("result")
+                && let Some(obj) = payload.as_object_mut()
+            {
+                if let Some(v) = result.get("tokensBefore").cloned() {
+                    obj.insert("tokens_before".to_string(), v);
+                }
+                if let Some(v) = result.get("estimatedTokensAfter").cloned() {
+                    obj.insert("tokens_after".to_string(), v);
+                }
+            }
+            handle_compaction_ended(&manager.events, &manager.host_id, run, &payload);
+            if let Some(err) = rec
+                .get("errorMessage")
+                .and_then(JsonValue::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                serve_emit_output(
+                    &manager.events,
+                    &manager.host_id,
+                    run,
+                    "stderr",
+                    format!("pi compaction error: {err}"),
+                );
+            }
+        }
+        "agent_settled" => {
+            settle_open_compaction(&manager.events, &manager.host_id, run);
+        }
+        "extension_ui_request" => {
+            let method = rec.get("method").and_then(JsonValue::as_str).unwrap_or("");
+            if !crate::pi_rpc::extension_dialog_method(method) {
+                return;
+            }
+            let id = rec.get("id").and_then(JsonValue::as_str).unwrap_or("");
+            if id.is_empty() {
+                return;
+            }
+            if let Some(handle) = pi_handle(run) {
+                let _ = handle.respond_extension(id, json!({ "cancelled": true }));
+                serve_emit_output(
+                    &manager.events,
+                    &manager.host_id,
+                    run,
+                    "stderr",
+                    format!("pi extension dialog `{method}` auto-cancelled"),
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+async fn finalize_pi_run_exit(
+    runs: Arc<RwLock<HashMap<String, Arc<Run>>>>,
+    events: broadcast::Sender<WsEnvelope>,
+    host_id: String,
+    run: Arc<Run>,
+    exit_code: i64,
+    abort_pump: bool,
+) {
+    let removed = {
+        let mut runs = runs.write().await;
+        runs.remove(&run.run_id).is_some()
+    };
+    if !removed {
+        return;
+    }
+    let pump_abort = run
+        .pi
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take())
+        .and_then(|state| state.pump_abort);
+    if abort_pump && let Some(handle) = pump_abort {
+        handle.abort();
+    }
+
+    settle_open_compaction(&events, &host_id, &run);
+
+    let mut env = WsEnvelope::new("run.exited", json!({ "exit_code": exit_code }));
+    env.host_id = Some(host_id);
+    env.run_id = Some(run.run_id.clone());
+    env.seq = Some(run.next_seq());
+    let _ = events.send(env);
+}
+
+async fn pump_pi_events(
+    manager: RunManager,
+    run_id: String,
+    mut events_rx: tokio::sync::mpsc::UnboundedReceiver<JsonValue>,
+    exit_rx: oneshot::Receiver<i32>,
+) {
+    let Some(run) = ({
+        let runs = manager.runs.read().await;
+        runs.get(&run_id).cloned()
+    }) else {
+        return;
+    };
+    let mut state = PiPumpState::default();
+    while let Some(rec) = events_rx.recv().await {
+        if !manager.runs.read().await.contains_key(&run_id) {
+            return;
+        }
+        map_pi_event(&manager, &run, &mut state, &rec).await;
+    }
+    let exit_code = match tokio::time::timeout(Duration::from_secs(2), exit_rx).await {
+        Ok(Ok(code)) => code as i64,
+        _ => 1,
+    };
+    finalize_pi_run_exit(
+        manager.runs.clone(),
+        manager.events.clone(),
+        manager.host_id.clone(),
+        run,
+        exit_code,
+        false,
+    )
+    .await;
+}
+
 async fn pump_serve_events(manager: RunManager, run_id: String) {
     let mut state = ServePumpState::default();
     let mut backoff_ms: u64 = 500;
@@ -2317,8 +2857,8 @@ impl RunManager {
         };
 
         anyhow::ensure!(
-            opts.tool == "opencode",
-            "unsupported tool `{}`; current relay build only enables opencode",
+            matches!(opts.tool.as_str(), "opencode" | "pi"),
+            "unsupported tool `{}`; current relay build enables opencode and pi",
             opts.tool
         );
 
@@ -2359,6 +2899,19 @@ impl RunManager {
                         });
                 }
             }
+        }
+
+        if opts.tool == "pi" {
+            return self
+                .start_run_pi_with_id(
+                    run_id,
+                    opts.cmd.clone(),
+                    resolved_cwd,
+                    opts.model.clone(),
+                    project,
+                    opts,
+                )
+                .await;
         }
 
         if opts.tool == "opencode" {
@@ -2524,6 +3077,7 @@ impl RunManager {
             opencode_serve: false,
             opencode_session_id: StdMutex::new(None),
             serve_sse_abort: StdMutex::new(None),
+            pi: StdMutex::new(None),
             opencode_call_lock: Mutex::new(()),
             opencode_model: None,
             tmux_session: tmux_session.clone(),
@@ -3022,6 +3576,7 @@ impl RunManager {
             opencode_serve: true,
             opencode_session_id: StdMutex::new(Some(session_id.clone())),
             serve_sse_abort: StdMutex::new(None),
+            pi: StdMutex::new(None),
             opencode_call_lock: Mutex::new(()),
             opencode_model: model_value.clone(),
             tmux_session: None,
@@ -3104,6 +3659,342 @@ impl RunManager {
         }
 
         // Deliver initial user input only after a successful restore/start.
+        let initial_delivery: Option<(String, String, String)> =
+            if let Some(template) = handoff_initial_prompt {
+                Some((
+                    "system".to_string(),
+                    format!("handoff-{}", uuid::Uuid::new_v4().simple()),
+                    template,
+                ))
+            } else if let Some(input) = opts.initial_input.as_ref() {
+                Some((
+                    input.actor.clone().unwrap_or_else(|| "web".to_string()),
+                    input.input_id.clone(),
+                    input.text.clone(),
+                ))
+            } else {
+                None
+            };
+        if let Some((actor, input_id, text)) = initial_delivery {
+            if let Err(e) = self.send_input(&run_id, &actor, &input_id, &text).await {
+                tracing::warn!(run_id = %run_id, error = %e, "initial input delivery failed");
+                return Err(e.context("initial_input_delivery_failed"));
+            }
+        }
+
+        Ok(StartedRunInfo {
+            run_id,
+            thread_id: opts.thread_id,
+            provider_session_id: opts.provider_session_id,
+            provider_session: provider_session_json,
+        })
+    }
+
+    async fn start_run_pi_with_id(
+        &self,
+        run_id: String,
+        cmd: String,
+        cwd: String,
+        model: Option<String>,
+        project: RunProject,
+        opts: StartRunOptions,
+    ) -> anyhow::Result<StartedRunInfo> {
+        let bin = crate::runners::resolve_tool_bin("pi", "RELAY_PI_BIN", "pi");
+        crate::runners::validate_bin_exists(
+            &bin,
+            "pi (set RELAY_PI_BIN=/path/to/pi or install Pi on PATH)",
+        )?;
+
+        if opts.provider_session.is_some()
+            && (opts.context_cleared.is_some() || opts.handoff_snapshot_path.is_some())
+        {
+            anyhow::bail!(
+                "conflicting_run_start_options: provider_session cannot be combined with context_cleared or handoff_snapshot_path"
+            );
+        }
+        if opts.context_cleared.is_some() && opts.handoff_snapshot_path.is_some() {
+            anyhow::bail!(
+                "conflicting_run_start_options: context_cleared cannot be combined with handoff_snapshot_path"
+            );
+        }
+        if opts.handoff_snapshot_path.is_some() && opts.initial_input.is_some() {
+            anyhow::bail!(
+                "conflicting_run_start_options: handoff_snapshot_path cannot be combined with initial_input"
+            );
+        }
+
+        let handoff_initial_prompt: Option<String> =
+            if let Some(path) = opts.handoff_snapshot_path.as_deref() {
+                let template = relay_protocol::handoff_initial_input(path)
+                    .map_err(|e| anyhow::anyhow!("invalid_handoff_snapshot_path: {e}"))?;
+                let root = crate::provider_sessions::handoff_root();
+                let path_owned = path.to_string();
+                tokio::task::spawn_blocking(move || {
+                    crate::provider_sessions::validate_snapshot_path_in(&root, &path_owned)
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("handoff validation task failed: {e}"))?
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+                Some(template)
+            } else {
+                None
+            };
+
+        let session_root = crate::provider_sessions::relay_state_dir().join("pi-sessions");
+        fs::create_dir_all(&session_root)
+            .with_context(|| format!("create pi session dir: {}", session_root.display()))?;
+
+        let mut resume_file: Option<String> = None;
+        let mut resume_native_id: Option<String> = None;
+        if let Some(desc) = opts.provider_session.as_ref() {
+            relay_protocol::validate_provider_session_descriptor(desc)
+                .map_err(|field| anyhow::anyhow!("invalid_provider_session: {field}"))?;
+            anyhow::ensure!(
+                desc.provider == "pi",
+                "unsupported_provider: {}",
+                desc.provider
+            );
+            anyhow::ensure!(
+                matches!(
+                    desc.locator_kind,
+                    relay_protocol::ProviderSessionLocatorKind::TranscriptFile
+                ),
+                "unsupported_locator: pi resume requires transcript_file"
+            );
+            let locator_path = std::path::Path::new(&desc.locator);
+            anyhow::ensure!(locator_path.is_file(), "provider_session_not_found");
+            let root = fs::canonicalize(&session_root).context("pi session root unavailable")?;
+            let canon = fs::canonicalize(locator_path).context("provider_session_unreadable")?;
+            anyhow::ensure!(
+                canon.starts_with(&root),
+                "provider_session_outside_session_root"
+            );
+            let project_root = std::path::Path::new(&project.descriptor.root_path);
+            if let Some(desc_cwd) = desc.cwd.as_deref() {
+                anyhow::ensure!(
+                    is_path_within_root(project_root, std::path::Path::new(desc_cwd)),
+                    "provider session cwd outside project_root"
+                );
+            }
+            if let Some(header_cwd) = read_pi_session_header_cwd(&canon) {
+                anyhow::ensure!(
+                    is_path_within_root(project_root, std::path::Path::new(&header_cwd)),
+                    "provider session cwd outside project_root"
+                );
+            }
+            resume_file = Some(canon.to_string_lossy().to_string());
+            resume_native_id = Some(desc.native_session_id.clone());
+        }
+
+        let model_value = model
+            .clone()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let session_root_str = session_root.to_string_lossy().to_string();
+        let mut args: Vec<String> = vec![
+            "--mode".to_string(),
+            "rpc".to_string(),
+            "--session-dir".to_string(),
+            session_root_str,
+        ];
+        if let Some(model) = model_value.as_ref() {
+            args.push("--model".to_string());
+            args.push(model.clone());
+        }
+        if let Some(file) = resume_file.as_ref() {
+            args.push("--session".to_string());
+            args.push(file.clone());
+        } else {
+            args.push("--session-id".to_string());
+            args.push(run_id.clone());
+        }
+
+        let spawned = crate::pi_rpc::spawn_rpc(&bin, &args, &cwd).await?;
+        let crate::pi_rpc::SpawnedPi {
+            handle,
+            events_rx,
+            exit_rx,
+        } = spawned;
+        let handle_pid = handle.pid();
+        let state_resp = match handle
+            .request(
+                json!({ "type": "get_state" }),
+                Duration::from_millis(
+                    std::env::var("RELAY_PI_START_TIMEOUT_MS")
+                        .ok()
+                        .and_then(|v| v.trim().parse::<u64>().ok())
+                        .unwrap_or(15_000)
+                        .clamp(1_000, 120_000),
+                ),
+            )
+            .await
+        {
+            Ok(resp) => match crate::pi_rpc::response_data(&resp) {
+                Ok(data) => data,
+                Err(e) => {
+                    kill_pi_process(handle_pid, "kill");
+                    return Err(e.context("pi rpc get_state failed"));
+                }
+            },
+            Err(e) => {
+                kill_pi_process(handle_pid, "kill");
+                return Err(e.context("pi rpc get_state"));
+            }
+        };
+
+        let session_id = state_resp
+            .get("sessionId")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or(resume_native_id)
+            .unwrap_or_else(|| run_id.clone());
+        let session_file = state_resp
+            .get("sessionFile")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|raw| resolve_pi_session_file(raw, &session_root))
+            .or(resume_file.clone());
+        let model_obj = state_resp.get("model").cloned().unwrap_or(JsonValue::Null);
+        let model_key = crate::pi_rpc::model_key_from_pi_model(&model_obj).or(model_value.clone());
+        let context_window = crate::pi_rpc::model_window_from_pi_model(&model_obj);
+        let title = state_resp
+            .get("sessionName")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(200).collect::<String>());
+
+        let provider_session_json = session_file.as_ref().and_then(|file| {
+            let ps = relay_protocol::ProviderSessionDescriptor {
+                provider: "pi".to_string(),
+                native_session_id: session_id.clone(),
+                locator_kind: relay_protocol::ProviderSessionLocatorKind::TranscriptFile,
+                locator: file.clone(),
+                title: title.clone(),
+                cwd: Some(cwd.clone()),
+            };
+            match relay_protocol::validate_provider_session_descriptor(&ps) {
+                Ok(()) => serde_json::to_value(&ps).ok(),
+                Err(field) => {
+                    tracing::warn!(field = field, "pi provider_session descriptor invalid");
+                    None
+                }
+            }
+        });
+
+        let run = Arc::new(Run {
+            run_id: run_id.clone(),
+            seq: AtomicI64::new(0),
+            pty: None,
+            writer: Mutex::new(Box::new(std::io::sink())),
+            pid: handle_pid as i32,
+            cwd: cwd.clone(),
+            tool: "pi".to_string(),
+            prompt_regex: crate::runners::base_prompt_regex("pi"),
+            awaiting_input: Mutex::new(false),
+            stdin_line_buf: Mutex::new(Vec::new()),
+            processed_input_ids: Mutex::new(HashSet::new()),
+            session_allow_tools: Mutex::new(HashSet::new()),
+            pending_permission: Mutex::new(None),
+            codex_mcp: Mutex::new(None),
+            codex_rpc_waiters: StdMutex::new(HashMap::new()),
+            codex_call_lock: Mutex::new(()),
+            opencode_serve: false,
+            opencode_session_id: StdMutex::new(None),
+            serve_sse_abort: StdMutex::new(None),
+            pi: StdMutex::new(Some(crate::pi_rpc::PiRunState {
+                handle: handle.clone(),
+                session_file: session_file.clone(),
+                model: model_key.clone(),
+                context_window,
+                pump_abort: None,
+            })),
+            opencode_call_lock: Mutex::new(()),
+            opencode_model: None,
+            tmux_session: None,
+            default_approve_text: String::new(),
+            default_deny_text: String::new(),
+            context: StdMutex::new(RunContextTracker::with_model(model_key.clone())),
+        });
+
+        {
+            let mut runs = self.runs.write().await;
+            runs.insert(run_id.clone(), run.clone());
+        }
+
+        if let Some(cleared) = opts.context_cleared.as_ref() {
+            let cleared_data = json!({
+                "previous_run_id": cleared.previous_run_id,
+                "previous_provider_session_id": cleared.previous_provider_session_id,
+            });
+            let mut ev = WsEnvelope::new("run.context_cleared", cleared_data);
+            ev.host_id = Some(self.host_id.clone());
+            ev.run_id = Some(run_id.clone());
+            ev.seq = Some(run.next_seq());
+            let _ = self.events.send(ev);
+        }
+
+        let mut started_data = json!({
+            "tool": "pi",
+            "cwd": cwd,
+            "command": cmd,
+            "mode": "rpc",
+            "model": model_key,
+            "pi_session_id": session_id,
+            "pi_session_file": session_file,
+        });
+        if let Some(obj) = started_data.as_object_mut() {
+            if let Some(ts) = opts.thread_id.as_deref() {
+                obj.insert("thread_id".to_string(), JsonValue::String(ts.to_string()));
+            }
+            if let Some(psid) = opts.provider_session_id.as_deref() {
+                obj.insert(
+                    "provider_session_id".to_string(),
+                    JsonValue::String(psid.to_string()),
+                );
+            }
+            if let Some(ps) = provider_session_json.clone() {
+                obj.insert("provider_session".to_string(), ps);
+            }
+        }
+        project.apply_to(&mut started_data);
+        let mut started = WsEnvelope::new("run.started", started_data);
+        started.host_id = Some(self.host_id.clone());
+        started.run_id = Some(run_id.clone());
+        started.seq = Some(run.next_seq());
+        let _ = self.events.send(started);
+
+        let initial_reason = if opts.context_cleared.is_some() {
+            RunContextUnknownReason::AfterClear
+        } else {
+            RunContextUnknownReason::NewRun
+        };
+        emit_context_unknown(&self.events, &self.host_id, &run, initial_reason, None);
+
+        let mut ready = WsEnvelope::new("run.ready", json!({ "runner_mode": "rpc" }));
+        ready.host_id = Some(self.host_id.clone());
+        ready.run_id = Some(run_id.clone());
+        ready.seq = Some(run.next_seq());
+        let _ = self.events.send(ready);
+
+        if opts.provider_session.is_some() && opts.context_cleared.is_none() {
+            pi_catch_up_context(&self.events, &self.host_id, &run);
+        }
+
+        let manager = self.clone();
+        let pump_run_id = run_id.clone();
+        let pump_handle = tokio::spawn(async move {
+            pump_pi_events(manager, pump_run_id, events_rx, exit_rx).await;
+        });
+        if let Ok(mut guard) = run.pi.lock()
+            && let Some(state) = guard.as_mut()
+        {
+            state.pump_abort = Some(pump_handle.abort_handle());
+        }
+
         let initial_delivery: Option<(String, String, String)> =
             if let Some(template) = handoff_initial_prompt {
                 Some((
@@ -3297,6 +4188,7 @@ impl RunManager {
             opencode_serve: false,
             opencode_session_id: StdMutex::new(None),
             serve_sse_abort: StdMutex::new(None),
+            pi: StdMutex::new(None),
             opencode_call_lock: Mutex::new(()),
             opencode_model: None,
             tmux_session: None,
@@ -3763,9 +4655,10 @@ impl RunManager {
 
         let is_codex_mcp = { run.codex_mcp.lock().await.is_some() };
         let is_opencode_serve = run.opencode_serve;
+        let is_pi = run.pi.lock().ok().is_some_and(|guard| guard.is_some());
 
         let mut wrote_to_process = false;
-        if !is_codex_mcp && !is_opencode_serve {
+        if !is_codex_mcp && !is_opencode_serve && !is_pi {
             if let Some(session) = run.tmux_session.as_deref() {
                 #[cfg(unix)]
                 {
@@ -3888,6 +4781,16 @@ impl RunManager {
                     serve_send_prompt(manager, run2, prompt).await;
                 });
             }
+        } else if is_pi {
+            let prompt = text.trim_end_matches(&['\r', '\n'][..]).to_string();
+            if !prompt.trim().is_empty() {
+                let run2 = run.clone();
+                let events = self.events.clone();
+                let host_id = self.host_id.clone();
+                tokio::spawn(async move {
+                    pi_send_prompt(events, host_id, run2, prompt).await;
+                });
+            }
         }
 
         Ok(())
@@ -3907,7 +4810,8 @@ impl RunManager {
 
         let is_codex_mcp = { run.codex_mcp.lock().await.is_some() };
         let is_opencode_serve = run.opencode_serve;
-        if !is_codex_mcp && !is_opencode_serve {
+        let is_pi = run.pi.lock().ok().is_some_and(|guard| guard.is_some());
+        if !is_codex_mcp && !is_opencode_serve && !is_pi {
             let mut w = run.writer.lock().await;
             w.write_all(bytes).context("write stdin")?;
             w.flush().ok();
@@ -4012,6 +4916,16 @@ impl RunManager {
                     let manager = self.clone();
                     tokio::spawn(async move {
                         serve_send_prompt(manager, run2, prompt).await;
+                    });
+                }
+            } else if is_pi {
+                let prompt = text.trim_end_matches(&['\r', '\n'][..]).to_string();
+                if !prompt.trim().is_empty() {
+                    let run2 = run.clone();
+                    let events = self.events.clone();
+                    let host_id = self.host_id.clone();
+                    tokio::spawn(async move {
+                        pi_send_prompt(events, host_id, run2, prompt).await;
                     });
                 }
             }
@@ -4237,6 +5151,44 @@ impl RunManager {
             return Ok(());
         }
 
+        if let Some(handle) = pi_handle(&run) {
+            if signal == "int" {
+                if let Err(e) = handle
+                    .request(json!({ "type": "abort" }), Duration::from_secs(10))
+                    .await
+                {
+                    tracing::warn!(run_id = %run.run_id, error = %e, "pi abort failed");
+                    serve_emit_output(
+                        &self.events,
+                        &self.host_id,
+                        &run,
+                        "stderr",
+                        format!("pi abort failed: {e:#}"),
+                    );
+                }
+                return Ok(());
+            }
+            kill_pi_process(handle.pid(), signal);
+            for _ in 0..20 {
+                if !self.runs.read().await.contains_key(run_id) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if self.runs.read().await.contains_key(run_id) {
+                finalize_pi_run_exit(
+                    self.runs.clone(),
+                    self.events.clone(),
+                    self.host_id.clone(),
+                    run,
+                    0,
+                    true,
+                )
+                .await;
+            }
+            return Ok(());
+        }
+
         if run.opencode_serve {
             let session_id = run.opencode_session_id.lock().ok().and_then(|v| v.clone());
             if let (Some(session_id), Some(endpoint)) =
@@ -4317,6 +5269,11 @@ impl RunManager {
         // Structured (MCP) runs don't have a PTY to resize.
         let is_codex_mcp = { run.codex_mcp.lock().await.is_some() };
         if is_codex_mcp {
+            return Ok(());
+        }
+
+        // Pi RPC runs don't have a PTY to resize.
+        if run.pi.lock().ok().is_some_and(|guard| guard.is_some()) {
             return Ok(());
         }
 
@@ -4681,6 +5638,7 @@ mod tests {
             opencode_serve: true,
             opencode_session_id: std::sync::Mutex::new(Some(session_id.to_string())),
             serve_sse_abort: std::sync::Mutex::new(None),
+            pi: std::sync::Mutex::new(None),
             opencode_call_lock: tokio::sync::Mutex::new(()),
             opencode_model: None,
             tmux_session: None,

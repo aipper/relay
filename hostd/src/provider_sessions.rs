@@ -3,7 +3,7 @@
 //! transcript contents and logs only aggregate counts.
 
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -138,6 +138,9 @@ pub async fn scan_provider_sessions(
     query: Option<&str>,
     limit: usize,
 ) -> Result<(Vec<JsonValue>, bool), String> {
+    if provider == "pi" {
+        return scan_pi_sessions(query, limit);
+    }
     if provider != "opencode" {
         return Err("unsupported_provider".to_string());
     }
@@ -149,6 +152,141 @@ pub async fn scan_provider_sessions(
     crate::opencode_serve::global().release().await;
     let sessions = result.map_err(|_| "provider_unavailable".to_string())?;
     Ok(build_candidates(&sessions, query, limit))
+}
+
+/// Scan relay-managed Pi session transcript files under
+/// `<relay_state_dir>/pi-sessions`. Only metadata (header id/cwd, optional
+/// session name, mtime) is exposed; transcript bodies are never returned.
+fn scan_pi_sessions(query: Option<&str>, limit: usize) -> Result<(Vec<JsonValue>, bool), String> {
+    let root = relay_state_dir().join("pi-sessions");
+    if !root.exists() {
+        return Ok((Vec::new(), false));
+    }
+    let needle = query
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase);
+    let entries = std::fs::read_dir(&root).map_err(|_| "provider_unavailable".to_string())?;
+    let mut rows: Vec<(String, String, JsonValue)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Ok(canon) = std::fs::canonicalize(&path) else {
+            continue;
+        };
+        if !canon.starts_with(std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone()))
+            || !canon.is_file()
+        {
+            continue;
+        }
+        let Ok(file) = File::open(&canon) else {
+            continue;
+        };
+        let mut header: Option<JsonValue> = None;
+        let mut title: Option<String> = None;
+        for (idx, line) in BufReader::new(file).lines().enumerate() {
+            let Ok(line) = line else { break };
+            if idx == 0 {
+                let Ok(value) = serde_json::from_str::<JsonValue>(&line) else {
+                    break;
+                };
+                if value.get("type").and_then(JsonValue::as_str) == Some("session") {
+                    header = Some(value);
+                } else {
+                    break;
+                }
+                continue;
+            }
+            if idx > 5000 {
+                break;
+            }
+            if line.contains("session_info")
+                && let Ok(value) = serde_json::from_str::<JsonValue>(&line)
+                && value.get("type").and_then(JsonValue::as_str) == Some("session_info")
+                && let Some(name) = value
+                    .get("name")
+                    .and_then(JsonValue::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            {
+                title = Some(truncate_chars(name, 200));
+            }
+        }
+        let Some(header) = header else {
+            continue;
+        };
+        let Some(id) = header
+            .get("id")
+            .and_then(JsonValue::as_str)
+            .filter(|s| relay_protocol::scalars::is_valid_identifier(s))
+        else {
+            continue;
+        };
+        let cwd = header
+            .get("cwd")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(needle) = needle.as_deref() {
+            let hay_title = title.as_deref().unwrap_or("").to_lowercase();
+            let hay_id = id.to_lowercase();
+            let hay_cwd = cwd.as_deref().unwrap_or("").to_lowercase();
+            if !hay_title.contains(needle) && !hay_id.contains(needle) && !hay_cwd.contains(needle)
+            {
+                continue;
+            }
+        }
+        let updated_at = std::fs::metadata(&canon)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
+        let project = cwd
+            .as_deref()
+            .and_then(|c| crate::fs_git::resolve_project(c).ok())
+            .map(|p| {
+                let mut obj = json!({
+                    "root_path": p.root_path,
+                    "name": p.name,
+                    "kind": p.kind,
+                });
+                if let Some(remote) = p.git_remote {
+                    obj["git_remote"] = JsonValue::String(remote);
+                }
+                if let Some(branch) = p.default_branch {
+                    obj["default_branch"] = JsonValue::String(branch);
+                }
+                obj
+            });
+        let locator = canon.to_string_lossy().to_string();
+        let mut cand = json!({
+            "provider": "pi",
+            "native_session_id": id,
+            "locator_kind": "transcript_file",
+            "locator": locator,
+            "resumable": true,
+            "unavailable_reason": JsonValue::Null,
+        });
+        if let Some(title) = title {
+            cand["title"] = JsonValue::String(title);
+        }
+        if let Some(cwd) = cwd {
+            cand["cwd"] = JsonValue::String(cwd);
+        }
+        if let Some(updated_at) = updated_at.clone() {
+            cand["updated_at"] = JsonValue::String(updated_at);
+        }
+        if let Some(project) = project {
+            cand["project"] = project;
+        }
+        rows.push((updated_at.unwrap_or_default(), id.to_string(), cand));
+    }
+    rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let truncated = rows.len() > limit;
+    rows.truncate(limit);
+    Ok((rows.into_iter().map(|(_, _, c)| c).collect(), truncated))
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {

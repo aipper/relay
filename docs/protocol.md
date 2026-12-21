@@ -70,7 +70,7 @@ Invariants:
 
 `provider_sessions`:
 
-- `id TEXT PRIMARY KEY NOT NULL` (`ps_<uuid>`, relay-local id owned by exactly one `thread_id`), `thread_id TEXT NOT NULL`, `host_id TEXT NOT NULL`, `provider TEXT NOT NULL` (currently `opencode`), `native_session_id TEXT NOT NULL`, `locator_kind TEXT NOT NULL` (`provider_api | transcript_file`), `locator TEXT NOT NULL`, optional `title`, `cwd`, `created_at`, `last_seen_at`.
+- `id TEXT PRIMARY KEY NOT NULL` (`ps_<uuid>`, relay-local id owned by exactly one `thread_id`), `thread_id TEXT NOT NULL`, `host_id TEXT NOT NULL`, `provider TEXT NOT NULL` (currently `opencode` or `pi`), `native_session_id TEXT NOT NULL`, `locator_kind TEXT NOT NULL` (`provider_api | transcript_file`), `locator TEXT NOT NULL`, optional `title`, `cwd`, `created_at`, `last_seen_at`.
 - `UNIQUE(host_id, provider, native_session_id)` prevents the same provider-native session from binding to two Threads. Concurrent unbound resumes serialize and resolve to the same Thread.
 - Locator discrimination: `provider_api` means `locator` is a provider API session id (OpenCode `ses_...`, never treated as a readable path); `transcript_file` means `locator` is an absolute host-local regular transcript file path validated by hostd. A SQLite row/DB reference is never a transcript file and must be reported not resumable rather than converted to a path. Only hostd validates resumability/locators and performs restore.
 - `runs.provider_session_id` is a nullable relay reference to the Provider Session a Run attached to. Historical Runs keep their old Provider Session references; only the latest Provider Session of a Thread is implicitly resumable. Pre-clear Provider Sessions remain read-only history.
@@ -206,13 +206,14 @@ All HTTP endpoints except `/health`, `/auth/login`, `/pair/complete`, `/push/con
 
 `data`:
 
-- `tool`: `opencode`
+- `tool`: `opencode` | `pi`
 - `cwd`: working directory path
 - `command`: full command line (string)
 - Optional:
   - `runner_mode`: `tui | structured` (best-effort; used by some tools like Codex)
   - `mcp_args`: array of strings (when `runner_mode=structured`, the tool-specific server args)
   - `opencode_session_id`: OpenCode-native session identifier when already known at run start; may be `null` initially and arrive later via `run.metadata`
+  - for Pi, `pi_session_id` / `pi_session_file` are additional run metadata (the resumable handle is still `provider_session`)
   - `project_id`: server-bound project id; present on the server-broadcast `run.started` (hostd echoes it when the server injected a validated `project_id` into `rpc.run.start`; otherwise the server persists/upserts the project from `project` and injects the bound `project_id` before broadcasting)
   - `project`: host-resolved project descriptor `{ root_path, name, kind, git_remote, default_branch }` (same shape as `rpc.projects.ensure` result; `project_id` is not part of this descriptor); present on every run start emitted by hostd. The server persists/upserts the project by `(host_id, root_path)` and binds the run to it when `project_id` was not supplied.
   - `thread_id`: server-bound Thread id; present on every server-persisted/broadcast `run.started` (hostd echoes a server-supplied `thread_id`; a hostd-local start without one is bound to a new server-created Thread before broadcast).
@@ -551,10 +552,10 @@ Start a new Run on a specific host. This RPC does **not** require `run_id` in th
 
 - `request_id`: UUID
 - `host_id`: target host machine id
-- `tool`: `opencode`
+- `tool`: `opencode` | `pi`
 - `cmd`: command to run (string, executed via `bash -lc`)
 - `cwd`: optional working directory on the host (string or null)
-- `model`: optional per-run model override (currently used by `opencode` structured runs)
+- `model`: optional per-run model override (used by `opencode` structured runs and Pi RPC runs; Pi expects `provider/model`)
 - `project_id`: optional server-validated project binding (WEB-080). When present, the server requires the project to exist, belong to `host_id`, and not be archived; `cwd` defaults to the project's `root_path` and, if provided, must be an absolute directory inside `root_path` (may be a subdirectory). When omitted, hostd resolves the project from `cwd` with the same rules as `rpc.projects.ensure` and reports the descriptor in `run.started.project`; the server persists/binds it when the run is recorded. The server never infers a project from cwd string matching on its own.
 - `thread_id` / `provider_session_id` / `provider_session` / `context_cleared` / `handoff_snapshot_path` / `initial_input`: **server-injected host fields only** (see `docs/hostd-local-api.md`); the server derives them from Thread/Provider Session state and never trusts client-supplied values. A host run start carrying `provider_session` MUST restore that exact Provider Session (hard failure, never a fresh fallback); `context_cleared` makes `run.context_cleared` the first event before `run.started`; `handoff_snapshot_path` validates a Host-state-dir Handoff Snapshot and delivers the fixed read-only template; `initial_input` is delivered only after a successful restore/start.
 
@@ -575,7 +576,7 @@ require `run_id` in the envelope.
 Response:
 
 - `rpc.response` with `data.result` containing host fields and tool/dependency statuses
-- for `opencode`, `data.result.tools[*]` may also include `models`, `default_model`, and `models_error`
+- for `opencode` and `pi`, `data.result.tools[*]` may also include `models`, `default_model`, and `models_error` (Pi models come from `pi --list-models` plus `~/.pi/agent/settings.json` default)
 
 ### `rpc.host.capabilities` (web/cli → server → hostd)
 
@@ -605,7 +606,7 @@ Response `result`:
 
 ### `rpc.host.set_default_model` (web/cli → server → hostd)
 
-Switch the host-wide opencode default model (WEB-078). This complements the
+Switch the host-wide default model for a tool (WEB-078); the request may include `tool` (`opencode` default or `pi`). This complements the
 per-run `model` override in `rpc.run.start`: per-run values snapshot at run
 start, while this RPC rewrites the host default for future runs.
 
@@ -620,8 +621,8 @@ start, while this RPC rewrites the host default for future runs.
 hostd behavior:
 
 - Validates `new_default_model` against the existing model list.
-- Backs up `opencode.json` next to itself
-  (`opencode.json.bak-<timestamp>`) before writing.
+- Backs up the edited config next to itself (`opencode.json.bak-<timestamp>`
+  or `settings.json.bak-<timestamp>`) before writing.
 - Rewrites only the top-level `model` value (other bytes preserved);
   on write/verify failure the backup is restored.
 - Restarts the managed `opencode serve` so the new default takes effect
@@ -745,7 +746,7 @@ Hostd scans the provider-native session store/API with bounded results (no raw t
 }
 ```
 
-- `locator_kind`: `provider_api | transcript_file`. `provider_api` locator is a provider API session id (OpenCode `ses_...`); `transcript_file` locator is an absolute Host-local regular transcript file path. A SQLite row/DB reference is never a transcript file path and must be reported not resumable instead.
+- `locator_kind`: `provider_api | transcript_file`. `provider_api` locator is a provider API session id (OpenCode `ses_...`); `transcript_file` locator is an absolute Host-local regular transcript file path (Pi stores relay-managed sessions under `<relay_state_dir>/pi-sessions` and reports that JSONL path). A SQLite row/DB reference is never a transcript file path and must be reported not resumable instead.
 - `unavailable_reason`: `null` or a closed token (`not_found`, `provider_unavailable`, `unsupported_locator`, `unreadable_locator`).
 - `project` is the Host-resolved Project descriptor from the provider session's recorded cwd (same shape as `rpc.projects.ensure`, no `project_id`), used only to prefill explicit Project selection in the UI.
 - The server post-processes each candidate by looking up `provider_sessions` on `(host_id, provider, native_session_id)` and injects binding fields: `bound` (bool), `unbound` (bool, inverse), `provider_session_id` (string|null), `thread_id` (string|null), `thread_title` (string|null), `project_id` (string|null), and `archived` (bool; owning Project archived). Bound entries retain the host-reported `resumable`/reason so the UI can show why a bound session cannot be restored.
@@ -757,7 +758,7 @@ Hostd scans the provider-native session store/API with bounded results (no raw t
 
 - `request_id`: UUID
 - `host_id`: target host machine id
-- `provider`: string (currently `opencode`)
+- `provider`: string (currently `opencode` or `pi`)
 - `native_session_id`: provider-native session id
 - `locator_kind`: `provider_api | transcript_file`
 - `locator`: locator string validated by hostd

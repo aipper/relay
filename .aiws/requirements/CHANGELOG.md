@@ -1,5 +1,8 @@
 # Requirements Changelog
 
+## 2026-12-21
+- SRV-006：Pi RPC runtime 集成：hostd 以 `pi --mode rpc` 子进程运行 `tool:"pi"`，映射 `run.output`、`tool.call`/`tool.result`（`actor:"pi"`）、`run.context` estimate（`input + cacheRead + cacheWrite`，排除 output，跳过 0/aborted）、`run.compaction` 与 `run.exited`；支持 `provider_session`（`provider:"pi"`, `transcript_file` 位于 `<relay_state_dir>/pi-sessions`）扫描/恢复与上下文 catch-up、`pi --list-models` + settings 默认模型、`rpc.host.set_default_model` 可选 `tool:"pi"`；CLI 增加 `relay pi` 与 `--tool pi`，PWA 支持 Pi 启动/模型/导入与 run.output 渲染；保持 opencode/协议兼容。
+
 ## 2026-12-20
 - SRV-005：Context 状态快照与压缩事件（ADR 0012–0013，路线图 P3 `context-events`）：新增 `run.context` 四态联合快照（`report`/`estimate`/`percentage`/`unknown`，`captured_at`、可选 `model`/`auto_compact_at_tokens`/`categories[]`、`unknown` closed-set reason 去重）与 `run.compaction`（trigger、可选 before/after/turns 缺失省略）；限额入 `RELAY_LIMITS`（model 256B、categories 64 项/名称 80B、结构化 8 KiB）；hostd 从 OpenCode usage/context 采集并按 UTF-8 安全归一化/降级，server 二次校验/去重/坏事件不落库不广播不打断输出/Run 终态；`run.context_cleared` 后新 Run 初始 `unknown`。
 - WEB-083：PWA 删除 `uiBlocks.length` 假仪表，新增真实四态上下文仪表（report/estimate/percentage/unknown、percentage 文本不截断仅条形视觉截断、unknown 不沿用旧 Run 值）与 compaction 历史块；Thread 顶部显示活动或最新 Run 上下文值，旧值随历史保留。

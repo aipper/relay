@@ -215,7 +215,7 @@
             hostOpencodeModelsError={relay.selectedHostOpencodeModelsError}
             modelSwitchBusy={relay.selectedHostModelSwitchBusy}
             modelSwitchError={relay.selectedHostModelSwitchError}
-            onSelectHostModel={(model: string) => { const hostId = relay.selectedRun?.host_id ?? ""; if (hostId) void relay.setHostDefaultModel(hostId, model); }}
+            onSelectHostModel={(model: string) => { const hostId = relay.selectedRun?.host_id ?? ""; if (hostId) void relay.setHostDefaultModel(hostId, model, relay.selectedRun?.tool ?? "opencode"); }}
             sessionTitle={relay.sessionTitle}
             formatRelativeTime={relay.formatRelativeTime}
             selectedAwaiting={relay.selectedAwaiting}

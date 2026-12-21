@@ -20,6 +20,7 @@
 
   function selectStartTool(ev: Event) {
     relay.startTool = (ev.currentTarget as HTMLSelectElement).value;
+    relay.startOpencodeModel = "";
     relay.providerSessionSelectedKey = "";
     relay.providerSessionProjectId = "";
     relay.providerSessionRestoreError = "";
@@ -76,7 +77,7 @@
       </div>
     </div>
 
-    {#if relay.startTool === "opencode"}
+    {#if relay.startTool === "opencode" || relay.startTool === "pi"}
       <div class="field">
         <label class="field-label">模型</label>
         <select
@@ -98,7 +99,7 @@
           {:else if relay.currentStartOpencodeModelsError}
             模型配置失败：{relay.currentStartOpencodeModelsError}
           {:else if relay.currentStartOpencodeModels.length > 0}
-            将覆盖 opencode 默认模型
+            将覆盖 {relay.startTool} 默认模型
             {#if relay.currentStartOpencodeDefaultModel}（默认：{relay.currentStartOpencodeDefaultModel}）{/if}
           {:else}
             未读取到显式模型列表，沿用主机默认

@@ -16,6 +16,7 @@ Usage:
   relay hostd uninstall [--dir ~/.relay/bin] [--yes]
 
   relay opencode [--sock /tmp/relay-hostd.sock] [--cmd "opencode ..."] [--cwd .] [--model provider/model] (default: opencode)
+  relay pi [--sock /tmp/relay-hostd.sock] [--cmd "pi ..."] [--cwd .] [--model provider/model] (default: pi)
 
   relay daemon start [--server http://127.0.0.1:8787] [--host-id <id>] [--host-token <token>]
                     [--sock ~/.relay/relay-hostd.sock] [--spool ~/.relay/hostd-spool.db] [--log ~/.relay/hostd.log]
@@ -27,7 +28,7 @@ Usage:
   relay doctor
 
   relay login --server http://127.0.0.1:8787 --username admin --password '...'   (compat)
-  relay local start --sock /tmp/relay-hostd.sock --tool opencode --cmd "..." [--cwd .] [--model provider/model]
+  relay local start --sock /tmp/relay-hostd.sock --tool opencode|pi --cmd "..." [--cwd .] [--model provider/model]
   relay local input --sock /tmp/relay-hostd.sock --run <run_id> --text "y\\n" [--input-id <uuid>]
   relay fs read   --sock /tmp/relay-hostd.sock --run <run_id> --path relative/file.txt
   relay fs search --sock /tmp/relay-hostd.sock --run <run_id> --q "needle"
@@ -39,8 +40,8 @@ Usage:
   relay ws-stop --server http://127.0.0.1:8787 --token <jwt> --run <run_id> [--signal term|kill]
   relay ws-approve --server http://127.0.0.1:8787 --token <jwt> --run <run_id> --request-id <uuid>
   relay ws-deny    --server http://127.0.0.1:8787 --token <jwt> --run <run_id> --request-id <uuid>
-  relay ws-start-run --server http://127.0.0.1:8787 --token <jwt> --host-id <host_id> --tool opencode --cmd "opencode ..." [--cwd .] [--model provider/model]
-  relay ws-start-run --server http://127.0.0.1:8787 --token <jwt> --host-id <host_id> --tool opencode [--cmd "opencode ..."] [--cwd .] [--model provider/model]
+  relay ws-start-run --server http://127.0.0.1:8787 --token <jwt> --host-id <host_id> --tool opencode|pi --cmd "opencode|pi ..." [--cwd .] [--model provider/model]
+  relay ws-start-run --server http://127.0.0.1:8787 --token <jwt> --host-id <host_id> --tool opencode|pi [--cmd "opencode|pi ..."] [--cwd .] [--model provider/model]
   relay ws-rpc-fs-read   --server http://127.0.0.1:8787 --token <jwt> --run <run_id> --path relative/file.txt
   relay ws-rpc-fs-search --server http://127.0.0.1:8787 --token <jwt> --run <run_id> --q "needle"
   relay ws-rpc-fs-list   --server http://127.0.0.1:8787 --token <jwt> --run <run_id> [--path .]
@@ -848,11 +849,12 @@ async function localStartRun(sock: string, tool: string, runCmd: string, cwd?: s
   return { out, runId };
 }
 
-function requireSupportedTool(tool: string | undefined): "opencode" {
-  if ((tool ?? "opencode") !== "opencode") {
-    throw new Error(`unsupported --tool ${tool}; current relay build only enables opencode`);
+function requireSupportedTool(tool: string | undefined): "opencode" | "pi" {
+  const resolved = tool ?? "opencode";
+  if (resolved !== "opencode" && resolved !== "pi") {
+    throw new Error(`unsupported --tool ${tool}; current relay build enables opencode and pi`);
   }
-  return "opencode";
+  return resolved;
 }
 
 async function localGetJson(sock: string, url: string): Promise<Record<string, JsonValue>> {
@@ -1552,7 +1554,7 @@ async function main() {
     usage();
   }
 
-  if (cmd === "opencode") {
+  if (cmd === "opencode" || cmd === "pi") {
     const sock = getArg("--sock") ?? envOrUndefined("RELAY_HOSTD_SOCK") ?? `${relayHomeDir()}/relay-hostd.sock`;
     const runCmd = cmdOrDefault(getArg("--cmd"), cmd);
     const cwd = getArg("--cwd");

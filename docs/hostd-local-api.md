@@ -13,7 +13,7 @@ curl --unix-socket /tmp/relay-hostd.sock http://localhost/runs \
   -d '{"tool":"opencode","cmd":"opencode","cwd":null,"model":null}'
 ```
 
-`model` is optional and currently applies to `opencode` structured runs.
+`model` is optional and applies to `opencode` structured runs and Pi RPC runs (`tool:"pi"`, `cmd:"pi"`).
 
 List runs:
 
@@ -109,6 +109,55 @@ logged), `RELAY_OPENCODE_SERVE_PORT` (0 = auto), `RELAY_OPENCODE_SERVE_HOST`
 `RELAY_OPENCODE_SERVE_START_TIMEOUT_MS`, `RELAY_OPENCODE_PERMISSION_MODE`
 (`inherit` disables the non-TTY allow-all default).
 
+## Pi RPC runtime (`tool: "pi"`)
+
+`pi` runs execute `pi --mode rpc` as a hostd-owned child process (no HTTP/SSE).
+Hostd creates a session directory at `<relay_state_dir>/pi-sessions` and starts
+new runs with `--session-id <run_id>` (or restores a `provider_session` with
+`--session <transcript_file>`), optionally passing `--model provider/model`.
+Startup issues `get_state` to capture the model, context window, and
+`sessionFile` before emitting `run.started` / `run.ready`.
+
+Event mapping uses the existing Run envelope shapes:
+
+- Pi streaming `assistantMessageEvent.text_delta` (and non-streaming completed
+  message fallback) -> `run.output` (`stream: stdout`).
+- `tool_execution_start` / `tool_execution_end` -> `tool.call` / `tool.result`
+  with `actor:"pi"` and `request_id = toolCallId`; args/results pass through
+  hostd redaction.
+- Assistant `message_end.usage` -> `run.context` estimate with
+  `used_tokens = input + cacheRead + cacheWrite` (output excluded), window from
+  the current Pi model's `contextWindow`. Zero/aborted assistant messages are
+  ignored; a resumed session catches up from the last persisted assistant
+  usage.
+- `compaction_start` / `compaction_end` -> `run.compaction`; `agent_settled`
+  settles an open compaction transition and transitions context to `unknown`.
+- `extension_ui_request` interactive dialogs (`select`/`confirm`/`input`/`editor`)
+  are auto-cancelled with one `stderr` notice so an extension cannot hang RPC;
+  non-dialog UI updates (status/widget) are ignored.
+
+Lifecycle:
+
+- `stop` with `signal:"int"` sends `{"type":"abort"}` and keeps the Pi process
+  alive for follow-up input; other signals terminate the child and emit
+  `run.exited` with the child exit code.
+- `tool.result`/`tool.call` use `actor:"pi"`; `pi_session_id` and
+  `pi_session_file` are included in `run.started.data`.
+- `rpc.host.info` / `/hosts` tool status includes a `pi` entry with `models`
+  from `pi --list-models` and `default_model` from
+  `~/.pi/agent/settings.json` (`PI_CODING_AGENT_DIR` overrides the config dir).
+- `rpc.host.set_default_model` accepts optional `tool:"pi"`, validates
+  `provider/model` shape, backs up `settings.json` to
+  `settings.json.bak-<timestamp>`, rewrites `defaultProvider`/`defaultModel`,
+  and verifies the written value before replying.
+- Provider session scanning for `provider:"pi"` reads metadata (header id/cwd,
+  optional `session_info.name`, mtime) from `.jsonl` files under
+  `<relay_state_dir>/pi-sessions`; transcript bodies are never returned.
+  Resume validates the locator is inside that directory and that both the
+  descriptor cwd and session-header cwd stay within the project root.
+- Env overrides: `RELAY_PI_BIN` (default `pi`), `RELAY_PI_START_TIMEOUT_MS`
+  (default 15000, clamped 1000..120000).
+
 ## Default model (opencode)
 
 Switch the host-wide opencode default model (WEB-078). Backs up `opencode.json`
@@ -126,6 +175,10 @@ curl --unix-socket /tmp/relay-hostd.sock http://localhost/opencode/default_model
   -H 'content-type: application/json' \
   -d '{"new_default_model":"provider/model"}'
 ```
+
+The host-level WS-RPC `rpc.host.set_default_model` accepts an optional
+`"tool": "pi"` to rewrite Pi's `settings.json` instead (no serve restart;
+`serve_restarted:false`). The local HTTP route above is opencode-only.
 
 Response: `previous_default_model`, `new_default_model`, `backup_file`,
 `serve_restarted` (false when no serve child was running), and
@@ -202,7 +255,8 @@ curl --unix-socket /tmp/relay-hostd.sock http://localhost/provider_sessions/resu
 List/search:
 
 - `provider` defaults to `opencode`; `q`/`query` substring filter is optional/required respectively (1..=200 chars); `limit` defaults 50 and clamps 1..200. Results are sorted `updated_at DESC, native_session_id ASC` and match the protocol candidate shape `{provider, native_session_id, locator_kind, locator, resumable, unavailable_reason, title?, cwd?, updated_at?, project?}` with `project` resolved from the provider-recorded cwd via the same `resolve_project` rules as `/projects/ensure`.
-- Hostd is the only scanner of provider-native storage. For OpenCode it queries the managed `opencode serve` session API (`GET /session` style metadata; no raw transcript content in results); if the provider/serve is unavailable list/search returns `ok=false` with a clear provider error rather than silently reporting an empty list. Titles are bounded (≤200 chars), cwd/time best-effort.
+- Hostd is the only scanner of provider-native storage. For OpenCode it queries the managed `opencode serve` session API (`GET /session` style metadata; no raw transcript content in results); for Pi it scans `<relay_state_dir>/pi-sessions/*.jsonl` headers/metadata only. If the provider/serve is unavailable list/search returns `ok=false` with a clear provider error rather than silently reporting an empty list. Titles are bounded (≤200 chars), cwd/time best-effort.
+- `/provider_sessions/resume` starts the run with `tool`/`cmd` derived from the descriptor's `provider` (not hard-coded to opencode), so `provider:"pi"` resumes Pi transcripts and `provider:"opencode"` keeps the existing serve path.
 - Resumability/locator rules: `provider_api` locator is a provider API session id (OpenCode `ses_...`); `transcript_file` locator is an absolute Host-local regular transcript file path. A SQLite row/DB reference is NEVER a `transcript_file` path; if only a DB row exists, report not resumable via `unavailable_reason` (`unsupported_locator` / `not_found`) rather than exposing the database path. `unavailable_reason` is `null` or one of `not_found`, `provider_unavailable`, `unsupported_locator`, `unreadable_locator`. No transcript content, raw provider file, or secret is returned or logged.
 
 Resume (host-level wire used by server orchestration and available on local API):

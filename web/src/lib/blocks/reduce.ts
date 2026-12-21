@@ -200,7 +200,7 @@ function consumeRange(
 }
 
 export function reduceToBlocks(msgs: ChatMessageLike[], opts: ReduceToBlocksOptions): UiBlock[] {
-  const includeOutputInEvents = opts.includeOutputInEvents ?? (opts.outputMode === "log" || opts.runTool === "opencode");
+  const includeOutputInEvents = opts.includeOutputInEvents ?? (opts.outputMode === "log" || opts.runTool === "opencode" || opts.runTool === "pi");
   const out: UiBlock[] = [];
   consumeRange(msgs, 0, out, opts, includeOutputInEvents);
   return out;
@@ -234,7 +234,7 @@ export function reduceToBlocksIncremental(
   msgs: ChatMessageLike[],
   opts: ReduceToBlocksOptions,
 ): ReduceCache {
-  const includeOutputInEvents = opts.includeOutputInEvents ?? (opts.outputMode === "log" || opts.runTool === "opencode");
+  const includeOutputInEvents = opts.includeOutputInEvents ?? (opts.outputMode === "log" || opts.runTool === "opencode" || opts.runTool === "pi");
   const optsKey = reduceOptsKey(opts, includeOutputInEvents);
 
   if (cache && cache.optsKey === optsKey) {

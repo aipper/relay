@@ -177,9 +177,10 @@ class RelayStore {
     const runId = this.selectedRunId ?? "";
     const msgs = this.messagesByRun[runId] ?? [];
     const runTool = this.runToolFor(runId);
-    // opencode 系 TUI 会话的对话正文只存在于 run.output，且详情页没有终端 tab：
+    // opencode/pi 结构化会话的对话正文只存在于 run.output，且详情页没有终端 tab：
     // 隐藏 run.output = 事件视图直接变空（PROB-001）。codex 等走缺省过滤（见 reduce）。
-    const opts = { runTool, pinnedRequestId: null, includeOutputInEvents: runTool === "opencode" };
+    const structured = runTool === "opencode" || runTool === "pi";
+    const opts = { runTool, pinnedRequestId: null, includeOutputInEvents: structured };
     const prev = this.#blockCaches.get(runId) ?? null;
     const next = reduceToBlocksIncremental(prev, msgs, opts);
     if (next !== prev) this.#blockCaches.set(runId, next);
@@ -250,8 +251,9 @@ class RelayStore {
   currentStartOpencodeModelsNote = $derived(this.currentOpencodeToolStatus()?.models_note?.trim() ?? "");
   selectedRunOpencodeStatus = $derived.by(() => {
     const hostId = this.selectedRun?.host_id ?? "";
+    const tool = this.selectedRun?.tool ?? "opencode";
     const statuses = hostId ? this.startHostToolsById[hostId] : null;
-    return statuses?.find((item) => item.tool === "opencode") ?? null;
+    return statuses?.find((item) => item.tool === tool) ?? null;
   });
   selectedHostOpencodeModels = $derived(this.selectedRunOpencodeStatus?.models?.slice() ?? []);
   selectedHostOpencodeDefaultModel = $derived(this.selectedRunOpencodeStatus?.default_model?.trim() ?? "");
@@ -386,7 +388,7 @@ class RelayStore {
 
   maybeLoadProviderSessions() {
     if (this.view !== "start" || !this.authenticated || this.status !== "connected" || !this.startHostId.trim()) return;
-    if (this.startTool !== "opencode") return;
+    if (this.startTool !== "opencode" && this.startTool !== "pi") return;
     void this.loadProviderSessions();
   }
 
@@ -1735,7 +1737,7 @@ class RelayStore {
 
   currentOpencodeToolStatus(): any {
     const statuses = this.startHostToolsById[this.startHostId] ?? null;
-    return statuses?.find((item: any) => item.tool === "opencode") ?? null;
+    return statuses?.find((item: any) => item.tool === (this.startTool || "opencode")) ?? null;
   }
 
   dynamicStartToolOptions(): Array<{ value: string; label: string }> {
@@ -1760,21 +1762,22 @@ class RelayStore {
     } finally { this.startHostToolsLoadingById = { ...this.startHostToolsLoadingById, [normalized]: false }; }
   }
 
-  async setHostDefaultModel(hostId: string, model: string) {
+  async setHostDefaultModel(hostId: string, model: string, tool = "opencode") {
     const h = hostId.trim(); const wanted = model.trim();
     if (!h || !wanted || this.status !== "connected") return;
     if (this.hostModelsSwitchingById[h]) return;
     this.hostModelSwitchErrorByHost = { ...this.hostModelSwitchErrorByHost, [h]: undefined };
     this.hostModelsSwitchingById = { ...this.hostModelsSwitchingById, [h]: true };
     try {
-      const resp = await this.#rpcCall("rpc.host.set_default_model", { host_id: h, new_default_model: wanted });
+      const selectedTool = tool === "pi" ? "pi" : "opencode";
+      const resp = await this.#rpcCall("rpc.host.set_default_model", { host_id: h, new_default_model: wanted, tool: selectedTool });
       const ok = dataBool(resp, "ok");
       if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
       const result = dataAny(resp, "result");
       const newModel = isRecord(result) && typeof result["new_default_model"] === "string" ? result["new_default_model"].trim() : wanted;
       const previousModel = isRecord(result) && typeof result["previous_default_model"] === "string" ? result["previous_default_model"] : "";
       const prevStatuses = this.startHostToolsById[h] ?? [];
-      const nextStatuses = prevStatuses.map((item) => item.tool === "opencode" ? { ...item, default_model: newModel } : item);
+      const nextStatuses = prevStatuses.map((item) => item.tool === selectedTool ? { ...item, default_model: newModel } : item);
       this.startHostToolsById = { ...this.startHostToolsById, [h]: nextStatuses };
       this.setToast(previousModel ? `默认模型：${previousModel} → ${newModel}` : `默认模型已切换：${newModel}`);
     } catch (e) {
@@ -1916,7 +1919,7 @@ class RelayStore {
       if (project?.archived_at) throw new Error("项目已归档，无法新建会话");
       const data: Record<string, unknown> = { host_id: hostId, tool, cmd: this.startCmd.trim(), cwd: cwdInput || null };
       if (project?.id) data.project_id = project.id;
-      if (this.startTool === "opencode" && this.startOpencodeModel.trim()) data.model = this.startOpencodeModel.trim();
+      if ((this.startTool === "opencode" || this.startTool === "pi") && this.startOpencodeModel.trim()) data.model = this.startOpencodeModel.trim();
       const resp = await this.#rpcCall("rpc.run.start", data, { hostLevel: true });
       const ok = dataBool(resp, "ok");
       if (!ok) throw new Error(dataString(resp, "error") ?? "rpc failed");
