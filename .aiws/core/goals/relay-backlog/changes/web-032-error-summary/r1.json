@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "goal_change_link",
+  "goal_contract_version": 1,
+  "link_id": "link-relay-backlog-web-032-error-summary",
+  "goal_id": "relay-backlog",
+  "goal_record_revision": 2,
+  "goal_content_sha256": "e7c3ec4cc6c24bade360968ec81e4d57b24e981d5866c3632864a2c2eabaaaba",
+  "change_id": "web-032-error-summary",
+  "change_revision": 1,
+  "relation": "goal_change",
+  "record_revision": 1,
+  "owner_id": "cli-coordinator",
+  "source_revision": "REQUIREMENTS.md@180594a",
+  "created_at": "2026-12-21T08:09:34.912Z",
+  "content_sha256": "ee4a2abf772a5bbdc8a39f1c80f5d18486e7a73989e7b58d02a08152518d667e"
+}
