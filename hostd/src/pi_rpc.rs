@@ -333,11 +333,28 @@ pub fn set_pi_default_model_at_path(
     })
 }
 
+fn ensure_pi_model_is_available(models: &[String], wanted: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(!wanted.is_empty(), "refusing to set empty pi default model");
+    if models.is_empty() {
+        anyhow::bail!("host pi exposes no models; refusing to set default model");
+    }
+    if !models.iter().any(|m| m == wanted) {
+        anyhow::bail!(
+            "unknown model `{wanted}` for this host; choose one of: {}",
+            models.join(", ")
+        );
+    }
+    Ok(())
+}
+
 pub fn set_pi_default_model(new_model: &str) -> anyhow::Result<SetPiDefaultModelOutcome> {
     let Some(dir) = pi_agent_dir() else {
         anyhow::bail!("cannot resolve pi config dir (HOME and PI_CODING_AGENT_DIR are unset)");
     };
-    set_pi_default_model_at_path(&dir.join("settings.json"), new_model)
+    let wanted = new_model.trim();
+    let (models, _) = pi_model_choices()?;
+    ensure_pi_model_is_available(&models, wanted)?;
+    set_pi_default_model_at_path(&dir.join("settings.json"), wanted)
 }
 
 /// Parse a successful `response` and return its `data` object.
@@ -658,6 +675,19 @@ aipper    glm                1M       131.1K   yes       no
         assert_eq!(after["defaultModel"], "new-model");
         assert_eq!(after["keep"], 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validates_pi_default_model_against_available_models() {
+        let models = vec!["aipper/glm".to_string(), "aipper/qwen3".to_string()];
+        assert!(ensure_pi_model_is_available(&models, "aipper/glm").is_ok());
+        let unknown = ensure_pi_model_is_available(&models, "aipper/not-a-model")
+            .expect_err("unknown model must be rejected");
+        let msg = unknown.to_string();
+        assert!(msg.contains("unknown model `aipper/not-a-model`"));
+        assert!(msg.contains("aipper/glm, aipper/qwen3"));
+        assert!(ensure_pi_model_is_available(&models, "  ").is_err());
+        assert!(ensure_pi_model_is_available(&[], "aipper/glm").is_err());
     }
 
     #[tokio::test]

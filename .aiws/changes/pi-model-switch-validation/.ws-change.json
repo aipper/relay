@@ -1,0 +1,9 @@
+{
+  "ws_change_version": 2,
+  "id": "pi-model-switch-validation",
+  "title": "Validate Pi default model switch",
+  "phase": "in-progress",
+  "created_at": "2026-12-21T02:07:32Z",
+  "base_branch": "main",
+  "base_branch_set_at": "2026-12-21T02:09:00Z"
+}
