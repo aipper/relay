@@ -5,5 +5,7 @@
   "phase": "in-progress",
   "created_at": "2026-12-21T07:45:18Z",
   "base_branch": "main",
-  "base_branch_set_at": "2026-12-21T07:45:21Z"
+  "base_branch_set_at": "2026-12-21T07:45:21Z",
+  "archived_at": "2026-12-21T08:09:15Z",
+  "archived_to": "/home/ab/code/relay/.aiws/changes/archive/2026-12-21-web-060-autoscroll-resume"
 }
