@@ -941,6 +941,16 @@ fn process_assistant_context_info(manager: &RunManager, run: &Run, info: &JsonVa
     note_model_change(&manager.events, &manager.host_id, run, model.clone(), false);
     match crate::context_report::context_from_assistant_info(info) {
         Ok(Some(ctx)) => {
+            // OpenCode emits `message.updated` while an assistant message is
+            // still being created, with all token counters zero and no
+            // completion marker yet. Do not flash a bogus `estimate 0`; wait
+            // for the completed update (or a later catch-up snapshot).
+            let completed = info.get("time").and_then(|t| t.get("completed")).is_some()
+                || info.get("finish").is_some()
+                || info.get("error").is_some();
+            if ctx.used_tokens == 0 && !completed {
+                return;
+            }
             note_model_change(
                 &manager.events,
                 &manager.host_id,
@@ -5212,6 +5222,53 @@ mod tests {
         assert!(!is_path_within_root(&root, &outside));
         fs::remove_dir_all(&root).ok();
         fs::remove_dir_all(&outside).ok();
+    }
+
+    #[tokio::test]
+    async fn context_message_updated_skips_in_progress_zero_estimate() {
+        let (manager, run) = test_serve_run("ses_in_progress");
+        let mut rx = manager.subscribe();
+        let mut state = ServePumpState::default();
+        let in_progress = json!({
+            "id": "msg_a", "role": "assistant", "sessionID": "ses_in_progress",
+            "providerID": "openai", "modelID": "gpt-5",
+            "tokens": { "input": 0, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
+        });
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.updated",
+                json!({"sessionID": "ses_in_progress", "info": in_progress}),
+            ),
+        )
+        .await;
+        assert!(drain(&mut rx).iter().all(|e| e.r#type != "run.context"));
+
+        let completed = json!({
+            "id": "msg_a", "role": "assistant", "sessionID": "ses_in_progress",
+            "providerID": "openai", "modelID": "gpt-5",
+            "time": { "created": 1, "completed": 2 }, "finish": "stop",
+            "tokens": { "input": 100, "output": 7, "cache": { "read": 20, "write": 3 } }
+        });
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "message.updated",
+                json!({"sessionID": "ses_in_progress", "info": completed}),
+            ),
+        )
+        .await;
+        let ctx: Vec<_> = drain(&mut rx)
+            .into_iter()
+            .filter(|e| e.r#type == "run.context")
+            .collect();
+        assert_eq!(ctx.len(), 1);
+        assert_eq!(ctx[0].data["state"], "estimate");
+        assert_eq!(ctx[0].data["used_tokens"], 123);
     }
 
     #[tokio::test]

@@ -1009,6 +1009,8 @@ Rules:
 
 `GET /runs/:run_id/messages?limit=200[&before_id=...][&after_seq=...][&include_output=...]` (Bearer auth)
 
+Visible kinds in this Run-scoped endpoint include `run.context_cleared`, `run.context`, and `run.compaction` in addition to the existing execution-message kinds (`run.started`, `run.output`, `run.input`, permissions, `run.exited`, `tool.call`, `tool.result`).
+
 - `before_id`: paginate backwards (only events with `id < before_id`).
 - `after_seq`: incremental backfill (only events with `seq > after_seq`); omitted = old behavior.
 - `include_output`: default `true`; `false` excludes `run.output` (unchanged by `after_seq`).

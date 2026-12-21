@@ -14,6 +14,7 @@
 
 use anyhow::Context;
 use serde_json::Value as JsonValue;
+use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -611,7 +612,10 @@ pub fn frame_data_json(frame: &str) -> Option<JsonValue> {
 
 pub struct SseConn {
     stream: TcpStream,
+    chunked: bool,
+    raw: Vec<u8>,
     buf: Vec<u8>,
+    pending: VecDeque<ServeEvent>,
 }
 
 pub async fn open_sse(ep: &ServeEndpoint, directory: &str) -> anyhow::Result<SseConn> {
@@ -657,30 +661,89 @@ pub async fn open_sse(ep: &ServeEndpoint, directory: &str) -> anyhow::Result<Sse
     let head_text = String::from_utf8_lossy(&head[..head_end.min(head.len())]).to_string();
     let code = parse_response_head(&head_text)?;
     ensure_ok(code, b"", "event.subscribe")?;
-    let buf = head.split_off(head_end.min(head.len()));
-    Ok(SseConn { stream, buf })
+    let chunked = head_text
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked");
+    let rest = head.split_off(head_end.min(head.len()));
+    let mut raw = Vec::new();
+    let mut buf = Vec::new();
+    if chunked {
+        raw = rest;
+        let _ = decode_chunked(&mut raw, &mut buf);
+    } else {
+        buf = rest;
+    }
+    Ok(SseConn {
+        stream,
+        chunked,
+        raw,
+        buf,
+        pending: VecDeque::new(),
+    })
+}
+
+/// Decode as many complete HTTP/1.1 chunked-encoding chunks as possible from
+/// `raw` into `out`. Leaves an incomplete chunk in `raw` for the next read.
+/// Returns `true` once the terminating zero-size chunk is reached.
+pub fn decode_chunked(raw: &mut Vec<u8>, out: &mut Vec<u8>) -> bool {
+    loop {
+        let Some(pos) = raw.windows(2).position(|w| w == b"\r\n") else {
+            return false;
+        };
+        let line = String::from_utf8_lossy(&raw[..pos]);
+        let size_text = line.split(';').next().unwrap_or("").trim();
+        let Ok(size) = usize::from_str_radix(size_text, 16) else {
+            // Malformed framing: drop the header line and keep going.
+            raw.drain(..pos + 2);
+            continue;
+        };
+        if size == 0 {
+            raw.clear();
+            return true;
+        }
+        let data_start = pos + 2;
+        let need = data_start + size + 2;
+        if raw.len() < need {
+            return false;
+        }
+        out.extend_from_slice(&raw[data_start..data_start + size]);
+        raw.drain(..need);
+    }
+}
+
+/// Drain every complete SSE frame currently buffered into parsed events.
+/// Keeping all events (instead of returning only the first frame per read)
+/// prevents batched OpenCode events from being silently dropped.
+pub fn take_sse_events(buf: &mut Vec<u8>) -> Vec<ServeEvent> {
+    let (frames, consumed) = split_sse_frames(buf);
+    if frames.is_empty() {
+        return Vec::new();
+    }
+    buf.drain(..consumed);
+    frames
+        .into_iter()
+        .filter_map(|frame| {
+            let value = frame_data_json(&frame)?;
+            parse_serve_event(&value)
+        })
+        .collect()
 }
 
 impl SseConn {
     /// Next raw serve event; `None` on clean EOF. Errors are transient
     /// (caller should reconnect with backoff).
     pub async fn next_event(&mut self) -> Option<anyhow::Result<ServeEvent>> {
+        if let Some(ev) = self.pending.pop_front() {
+            return Some(Ok(ev));
+        }
         let mut tmp = [0u8; 8192];
         loop {
-            let (frames, consumed) = split_sse_frames(&self.buf);
-            if !frames.is_empty() {
-                self.buf.drain(..consumed);
-                for frame in frames {
-                    if let Some(v) = frame_data_json(&frame)
-                        && let Some(ev) = parse_serve_event(&v)
-                    {
-                        return Some(Ok(ev));
-                    }
-                    // Non-JSON frames (keep-alive comments) are skipped.
-                }
-                continue;
+            let events = take_sse_events(&mut self.buf);
+            if !events.is_empty() {
+                self.pending.extend(events);
+                return self.pending.pop_front().map(Ok);
             }
-            if self.buf.len() > 1024 * 1024 {
+            if self.buf.len() > 1024 * 1024 || self.raw.len() > 1024 * 1024 {
                 return Some(Err(anyhow::anyhow!("sse frame too large")));
             }
             match self.stream.read(&mut tmp).await {
@@ -698,7 +761,16 @@ impl SseConn {
                     }
                     return None;
                 }
-                Ok(n) => self.buf.extend_from_slice(&tmp[..n]),
+                Ok(n) => {
+                    if self.chunked {
+                        self.raw.extend_from_slice(&tmp[..n]);
+                        if decode_chunked(&mut self.raw, &mut self.buf) {
+                            self.chunked = false;
+                        }
+                    } else {
+                        self.buf.extend_from_slice(&tmp[..n]);
+                    }
+                }
                 Err(e) => return Some(Err(anyhow::anyhow!("sse read: {e}"))),
             }
         }
@@ -1071,6 +1143,56 @@ mod tests {
         for good in ["once", "always", "reject"] {
             assert!(matches!(good, "once" | "always" | "reject"));
         }
+    }
+
+    #[test]
+    fn batched_sse_frames_are_all_preserved() {
+        let mut buf = b"data: {\"type\":\"a\",\"properties\":{\"n\":1}}\n\ndata: {\"type\":\"b\",\"properties\":{\"n\":2}}\n\n".to_vec();
+        let events = take_sse_events(&mut buf);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].etype, "a");
+        assert_eq!(events[1].etype, "b");
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn chunked_sse_decoder_handles_multiple_chunks() {
+        let event1 = b"data: {\"type\":\"a\",\"properties\":{}}\n\n";
+        let event2 = b"data: {\"type\":\"b\",\"properties\":{}}\n\n";
+        let mut raw = Vec::new();
+        raw.extend_from_slice(format!("{:x}\r\n", event1.len()).as_bytes());
+        raw.extend_from_slice(event1);
+        raw.extend_from_slice(b"\r\n");
+        raw.extend_from_slice(format!("{:x}\r\n", event2.len()).as_bytes());
+        raw.extend_from_slice(event2);
+        raw.extend_from_slice(b"\r\n0\r\n\r\n");
+        let mut out = Vec::new();
+        assert!(decode_chunked(&mut raw, &mut out));
+        assert!(raw.is_empty());
+        let events = take_sse_events(&mut out);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].etype, "a");
+        assert_eq!(events[1].etype, "b");
+    }
+
+    #[test]
+    fn chunked_sse_decoder_buffers_partial_chunks() {
+        let event = b"data: {\"type\":\"a\",\"properties\":{}}\n\n";
+        let full = format!(
+            "{:x}\r\n{}\r\n0\r\n\r\n",
+            event.len(),
+            String::from_utf8_lossy(event)
+        );
+        let bytes = full.as_bytes();
+        let split = 10;
+        let mut raw = bytes[..split].to_vec();
+        let mut out = Vec::new();
+        assert!(!decode_chunked(&mut raw, &mut out));
+        raw.extend_from_slice(&bytes[split..]);
+        assert!(decode_chunked(&mut raw, &mut out));
+        let events = take_sse_events(&mut out);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].etype, "a");
     }
 
     #[test]

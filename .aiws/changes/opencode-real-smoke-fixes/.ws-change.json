@@ -1,0 +1,9 @@
+{
+  "ws_change_version": 2,
+  "id": "opencode-real-smoke-fixes",
+  "title": "OpenCode 真机 smoke 暴露的 SSE/上下文修复",
+  "phase": "in-progress",
+  "created_at": "2026-12-21T01:25:03Z",
+  "base_branch": "main",
+  "base_branch_set_at": "2026-12-21T01:25:03Z"
+}

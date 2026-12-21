@@ -2421,6 +2421,9 @@ WHERE run_id=?1
     'run.permission_decided',
     'run.input',
     'run.exited',
+    'run.context_cleared',
+    'run.context',
+    'run.compaction',
     'tool.call',
     'tool.result'
   )
