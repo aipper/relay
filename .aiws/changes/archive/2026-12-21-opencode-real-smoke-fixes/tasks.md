@@ -29,4 +29,4 @@
 
 ## 4. 交付与归档
 
-- [ ] 4.1 提交、ff 合并 `main`、归档 change、PROB-002 置 DONE
+- [x] 4.1 提交、ff 合并 `main`、归档 change、PROB-002 置 DONE
