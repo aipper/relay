@@ -189,7 +189,7 @@
     border-radius: var(--radius-md);
     border: 1px solid var(--border);
     background: var(--bg);
-    padding: var(--s-4);
+    padding: var(--s-4) var(--s-5);
     box-sizing: border-box;
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface) 64%, transparent);
   }

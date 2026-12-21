@@ -33,7 +33,7 @@
       bind:this={outputSearchInputEl}
       bind:value={outputSearchText}
       on:keydown={onSearchKeydown}
-      placeholder=""
+      placeholder="搜索输出"
     />
     <button on:click={onRunOutputSearch} disabled={!outputSearchText.trim()}>搜索</button>
     <button on:click={onPrevOutputMatch} disabled={outputSearchMatches.length === 0}>↑</button>
@@ -137,9 +137,9 @@
     padding: 6px 10px;
     font-size: 12px;
     font-weight: 900;
-    border: 1px solid rgba(249, 115, 22, 0.28);
-    background: rgba(255, 247, 237, 0.94);
-    color: var(--warning);
+    border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
+    background: color-mix(in srgb, var(--warning) 14%, var(--surface));
+    color: color-mix(in srgb, var(--warning) 72%, var(--text));
   }
 
   :global(.out-mark) {

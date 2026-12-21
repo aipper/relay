@@ -218,6 +218,21 @@
             onSelectHostModel={(model: string) => { const hostId = relay.selectedRun?.host_id ?? ""; if (hostId) void relay.setHostDefaultModel(hostId, model, relay.selectedRun?.tool ?? "opencode"); }}
             sessionTitle={relay.sessionTitle}
             formatRelativeTime={relay.formatRelativeTime}
+            bind:filePath={relay.filePath}
+            fileContent={relay.fileContent}
+            fileError={relay.fileError}
+            bind:searchQuery={relay.searchQuery}
+            searchMatches={relay.searchMatches}
+            searchTruncated={relay.searchTruncated}
+            searchError={relay.searchError}
+            bind:gitDiffPath={relay.gitDiffPath}
+            gitStatus={relay.gitStatus}
+            gitDiff={relay.gitDiff}
+            gitError={relay.gitError}
+            onFetchFile={() => relay.fetchFile()}
+            onSearchFiles={() => relay.searchFiles()}
+            onFetchGitStatus={() => relay.fetchGitStatus()}
+            onFetchGitDiff={() => relay.fetchGitDiff()}
             selectedAwaiting={relay.selectedAwaiting}
             approvalForSession={relay.approvalForSession}
             bind:approvalAnswersJson={relay.approvalAnswersJson}

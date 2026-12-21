@@ -461,6 +461,13 @@
   - 仅表现层 restyle：不新增页面/路由/section/前端依赖/协议字段，不改变布局骨架（侧栏 400px / clamp(300px,30vw,360px) / 280px）、会话行 56px、composer 首屏可见与既有交互语义；五态 × 明暗对比度 ≥4.5。
 
 
+
+- [Req_ID: WEB-085] PWA 工作台式详情改版（参考 Kettu 工作台思路，独立实现）：
+    - 详情页提供可折叠右侧工作台，包含 文件 / Diff / 终端 / 待办 四个 tab；复用既有 store 的文件读取/搜索、Git 状态/Diff、OutputView 与 TodoPanel 能力，不新增协议。
+    - ≥1280px（1440）默认展开 360px 工作台并持久化开关偏好；<1280px（1024/768/390）默认收起，点「工作台」以右侧抽屉+遮罩打开，关闭按钮/遮罩/Esc 关闭并归还焦点。
+    - 保留侧栏「文件」tab、概览、侧栏宽度 400px、会话行 56px、顶栏/底栏导航与全部既有 e2e 选择器；1440/1024/768/390 无横向溢出且 composer 首屏可见；双主题对比度 ≥4.5。
+    - 验证：unit/build、聚焦与全量 Playwright、四视口截图；证据 `.aiws/changes/pwa-workbench-layout/evidence/verify-2026-12-21.md`。
+
 ## 配置与安全（Configuration & Security Requirements）
 
 - 禁止提交 secrets；运行时配置放在 `conf/env`（或 `.env`）并确保被 `.gitignore` 忽略。

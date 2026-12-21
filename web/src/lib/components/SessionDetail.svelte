@@ -1,11 +1,11 @@
 <script lang="ts">
+  import { onMount, tick } from "svelte";
   import ApprovalCard from "./ApprovalCard.svelte";
   import AwaitingCard from "./AwaitingCard.svelte";
   import ChatFeed from "./ChatFeed.svelte";
   import ChatInput from "./ChatInput.svelte";
   import ContextMeter from "./ContextMeter.svelte";
-  import OutputView from "./OutputView.svelte";
-  import TodoPanel from "./TodoPanel.svelte";
+  import WorkbenchPanel from "./WorkbenchPanel.svelte";
 
   export let selectedRun: any = null;
   export let selectedRunId: string = "";
@@ -122,7 +122,86 @@
   export let onRecreateDeadSession: () => void = () => {};
   export let onCloseStaleConfirm: () => void = () => {};
   export let onConfirmStaleSend: () => void = () => {};
+
+  // Workbench (files / diff / terminal / todos) — reuses existing store state/actions.
+  export let filePath: string = "";
+  export let fileContent: string = "";
+  export let fileError: string = "";
+  export let searchQuery: string = "";
+  export let searchMatches: any[] = [];
+  export let searchTruncated: boolean = false;
+  export let searchError: string = "";
+  export let gitDiffPath: string = "";
+  export let gitStatus: string = "";
+  export let gitDiff: string = "";
+  export let gitError: string = "";
+  export let onFetchFile: () => void = () => {};
+  export let onSearchFiles: () => void = () => {};
+  export let onFetchGitStatus: () => void = () => {};
+  export let onFetchGitDiff: () => void = () => {};
+
+  const WB_OPEN_KEY = "relay.workbench-open";
+  let workbenchOpen = false;
+  let isDesktopWide = false;
+  let workbenchToggleEl: HTMLButtonElement | null = null;
+
+  function setWorkbench(open: boolean, persist = true) {
+    workbenchOpen = open;
+    if (persist) {
+      try { localStorage.setItem(WB_OPEN_KEY, open ? "1" : "0"); } catch { /* ignore */ }
+    }
+  }
+
+  onMount(() => {
+    const mq = window.matchMedia("(min-width: 1280px)");
+    isDesktopWide = mq.matches;
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(WB_OPEN_KEY); } catch { /* ignore */ }
+    if (saved === "1") workbenchOpen = true;
+    else if (saved === "0") workbenchOpen = false;
+    else workbenchOpen = mq.matches;
+
+    const onChange = (ev: MediaQueryListEvent) => {
+      isDesktopWide = ev.matches;
+      if (!ev.matches) {
+        workbenchOpen = false;
+      } else {
+        let s: string | null = null;
+        try { s = localStorage.getItem(WB_OPEN_KEY); } catch { /* ignore */ }
+        workbenchOpen = s !== "0";
+      }
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  });
+
+  async function toggleWorkbench() {
+    const next = !workbenchOpen;
+    setWorkbench(next);
+    await tick();
+    if (next && !isDesktopWide) {
+      const closeBtn = document.querySelector('[data-testid="workbench-close"]') as HTMLElement | null;
+      closeBtn?.focus();
+    } else if (!next) {
+      workbenchToggleEl?.focus();
+    }
+  }
+
+  function closeWorkbench() {
+    setWorkbench(false);
+    workbenchToggleEl?.focus();
+  }
+
+  function handleWindowKeydown(ev: KeyboardEvent) {
+    if (ev.key !== "Escape" || !workbenchOpen || isDesktopWide) return;
+    if (document.querySelector('.modal-overlay, [role="dialog"][aria-modal="true"]')) return;
+    ev.preventDefault();
+    setWorkbench(false);
+    workbenchToggleEl?.focus();
+  }
 </script>
+
+<svelte:window on:keydown={handleWindowKeydown} />
 
 {#if !selectedRun}
   <div class="subtle"></div>
@@ -131,6 +210,8 @@
   {@const host = hostsById[selectedRun.host_id] ?? null}
   {@const title = selectedThreadTitle || sessionTitle(selectedRun)}
   <div class="chat-tab-layout">
+  <div class="detail-workspace" class:workbench-open={workbenchOpen}>
+  <div class="chat-pane">
   <div class="detail-head">
     <div class="detail-title">
       {#if title}
@@ -141,6 +222,24 @@
       {#if isMobile}
         <button class="secondary" on:click={onBack} type="button">返回</button>
       {/if}
+      <button
+        class="secondary workbench-toggle"
+        class:active={workbenchOpen}
+        type="button"
+        data-testid="workbench-toggle"
+        aria-expanded={workbenchOpen}
+        aria-controls="session-workbench"
+        aria-label={workbenchOpen ? "收起工作台" : "打开工作台"}
+        title={workbenchOpen ? "收起工作台" : "打开工作台"}
+        bind:this={workbenchToggleEl}
+        on:click={toggleWorkbench}
+      >
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"/>
+          <path d="M14 4v16"/>
+        </svg>
+        <span class="workbench-toggle-label">工作台</span>
+      </button>
       <span class="run-state" data-state={st.state ?? "ended"}><span class="run-state-label">{st.label}</span></span>
       <button class="secondary" on:click={() => onSendStop("int")} disabled={!selectedRunId || !hasActiveRun || status !== "connected"} type="button" title="Ctrl+C">中断</button>
       <button on:click={onOpenStopConfirm} disabled={!selectedRunId || !hasActiveRun || status !== "connected"}>停止</button>
@@ -267,23 +366,6 @@
     </div>
   {/if}
 
-  <details class="detail-todo" open={todos.length > 0 || todoSuggestions.length > 0}>
-    <summary class="detail-todo-summary">
-      待办
-      <span class="detail-todo-count">{todos.filter((t) => !t.done).length}/{todos.length}</span>
-    </summary>
-    <div class="detail-todo-body">
-      <TodoPanel
-        {todos}
-        {todoText}
-        {todoSuggestions}
-        {selectedRunId}
-        {onAddTodo}
-        {onToggleTodo}
-        {onRemoveTodo}
-      />
-    </div>
-  </details>
 
 
   {#if selectedAwaiting}
@@ -362,6 +444,64 @@
         onOpenInputModal={onOpenInputModal}
       />
   </div>
+
+  {#if workbenchOpen}
+    {#if !isDesktopWide}
+      <button class="workbench-backdrop" type="button" aria-label="关闭工作台" tabindex="-1" data-testid="workbench-backdrop" on:click={closeWorkbench}></button>
+    {/if}
+    <div class="workbench-host" class:drawer={!isDesktopWide} id="session-workbench">
+      <WorkbenchPanel
+        cwd={selectedRun.cwd}
+        {selectedRunId}
+        {status}
+        isDrawer={!isDesktopWide}
+        onClose={closeWorkbench}
+        bind:filePath
+        {fileContent}
+        {fileError}
+        bind:searchQuery
+        {searchMatches}
+        {searchTruncated}
+        {searchError}
+        bind:gitDiffPath
+        {gitStatus}
+        {gitDiff}
+        {gitError}
+        {onFetchFile}
+        {onSearchFiles}
+        {onFetchGitStatus}
+        {onFetchGitDiff}
+        {outputAutoScroll}
+        bind:outputSearchText
+        {outputSearchMatches}
+        {outputSearchCursor}
+        {outputSearchActive}
+        {outputHtml}
+        {outputDisplayText}
+        {outputIsAtBottom}
+        {onToggleOutputAutoScroll}
+        {onQueueStdin}
+        {onRunOutputSearch}
+        {onPrevOutputMatch}
+        {onNextOutputMatch}
+        {onClearOutputSearch}
+        {onCopyOutput}
+        {onJumpToLatest}
+        {onResumeOutputAutoScroll}
+        {onOutputScroll}
+        {onSearchKeydown}
+        {onOpenInputModal}
+        {todos}
+        {todoText}
+        {todoSuggestions}
+        {onAddTodo}
+        {onToggleTodo}
+        {onRemoveTodo}
+      />
+    </div>
+  {/if}
+  </div>
+  </div>
 {/if}
 
 <style>
@@ -377,6 +517,100 @@
 
   .chat-tab-layout > * {
     min-width: 0;
+  }
+
+  .detail-workspace {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .chat-pane {
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .workbench-host {
+    display: none;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+  }
+
+  .workbench-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 9px;
+    white-space: nowrap;
+  }
+
+  .workbench-toggle.active {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    color: color-mix(in srgb, var(--accent) 66%, var(--text));
+  }
+
+  .workbench-backdrop {
+    display: none;
+  }
+
+  @media (min-width: 1280px) {
+    .detail-workspace.workbench-open {
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 10px;
+    }
+
+    .detail-workspace.workbench-open .workbench-host {
+      display: block;
+      order: 2;
+    }
+
+    .detail-workspace.workbench-open .chat-pane {
+      order: 1;
+    }
+  }
+
+  @media (max-width: 1279px) {
+    .workbench-host.drawer {
+      display: block;
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: min(360px, 88vw);
+      height: auto;
+      z-index: 70;
+      padding: 8px;
+      box-sizing: border-box;
+      background: var(--bg);
+      box-shadow: var(--shadow-md);
+    }
+
+    .workbench-host.drawer > :global(.workbench-panel) {
+      height: 100%;
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-md);
+    }
+
+    .workbench-backdrop {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 65;
+      padding: 0;
+      border: 0;
+      background: rgba(8, 14, 11, 0.42);
+      cursor: pointer;
+    }
   }
 
   .detail-head {
@@ -795,6 +1029,12 @@
       gap: 4px;
       flex-wrap: nowrap;
       flex: 0 0 auto;
+    }
+    .workbench-toggle-label {
+      display: none;
+    }
+    .workbench-toggle {
+      padding: 0 7px;
     }
     .detail-actions button {
       font-size: 12px;
