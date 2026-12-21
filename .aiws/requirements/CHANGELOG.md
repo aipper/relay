@@ -173,3 +173,7 @@
 - Add WEB-084: PWA visual polish light refresh (unified topbar/login/overview/sidebar/detail/approval surfaces and feedback without layout or protocol changes).
 - Add WEB-085: PWA workbench detail redesign (collapsible right workbench with Files/Diff/Terminal/Todos tabs; desktop default open, narrow drawer).
 - Add WEB-086: H5 typography scale unification and readability polish (2x2 overview stats, consistent 11/12/14/16px scale, composer 16px, scroll-to-latest no longer overlaps composer).
+
+## 2026-12-21
+
+- 2026-12-21 合同账实清理：15 条历史 TODO 核对后翻 DONE，5 条已被后续 change 取代翻 SKIP；保留 3 条真实待办（WEB-032 / WEB-060 / WEB-074）。

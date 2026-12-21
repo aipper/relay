@@ -1,1 +1,1 @@
-{"schema_version":1,"kind":"task","id":"t04-review","change_id":"pwa-push","title":"Review: spec + quality","status":"pending","revision":1,"coordinator_owner_id":"cli-coordinator","created_at":"2026-12-17T09:13:23.182Z","updated_at":"2026-12-17T09:13:23.182Z"}
+{"schema_version":1,"kind":"task","id":"t04-review","change_id":"pwa-push","title":"Review: spec + quality","status":"completed","revision":3,"coordinator_owner_id":"cli-coordinator","created_at":"2026-12-17T09:13:23.182Z","updated_at":"2026-12-21T07:03:53.317Z"}
