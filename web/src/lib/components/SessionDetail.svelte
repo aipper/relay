@@ -61,6 +61,7 @@
   export let todos: any[] = [];
   export let todoText: string = "";
   export let todoSuggestions: string[] = [];
+  export let structuredTodos: any[] | null = null;
   export let onAddTodo: (text: string) => void = () => {};
   export let onToggleTodo: (id: string) => void = () => {};
   export let onRemoveTodo: (id: string) => void = () => {};
@@ -518,6 +519,7 @@
         {todos}
         {todoText}
         {todoSuggestions}
+        {structuredTodos}
         {onAddTodo}
         {onToggleTodo}
         {onRemoveTodo}

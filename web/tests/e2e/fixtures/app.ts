@@ -41,6 +41,19 @@ export const test = base.extend<TestFixtures>({
       const seedContext = seedParams.get("e2e_context") ?? "";
       const seedOutput = seedParams.get("e2e_output") === "long";
       const seedError = seedParams.get("e2e_error") === "1";
+      const seedTodo = seedParams.get("e2e_todo") ?? "";
+      if (seedTodo === "1" || seedTodo === "empty") {
+        const todoRun = (DEFAULT_SESSIONS as any[]).find((r) => r.id === "run-001");
+        if (todoRun) {
+          todoRun.session_todos = seedTodo === "1"
+            ? [
+                { content: "梳理任务范围", status: "completed", priority: "high" },
+                { content: "实现待办面板", status: "in_progress", priority: "high" },
+                { content: "补充回归测试", status: "pending", priority: "medium" },
+              ]
+            : [];
+        }
+      }
       const LONG_OUTPUT_TEXT = Array.from({ length: 240 }, (_, idx) =>
         `line ${idx + 1}: relay output streaming sample for autoscroll verification`,
       ).join("\n") + "\n";
@@ -246,7 +259,18 @@ export const test = base.extend<TestFixtures>({
         let rows: any[] = DEFAULT_MESSAGES;
         if (seedPerf && threadId === "thr-001") rows = PERF_MESSAGES;
         else if (seedPaged && threadId === "thr-001") rows = PAGED_MESSAGES;
-        return rows.map((m) => ({ ...m, run_id: m.run_id ?? runId }));
+        const out = rows.map((m) => ({ ...m, run_id: m.run_id ?? runId }));
+        if (threadId === "thr-001" && (seedTodo === "1" || seedTodo === "empty" || seedTodo === "fallback")) {
+          out.push({
+            id: nextMessageId++,
+            ts: nowIso(),
+            role: "assistant",
+            kind: "run.output",
+            run_id: runId,
+            text: "TODO: 文本建议项\n- [ ] 清单建议项\n",
+          });
+        }
+        return out;
       };
       const seedContextEvents = (threadId: string, msgs: any[]) => {
         if (threadId !== "thr-001" || !seedContext) return;

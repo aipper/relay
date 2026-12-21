@@ -17,6 +17,11 @@ import {
   toWsBase,
   truncateHead,
   truncateTail,
+  normalizeSessionTodos,
+  todoStatusState,
+  todoStatusLabel,
+  sessionTodoProgress,
+  extractTodoSuggestions,
 } from "./utils";
 import type { RunRow, WsEnvelope } from "./types";
 
@@ -261,5 +266,55 @@ describe("inferDefaultApiBaseUrl", () => {
     expect(inferDefaultApiBaseUrl()).toBe("http://10.0.0.5:28080");
     expect(getItem).not.toHaveBeenCalled();
     expect(setItem).not.toHaveBeenCalled();
+  });
+});
+
+describe("structured session todo helpers (WEB-074)", () => {
+  it("normalizeSessionTodos 非数组返回 null，数组清洗并保留 structured-empty", () => {
+    expect(normalizeSessionTodos(null)).toBeNull();
+    expect(normalizeSessionTodos({})).toBeNull();
+    expect(normalizeSessionTodos([])).toEqual([]);
+    expect(normalizeSessionTodos([
+      { content: "  任务一 ", status: "COMPLETED", priority: "high" },
+      { content: "   ", status: "pending", priority: "low" },
+      { content: "任务二", status: "", priority: 3 },
+    ])).toEqual([
+      { content: "任务一", status: "completed", priority: "high" },
+      { content: "任务二", status: "pending", priority: "medium" },
+    ]);
+    const long = normalizeSessionTodos([{ content: "x".repeat(600), status: "pending", priority: "low" }]);
+    expect(Array.from(long![0]!.content)).toHaveLength(500);
+  });
+
+  it("状态映射与进度计数", () => {
+    expect(todoStatusState("completed")).toBe("completed");
+    expect(todoStatusState("in_progress")).toBe("in_progress");
+    expect(todoStatusState("cancelled")).toBe("cancelled");
+    expect(todoStatusState("weird")).toBe("pending");
+    expect(todoStatusLabel("completed")).toBe("已完成");
+    expect(todoStatusLabel("in_progress")).toBe("进行中");
+    expect(todoStatusLabel("pending")).toBe("待办");
+    expect(sessionTodoProgress([
+      { content: "a", status: "completed" },
+      { content: "b", status: "in_progress" },
+      { content: "c", status: "completed" },
+    ])).toEqual({ completed: 2, total: 3 });
+  });
+
+  it("extractTodoSuggestions 解析 TODO: 与 - [ ] 并去重限 10 条", () => {
+    const text = [
+      "前言",
+      "TODO: 补充测试",
+      "- [ ] 更新文档",
+      "* [ ] 更新文档",
+      "TODO： 发布",
+      "- [x] 已完成项不计入",
+      "  TODO: 补充测试",
+      "普通行 TODO: 不在行首不算",
+    ].join("\n");
+    expect(extractTodoSuggestions(text)).toEqual(["补充测试", "更新文档", "发布"]);
+    expect(extractTodoSuggestions("")).toEqual([]);
+    const many = Array.from({ length: 15 }, (_, i) => `- [ ] task ${i}`).join("\n");
+    expect(extractTodoSuggestions(many)).toHaveLength(10);
   });
 });

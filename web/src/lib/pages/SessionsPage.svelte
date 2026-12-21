@@ -306,7 +306,8 @@
             onConfirmStaleSend={() => relay.confirmSendDespiteStale()}
             todos={relay.todos}
             todoText={relay.todoText}
-            todoSuggestions={relay.todoSuggestions}
+            todoSuggestions={relay.selectedTodoSuggestions}
+            structuredTodos={relay.selectedStructuredTodos}
             onAddTodo={(text: string) => { relay.addTodo(text); relay.todoText = ""; }}
             onToggleTodo={(id: string) => relay.toggleTodo(id)}
             onRemoveTodo={(id: string) => relay.removeTodo(id)}

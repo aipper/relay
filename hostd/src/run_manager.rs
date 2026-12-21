@@ -1086,6 +1086,7 @@ struct ServePumpState {
     emitted_parts: HashSet<String>,
     streamed_parts: HashSet<String>,
     called_tools: HashSet<String>,
+    last_todos: Option<String>,
 }
 
 fn serve_stop_error_text(op: &str, err: &anyhow::Error) -> String {
@@ -1103,6 +1104,25 @@ fn serve_emit_output(
         return;
     }
     let mut env = WsEnvelope::new("run.output", json!({ "stream": stream, "text": text }));
+    env.host_id = Some(host_id.to_string());
+    env.run_id = Some(run.run_id.clone());
+    env.seq = Some(run.next_seq());
+    let _ = events.send(env);
+}
+
+fn serve_emit_todos_if_changed(
+    events: &broadcast::Sender<WsEnvelope>,
+    host_id: &str,
+    run: &Run,
+    state: &mut ServePumpState,
+    todos: Vec<JsonValue>,
+) {
+    let signature = serde_json::to_string(&todos).unwrap_or_default();
+    if state.last_todos.as_deref() == Some(signature.as_str()) {
+        return;
+    }
+    state.last_todos = Some(signature);
+    let mut env = WsEnvelope::new("run.todo", json!({ "todos": todos }));
     env.host_id = Some(host_id.to_string());
     env.run_id = Some(run.run_id.clone());
     env.seq = Some(run.next_seq());
@@ -1402,6 +1422,10 @@ async fn serve_catch_up(manager: &RunManager, run: &Arc<Run>, state: &mut ServeP
             );
         }
     }
+    if let Ok(raw_todos) = crate::opencode_serve::fetch_todos(&endpoint, &session_id).await {
+        let todos = crate::opencode_serve::normalize_todos(&JsonValue::Array(raw_todos));
+        serve_emit_todos_if_changed(&manager.events, &manager.host_id, run, state, todos);
+    }
     match crate::context_report::latest_context_from_messages(&messages) {
         crate::context_report::LatestExtraction::Extracted(ctx) => {
             note_model_change(
@@ -1651,6 +1675,12 @@ async fn map_serve_event(
         }
         "permission.asked" | "permission.v2.asked" => {
             map_serve_permission(manager, run, state, ev).await;
+        }
+        "todo.updated" => {
+            if let Some(raw) = ev.payload.get("todos") {
+                let todos = crate::opencode_serve::normalize_todos(raw);
+                serve_emit_todos_if_changed(&manager.events, &manager.host_id, run, state, todos);
+            }
         }
         _ => {}
     }
@@ -6544,4 +6574,95 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].data["reason"], "new_run");
     }
+    #[tokio::test]
+    async fn serve_todo_updated_maps_normalizes_and_dedupes() {
+        let (manager, run) = test_serve_run("ses_test");
+        let mut rx = manager.subscribe();
+        let mut state = ServePumpState::default();
+
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "todo.updated",
+                json!({
+                    "sessionID": "ses_test",
+                    "todos": [
+                        { "content": "  阶段一  ", "status": "in_progress", "priority": "high" },
+                        { "content": "   ", "status": "pending", "priority": "low" }
+                    ]
+                }),
+            ),
+        )
+        .await;
+        let got = drain(&mut rx);
+        assert_eq!(got.len(), 1, "todo.updated must emit one run.todo: {got:?}");
+        assert_eq!(got[0].r#type, "run.todo");
+        assert_eq!(got[0].run_id.as_deref(), Some("run-test"));
+        let todos = got[0].data["todos"].as_array().expect("todos array");
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0]["content"], "阶段一");
+        assert_eq!(todos[0]["status"], "in_progress");
+        assert_eq!(todos[0]["priority"], "high");
+
+        // Identical payload is deduped.
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "todo.updated",
+                json!({
+                    "sessionID": "ses_test",
+                    "todos": [{ "content": "阶段一", "status": "in_progress", "priority": "high" }]
+                }),
+            ),
+        )
+        .await;
+        assert!(drain(&mut rx).is_empty());
+
+        // Completed refresh emits a new event and empty structured todo stays [].
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "todo.updated",
+                json!({
+                    "sessionID": "ses_test",
+                    "todos": [{ "content": "阶段一", "status": "completed", "priority": "high" }]
+                }),
+            ),
+        )
+        .await;
+        let got = drain(&mut rx);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].data["todos"][0]["status"], "completed");
+
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event("todo.updated", json!({ "sessionID": "ses_test", "todos": [] })),
+        )
+        .await;
+        let got = drain(&mut rx);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].data["todos"], json!([]));
+
+        // Another OpenCode session's todo must be ignored.
+        map_serve_event(
+            &manager,
+            &run,
+            &mut state,
+            &serve_event(
+                "todo.updated",
+                json!({ "sessionID": "ses_other", "todos": [{ "content": "x", "status": "pending", "priority": "low" }] }),
+            ),
+        )
+        .await;
+        assert!(drain(&mut rx).is_empty());
+    }
+
 }

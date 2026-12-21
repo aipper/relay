@@ -3974,6 +3974,12 @@ async fn handle_host_socket(state: AppState, socket: WebSocket, host_id: String)
                                     }
                                 }
                             }
+                        } else if env.r#type == "run.todo" {
+                            if let Some(todos) = env.data.get("todos") {
+                                if todos.is_array() {
+                                    let _ = db::set_run_session_todos(&state.db, &run_id, todos).await;
+                                }
+                            }
                         } else if env.r#type == "run.input" {
                             let _ = db::mark_run_running(&state.db, &run_id, env.ts).await;
                         } else if env.r#type == "tool.result" {
@@ -4681,6 +4687,7 @@ mod tests {
             exit_code: None,
             last_stderr: None,
             has_tool_error: false,
+            session_todos: None,
         }
     }
 

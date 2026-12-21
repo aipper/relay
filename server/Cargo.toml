@@ -22,7 +22,7 @@ rand_core = "0.6"
 futures-util = "0.3"
 
 # Storage (MVP: SQLite)
-sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "chrono", "macros"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "chrono", "macros", "json"] }
 
 [dependencies.uuid]
 version = "1"

@@ -46,6 +46,7 @@ export type RunRow = {
   exit_code?: number | null;
   last_stderr?: string | null;
   has_tool_error?: boolean;
+  session_todos?: SessionTodo[] | null;
 };
 
 export type ChatMessage = {
@@ -170,6 +171,12 @@ export type TodoItem = {
   text: string;
   done: boolean;
   created_at: string;
+};
+
+export type SessionTodo = {
+  content: string;
+  status: string;
+  priority?: string;
 };
 
 export type SearchMatch = {

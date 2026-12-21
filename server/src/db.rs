@@ -111,7 +111,8 @@ CREATE TABLE IF NOT EXISTS runs (
   ended_at TEXT,
   exit_code INTEGER,
   last_stderr TEXT,
-  has_tool_error INTEGER NOT NULL DEFAULT 0
+  has_tool_error INTEGER NOT NULL DEFAULT 0,
+  session_todos TEXT
 );
 "#,
     )
@@ -226,6 +227,9 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
         .execute(pool)
         .await;
     let _ = sqlx::query("ALTER TABLE runs ADD COLUMN has_tool_error INTEGER NOT NULL DEFAULT 0;")
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE runs ADD COLUMN session_todos TEXT;")
         .execute(pool)
         .await;
     // Host transport/credential hardening columns (P2, additive for legacy DBs).
@@ -721,7 +725,8 @@ SELECT
   ended_at,
   exit_code,
   last_stderr,
-  has_tool_error
+  has_tool_error,
+  session_todos
 FROM runs
 WHERE thread_id = ?1
 ORDER BY started_at ASC, id ASC
@@ -1167,9 +1172,10 @@ INSERT INTO runs (
   ended_at,
   exit_code,
   last_stderr,
-  has_tool_error
+  has_tool_error,
+  session_todos
 )
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running', ?9, ?9, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running', ?9, ?9, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL)
 ON CONFLICT(id) DO UPDATE SET
   host_id=excluded.host_id,
   tool=excluded.tool,
@@ -1183,6 +1189,7 @@ ON CONFLICT(id) DO UPDATE SET
   exit_code=NULL,
   last_stderr=NULL,
   has_tool_error=0,
+  session_todos=NULL,
   pending_request_id=NULL,
   pending_reason=NULL,
   pending_prompt=NULL,
@@ -1926,6 +1933,22 @@ pub async fn mark_run_tool_error(pool: &Db, run_id: &str) -> anyhow::Result<()> 
     Ok(())
 }
 
+/// Persist the latest structured OpenCode session todo list as JSON (`[]` is
+/// structured-present-empty; `NULL` means structured todo is absent).
+pub async fn set_run_session_todos(
+    pool: &Db,
+    run_id: &str,
+    todos: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let encoded = serde_json::to_string(todos)?;
+    sqlx::query("UPDATE runs SET session_todos=?2 WHERE id=?1")
+        .bind(run_id)
+        .bind(encoded)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn mark_stale_runs_for_host(pool: &Db, host_id: &str) -> anyhow::Result<u64> {
     let res = sqlx::query(
         r#"
@@ -2313,6 +2336,7 @@ pub struct RunRow {
     pub exit_code: Option<i64>,
     pub last_stderr: Option<String>,
     pub has_tool_error: bool,
+    pub session_todos: Option<sqlx::types::Json<serde_json::Value>>,
 }
 
 pub async fn list_runs(pool: &Db) -> anyhow::Result<Vec<RunRow>> {
@@ -2338,7 +2362,8 @@ SELECT
   ended_at,
   exit_code,
   last_stderr,
-  has_tool_error
+  has_tool_error,
+  session_todos
 FROM runs
 ORDER BY COALESCE(last_active_at, started_at) DESC
 LIMIT 200
@@ -2372,7 +2397,8 @@ SELECT
   ended_at,
   exit_code,
   last_stderr,
-  has_tool_error
+  has_tool_error,
+  session_todos
 FROM runs
 WHERE id = ?1
 LIMIT 1
@@ -2408,7 +2434,8 @@ SELECT
   ended_at,
   exit_code,
   last_stderr,
-  has_tool_error
+  has_tool_error,
+  session_todos
 FROM runs
 ORDER BY COALESCE(last_active_at, started_at) DESC
 LIMIT ?1
@@ -3339,6 +3366,78 @@ CREATE TABLE IF NOT EXISTS runs (
         mark_run_tool_error(&db, "run-err").await.unwrap();
         let row = get_run(&db, "run-err").await.unwrap().unwrap();
         assert!(row.has_tool_error);
+    }
+
+    #[tokio::test]
+    async fn set_run_session_todos_persists_json_and_resets_on_restart() {
+        let db = connect("sqlite::memory:").await.unwrap();
+        init(&db).await.unwrap();
+        let now = Utc::now();
+        let project = upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/repo",
+            "repo",
+            "folder",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+        record_run_started(
+            &db,
+            "run-todo",
+            &project.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/repo",
+            now,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let row = get_run(&db, "run-todo").await.unwrap().unwrap();
+        assert!(row.session_todos.is_none(), "fresh run has no structured todo");
+        assert!(serde_json::to_value(&row).unwrap()["session_todos"].is_null());
+
+        let todos = serde_json::json!([
+            { "content": "阶段一", "status": "completed", "priority": "high" },
+            { "content": "阶段二", "status": "in_progress", "priority": "medium" }
+        ]);
+        set_run_session_todos(&db, "run-todo", &todos).await.unwrap();
+        let row = get_run(&db, "run-todo").await.unwrap().unwrap();
+        let stored = row.session_todos.expect("stored todos").0;
+        assert_eq!(stored, todos);
+        assert!(row.last_stderr.is_none());
+
+        set_run_session_todos(&db, "run-todo", &serde_json::json!([]))
+            .await
+            .unwrap();
+        let row = get_run(&db, "run-todo").await.unwrap().unwrap();
+        assert_eq!(row.session_todos.expect("structured empty").0, serde_json::json!([]));
+
+        // Restarting the same run id clears structured todo.
+        record_run_started(
+            &db,
+            "run-todo",
+            &project.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/repo",
+            now,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let row = get_run(&db, "run-todo").await.unwrap().unwrap();
+        assert!(row.session_todos.is_none());
     }
 
     #[tokio::test]

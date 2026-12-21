@@ -1,6 +1,7 @@
 # Requirements Changelog
 
 ## 2026-12-21
+- WEB-074：OpenCode 结构化 session todo 优先展示与自动刷新（WEB-074）：hostd 采集 legacy `/session/:id/todo` 与 SSE `todo.updated`，发 additive `run.todo` 并在 catch-up 补偿拉取；server 持久化 `runs.session_todos` 并 additive 暴露 `RunRow.session_todos`（`null` 缺失 / `[]` 结构化空）；PWA 待办面板显示“OpenCode 计划”（状态/完成进度只读同步），结构化 todo 缺失时才回落 `run.output` 的 `TODO:` / `- [ ]` 文本建议，`localStorage` 手写待办仅作本地补充；`WorkbenchPanel` 待办计数在结构化模式统计 pending+in_progress。
 - WEB-060：输出页自动滚动暂停后 10s 无操作自动恢复（含暂停按钮与手动滚动重置计时，不弹 toast）；补齐 store 输出文本/搜索高亮派生与 OutputView 自动滚底、已暂停右上角状态。
 ## 2026-12-21
 - SRV-006：Pi RPC runtime 集成：hostd 以 `pi --mode rpc` 子进程运行 `tool:"pi"`，映射 `run.output`、`tool.call`/`tool.result`（`actor:"pi"`）、`run.context` estimate（`input + cacheRead + cacheWrite`，排除 output，跳过 0/aborted）、`run.compaction` 与 `run.exited`；支持 `provider_session`（`provider:"pi"`, `transcript_file` 位于 `<relay_state_dir>/pi-sessions`）扫描/恢复与上下文 catch-up、`pi --list-models` + settings 默认模型、`rpc.host.set_default_model` 可选 `tool:"pi"`；CLI 增加 `relay pi` 与 `--tool pi`，PWA 支持 Pi 启动/模型/导入与 run.output 渲染；保持 opencode/协议兼容。

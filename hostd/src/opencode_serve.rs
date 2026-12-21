@@ -434,6 +434,61 @@ pub async fn fetch_messages(
     Ok(out)
 }
 
+/// `GET /session/:id/todo` → structured session todo list. Legacy OpenCode
+/// 1.18.31 returns `Todo[]` (`content`, `status`, `priority`); callers treat
+/// errors (404 / non-JSON v2 SPA response) as "structured todo absent".
+pub async fn fetch_todos(
+    ep: &ServeEndpoint,
+    session_id: &str,
+) -> anyhow::Result<Vec<JsonValue>> {
+    let path = format!("/session/{}/todo", url_encode(session_id));
+    let (status, resp) = http_request(ep, "GET", &path, None).await?;
+    ensure_ok(status, &resp, "session.todo.list")?;
+    let v: JsonValue = serde_json::from_slice(&resp).context("decode session todos")?;
+    let arr = v
+        .as_array()
+        .context("session.todo.list response was not an array")?;
+    Ok(arr.clone())
+}
+
+/// Normalize OpenCode todo payloads into the additive relay wire shape
+/// `{ content, status, priority }`, trimming/bounding hostile or oversized
+/// provider data. Keeps empty arrays as structured-present (`[]`).
+pub fn normalize_todos(value: &JsonValue) -> Vec<JsonValue> {
+    const MAX_ITEMS: usize = 100;
+    const MAX_CONTENT_CHARS: usize = 500;
+    let Some(arr) = value.as_array() else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let content_raw = obj.get("content")?.as_str()?.trim();
+            if content_raw.is_empty() {
+                return None;
+            }
+            let content: String = content_raw.chars().take(MAX_CONTENT_CHARS).collect();
+            let status = obj
+                .get("status")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .unwrap_or("pending");
+            let priority = obj
+                .get("priority")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("medium");
+            Some(serde_json::json!({
+                "content": content,
+                "status": status,
+                "priority": priority,
+            }))
+        })
+        .take(MAX_ITEMS)
+        .collect()
+}
+
 /// Best-effort context message fetch across OpenCode serve shapes: legacy
 /// `GET /session/:id/message` first, then v2 `GET /api/session/:id/context`.
 /// Never fails the caller on shape drift; returns whichever parses.
@@ -1245,4 +1300,56 @@ mod tests {
         };
         assert_eq!(anon.auth_header(), None);
     }
+    #[test]
+    fn normalize_todos_trims_filters_and_caps() {
+        let raw = serde_json::json!([
+            { "content": "  任务 A  ", "status": "completed", "priority": "high" },
+            { "content": "", "status": "pending", "priority": "low" },
+            { "content": "x".repeat(600), "status": "", "priority": 7 }
+        ]);
+        let todos = normalize_todos(&raw);
+        assert_eq!(todos.len(), 2);
+        assert_eq!(todos[0]["content"], "任务 A");
+        assert_eq!(todos[0]["status"], "completed");
+        assert_eq!(todos[1]["content"].as_str().unwrap().chars().count(), 500);
+        assert_eq!(todos[1]["status"], "pending");
+        assert_eq!(todos[1]["priority"], "medium");
+        assert!(normalize_todos(&serde_json::json!({"not": "array"})).is_empty());
+        let many = JsonValue::Array((0..120).map(|i| serde_json::json!({
+            "content": format!("item {i}"), "status": "pending", "priority": "low"
+        })).collect());
+        assert_eq!(normalize_todos(&many).len(), 100);
+    }
+
+    #[tokio::test]
+    async fn fetch_todos_requests_session_todo_endpoint() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            assert!(req.starts_with("GET /session/ses_1/todo HTTP/1.1"), "unexpected request: {req}");
+            let body = serde_json::json!([
+                { "content": "任务 A", "status": "completed", "priority": "high" }
+            ]).to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(), body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+        let ep = ServeEndpoint {
+            host: "127.0.0.1".to_string(),
+            port,
+            password: None,
+            generation: 0,
+        };
+        let todos = fetch_todos(&ep, "ses_1").await.unwrap();
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0]["content"], "任务 A");
+        server.await.unwrap();
+    }
+
 }

@@ -1,4 +1,4 @@
-import type { WsEnvelope, HostToolStatus, RunRow, ChatMessage, OutputMatch, HostInfo, ProjectRow, ProjectGroup } from "./types";
+import type { WsEnvelope, HostToolStatus, RunRow, ChatMessage, OutputMatch, HostInfo, ProjectRow, ProjectGroup, SessionTodo } from "./types";
 
 let _counter = 0;
 export function uid(): string {
@@ -334,6 +334,67 @@ export function runErrorSummary(r: RunRow): RunErrorSummary | null {
     truncated,
     hasToolError: r.has_tool_error === true,
   };
+}
+
+/** 归一化 OpenCode structured session todo；非数组返回 null（结构化缺失）。 */
+export function normalizeSessionTodos(value: unknown): SessionTodo[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: SessionTodo[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw)) continue;
+    const contentRaw = typeof raw["content"] === "string" ? raw["content"].trim() : "";
+    if (!contentRaw) continue;
+    const content = Array.from(contentRaw).slice(0, 500).join("");
+    const statusRaw = typeof raw["status"] === "string" ? raw["status"].trim().toLowerCase() : "";
+    const priorityRaw = typeof raw["priority"] === "string" ? raw["priority"].trim() : "";
+    out.push({
+      content,
+      status: statusRaw || "pending",
+      priority: priorityRaw || "medium",
+    });
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
+export function todoStatusState(status: string): "completed" | "in_progress" | "cancelled" | "pending" {
+  const s = (status || "").trim().toLowerCase();
+  if (s === "completed") return "completed";
+  if (s === "in_progress") return "in_progress";
+  if (s === "cancelled") return "cancelled";
+  return "pending";
+}
+
+export function todoStatusLabel(status: string): string {
+  switch (todoStatusState(status)) {
+    case "completed": return "已完成";
+    case "in_progress": return "进行中";
+    case "cancelled": return "已取消";
+    default: return "待办";
+  }
+}
+
+export function sessionTodoProgress(todos: SessionTodo[]): { completed: number; total: number } {
+  let completed = 0;
+  for (const t of todos) if (todoStatusState(t.status) === "completed") completed++;
+  return { completed, total: todos.length };
+}
+
+/** 结构化 todo 缺失时的回落：从输出文本提取 TODO: / - [ ] 建议（去重，最多 10 条）。 */
+export function extractTodoSuggestions(text: string): string[] {
+  if (!text) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const m = line.match(/^\s*(?:[-*]\s*\[\s\]|TODO\s*[:：])\s*(.+?)\s*$/i);
+    if (!m) continue;
+    const item = (m[1] ?? "").trim();
+    if (!item || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+    if (out.length >= 10) break;
+  }
+  return out;
 }
 
 export function statusLabel(r: RunRow): { label: string; kind: "running" | "warning" | "error" | "done"; state: string } {

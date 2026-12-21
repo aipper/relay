@@ -1,6 +1,7 @@
 <script lang="ts">
   import OutputView from "./OutputView.svelte";
   import TodoPanel from "./TodoPanel.svelte";
+  import { todoStatusState } from "../stores/utils";
 
   type WorkbenchTab = "files" | "diff" | "terminal" | "todos";
 
@@ -50,6 +51,7 @@
   export let todos: any[] = [];
   export let todoText: string = "";
   export let todoSuggestions: string[] = [];
+  export let structuredTodos: any[] | null = null;
   export let onAddTodo: (text: string) => void = () => {};
   export let onToggleTodo: (id: string) => void = () => {};
   export let onRemoveTodo: (id: string) => void = () => {};
@@ -85,7 +87,12 @@
   $: connected = status === "connected" && Boolean(selectedRunId);
   $: canAct = connected;
   $: cwdLabel = cwd ? (cwd.split("/").filter(Boolean).pop() || cwd) : "";
-  $: openTodoCount = todos.filter((t) => !t.done).length;
+  $: openTodoCount = structuredTodos !== null
+    ? structuredTodos.filter((t: any) => {
+        const st = todoStatusState(t.status);
+        return st === "pending" || st === "in_progress";
+      }).length
+    : todos.filter((t) => !t.done).length;
   const tabs: { id: WorkbenchTab; label: string }[] = [
     { id: "files", label: "文件" },
     { id: "diff", label: "Diff" },
@@ -230,13 +237,14 @@
     {:else}
       <section id="wb-panel-todos" class="wb-panel" role="tabpanel" aria-labelledby="wb-tab-todos">
         <div class="wb-todo-wrap">
-          {#if todos.length === 0 && todoSuggestions.length === 0}
+          {#if structuredTodos === null && todos.length === 0 && todoSuggestions.length === 0}
             <div class="wb-empty">暂无待办</div>
           {/if}
           <TodoPanel
             {todos}
             {todoText}
             {todoSuggestions}
+            {structuredTodos}
             {selectedRunId}
             {onAddTodo}
             {onToggleTodo}
@@ -680,6 +688,17 @@
     margin-bottom: 4px;
     color: var(--text);
     font-size: 11px;
+  }
+
+  .wb-todo-wrap :global(.structured-item) {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 7px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
   }
 
   .wb-todo-wrap :global(.wb-panel .terminal) {

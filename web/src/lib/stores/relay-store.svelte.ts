@@ -1,7 +1,7 @@
 import {
   type Health, type LoginResponse, type RunRow, type ProjectRow,
   type ChatMessage, type ChatMessageApi, type HostInfo,
-  type HostToolStatus, type WsEnvelope, type TodoItem,
+  type HostToolStatus, type WsEnvelope, type TodoItem, type SessionTodo,
   type SearchMatch, type OutputMatch,
   type AuthSessionResponse, type PairStartResponse, type PairCompleteResponse,
   type PushConfigResponse, type PairingRouteState, type DeepLinkTarget,
@@ -19,6 +19,7 @@ import {
   computeOutputMatches, renderOutputHtml,
   truncateTail, truncateHead, inferDefaultApiBaseUrl,
   statusLabel as statusLabelFor, runErrorSummary, truncateCharsTail, RUN_ERROR_STDERR_MAX_CHARS,
+  normalizeSessionTodos, extractTodoSuggestions,
   type RunErrorSummary,
   uid, compareTsDesc,
   buildProjectGroups,
@@ -167,7 +168,6 @@ class RelayStore {
   serverLogsError = $state("");
   todos = $state<TodoItem[]>([]);
   todoText = $state("");
-  todoSuggestions = $state<string[]>([]);
   inlineAwaitingText = $state("");
   outputSearchInputEl: HTMLInputElement | null = $state(null);
   #recentSessions: RunRow[] = [];
@@ -202,6 +202,24 @@ class RelayStore {
     ?? this.selectedThread?.current_run
     ?? null,
   );
+  selectedStructuredTodos: SessionTodo[] | null = $derived.by(() => {
+    const raw = this.selectedRun?.session_todos;
+    if (!Array.isArray(raw)) return null;
+    return normalizeSessionTodos(raw);
+  });
+  selectedTodoSuggestions: string[] = $derived.by(() => {
+    if (this.selectedStructuredTodos !== null) return [];
+    const runId = this.selectedRunId;
+    if (!runId) return [];
+    const msgs = this.messagesByRun[runId] ?? [];
+    const chunks: string[] = [];
+    for (const m of msgs) if (m.kind === "run.output") chunks.push(m.text);
+    if (chunks.length === 0) {
+      const live = this.outputByRun[runId] ?? "";
+      if (live) chunks.push(live);
+    }
+    return extractTodoSuggestions(chunks.slice(-500).join("\n"));
+  });
   selectedThreadContextRunId = $derived.by(() => {
     const thread = this.selectedThread;
     if (thread) {
@@ -603,6 +621,13 @@ class RelayStore {
               ? ((msg.data as Record<string, unknown>)["suggestions"] as Array<{ id?: string; label: string; text?: string }>)
               : undefined,
           };
+        } else if (msg.type === "run.todo") {
+          const rawTodos = isRecord(msg.data) ? msg.data["todos"] : undefined;
+          const todos = normalizeSessionTodos(rawTodos);
+          if (todos !== null) {
+            if (!runsChanged) { nextRuns = [...nextRuns]; runsChanged = true; }
+            this.#runsUpdateInPlace(nextRuns, msg.run_id, (cur) => ({ ...cur, session_todos: todos }));
+          }
         } else if (msg.type === "run.input") {
           this.#runsUpdateInPlace(nextRuns, msg.run_id, (cur) => ({ ...cur, last_active_at, status: "running" }));
           if (!awaitingChanged) { nextAwaiting = { ...nextAwaiting }; awaitingChanged = true; }
@@ -1462,6 +1487,7 @@ class RelayStore {
     const preferred = preferredRunId && (detail?.runs ?? []).some((r) => r.id === preferredRunId) ? preferredRunId : "";
     const runId = activeRunId || preferred || latestRunId;
     this.selectedRunId = runId;
+    this.todos = this.#loadTodos(runId);
     if (runId) this.#subscribeToRun(runId);
     else this.#subscribeToRun("");
     const hostId = summary?.host_id ?? detail?.host_id ?? this.runs.find((r) => r.id === runId)?.host_id ?? "";
@@ -2247,7 +2273,19 @@ class RelayStore {
   }
   toggleTodo(id: string) { if (!this.selectedRunId) return; this.todos = this.todos.map((t) => t.id === id ? { ...t, done: !t.done } : t); this.#saveTodos(this.selectedRunId, this.todos); }
   removeTodo(id: string) { if (!this.selectedRunId) return; this.todos = this.todos.filter((t) => t.id !== id); this.#saveTodos(this.selectedRunId, this.todos); }
-  #saveTodos(runId: string, items: TodoItem[]) { localStorage.setItem(`relay.todo.${runId}`, JSON.stringify(items)); }
+  #loadTodos(runId: string): TodoItem[] {
+    if (!runId) return [];
+    try {
+      const raw = localStorage.getItem(`relay.todo.${runId}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((item) => isRecord(item) && typeof item["text"] === "string" && typeof item["id"] === "string")
+        .map((item: any) => ({ id: String(item.id), text: String(item.text), done: Boolean(item.done), created_at: String(item.created_at ?? "") }));
+    } catch { return []; }
+  }
+  #saveTodos(runId: string, items: TodoItem[]) { try { localStorage.setItem(`relay.todo.${runId}`, JSON.stringify(items)); } catch {} }
 }
 
 export const relay = new RelayStore();
