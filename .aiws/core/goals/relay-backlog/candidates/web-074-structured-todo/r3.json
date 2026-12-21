@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "goal_candidate",
+  "goal_contract_version": 1,
+  "goal_id": "relay-backlog",
+  "candidate_id": "web-074-structured-todo",
+  "title": "OpenCode 结构化 todo 展示与自动完成（WEB-074）",
+  "status": "completed",
+  "record_revision": 3,
+  "goal_record_revision": 2,
+  "owner_id": "cli-coordinator",
+  "source_revision": "WEB-074",
+  "created_at": "2026-12-21T07:43:30.404Z",
+  "updated_at": "2026-12-21T09:43:48.867Z",
+  "content_sha256": "fb068e540ef98196d84abd7933e7b0eaf238bd28b1aabc449010d9a658aa6be2"
+}
