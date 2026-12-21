@@ -1,0 +1,9 @@
+{
+  "ws_change_version": 2,
+  "id": "pwa-visual-polish",
+  "title": "PWA 视觉优化：顶栏/概览/侧栏/详情/登录统一层级与反馈",
+  "phase": "in-progress",
+  "created_at": "2026-12-21T02:35:47Z",
+  "base_branch": "main",
+  "base_branch_set_at": "2026-12-21T02:50:00Z"
+}

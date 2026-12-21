@@ -455,6 +455,11 @@
   - 删除基于 `uiBlocks.length` 的假上下文仪表；新增真实上下文仪表支持 `report`/`estimate`/`percentage`/`unknown` 四态并沿用既有 `web/src/app.css` tokens（不新增颜色 hex/前端依赖）：`report` 显示 used/window（及可选自动压缩阈值与可访问的分类明细）；`estimate` 标注“估算”，显示 used 与可选 window；`percentage` 文本如实显示 provider percent（允许 >100，如 `128%`），仅条形视觉截断到 100%；`unknown` 显示“待上报/未知”与本地化 reason，不带旧值/百分比/used；所有状态暴露稳定 `data-testid` 与无障碍文本。
   - Thread 顶部显示当前活动 Run 或最新 Run 的上下文值；无快照默认 `unknown`（新 Run 待上报）；compaction/clear/model_changed/切换 Run 或 Thread 时立即清掉旧 Run 数值，绝不沿用旧 Run；旧 Run 的 `run.context`/`run.compaction` 事件保留为时间线系统块；`run.compaction` 块显示“上下文已压缩”+ trigger 本地化文案与可选 before/after/turns（缺失省略不显示 0）；`run.context_cleared` 清空分界保持并复位仪表。
   - 测试与验收：vitest 覆盖 token/percent 格式化（含 >100 不截断文本）、四态解析、Thread 当前/最新 Run 选择、unknown 清除旧值与 compaction 文案；Playwright desktop/tablet/mobile 覆盖 report/estimate/percentage(>100)/unknown 展示、compaction 后 unknown、clear 复位、WS 新事件更新与去重、旧 Run 历史保留；1440/768/390 截图 + DOM/对比度/A11y 探针按冻结 `## Frontend plan`；`cd web && node node_modules/vitest/vitest.mjs run`、`vite build`、Playwright 全项目全绿。
+- [Req_ID: WEB-084] PWA 视觉优化（light refresh，参考 Kettu Web 工作台表面层级但独立实现）：
+  - 统一顶栏、登录页、概览、侧栏/详情面板、审批卡的表面/边框/阴影/间距与 hover/focus 反馈；双主题 token 保持既有变量名。
+  - 修复移动端顶栏无效空白侧栏切换按钮；侧栏 tab 文案统一中文（保留既有 data-testid）；审批卡使用双主题安全色，不再硬编码浅橙。
+  - 仅表现层 restyle：不新增页面/路由/section/前端依赖/协议字段，不改变布局骨架（侧栏 400px / clamp(300px,30vw,360px) / 280px）、会话行 56px、composer 首屏可见与既有交互语义；五态 × 明暗对比度 ≥4.5。
+
 
 ## 配置与安全（Configuration & Security Requirements）
 

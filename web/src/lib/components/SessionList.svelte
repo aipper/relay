@@ -283,7 +283,7 @@
         data-testid="sidebar-tab-sessions"
         on:click={() => setTab("sessions")}
         type="button"
-      >Sessions</button>
+      >会话</button>
       <button
         class="sl-tab"
         class:active={activeTab === "files"}
@@ -292,7 +292,7 @@
         data-testid="sidebar-tab-files"
         on:click={() => setTab("files")}
         type="button"
-      >Files</button>
+      >文件</button>
     </div>
     <button
       class="sl-new-compact"
@@ -329,7 +329,12 @@
     </div>
   {:else}
     <div class="sl-search">
-      <span class="sl-search-icon" aria-hidden="true">⌕</span>
+      <span class="sl-search-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7"/>
+          <path d="m20 20-3.5-3.5"/>
+        </svg>
+      </span>
       <input type="search" bind:value={sessionSearch} placeholder="搜索会话（标题 / 项目 / host）" aria-label="搜索会话" />
     </div>
 
@@ -576,8 +581,8 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--s-2);
-    background: var(--bg);
+    gap: 10px;
+    background: transparent;
     color: var(--text);
     overflow: hidden;
     box-sizing: border-box;
@@ -597,28 +602,29 @@
     min-width: 0;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 4px;
-    padding: 4px;
-    border-radius: 12px;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 11px;
     border: 1px solid var(--border);
-    background: var(--surface);
+    background: var(--surface-2);
   }
 
   .sl-new-compact {
     flex: 0 0 auto;
     width: 44px;
     border: none;
-    border-radius: 12px;
+    border-radius: 11px;
     background: var(--accent);
     color: #fff;
     font-size: 20px;
     font-weight: 600;
     line-height: 1;
     cursor: pointer;
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 14%, transparent);
   }
 
   .sl-new-compact:hover:not(:disabled) {
-    background: var(--accent-bright);
+    filter: brightness(1.08);
   }
 
   .sl-new-compact:disabled {
@@ -629,11 +635,11 @@
   .sl-tab {
     height: 34px;
     border: none;
-    border-radius: 9px;
+    border-radius: 8px;
     background: transparent;
     color: var(--text-dim);
     font-size: 13px;
-    font-weight: 800;
+    font-weight: 600;
     cursor: pointer;
   }
 
@@ -642,25 +648,37 @@
   }
 
   .sl-tab.active {
-    background: var(--surface-2);
+    background: var(--surface);
     color: var(--text);
-    box-shadow: var(--shadow-sm);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 10%, transparent);
   }
 
   .sl-search {
     display: flex;
     align-items: center;
     gap: 8px;
-    background: var(--surface);
+    background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
     border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 9px 12px;
+    border-radius: 10px;
+    padding: 8px 11px;
+  }
+
+  .sl-search:focus-within {
+    background: var(--surface);
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
   }
 
   .sl-search-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     color: var(--text-dim);
-    font-size: 14px;
     flex: 0 0 auto;
+  }
+
+  .sl-search-icon svg {
+    display: block;
   }
 
   .sl-search input {
@@ -742,10 +760,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--text);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0.01em;
   }
 
   .sl-host-badge {
@@ -754,8 +771,8 @@
     max-width: 110px;
     padding: 1px 6px;
     border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border: 1px solid transparent;
+    background: var(--surface-2);
     color: var(--text-dim);
     font-size: 11px;
     font-weight: 500;
@@ -783,14 +800,19 @@
   }
 
   .sl-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 20px;
     font-size: 10px;
-    font-weight: 800;
+    font-weight: 700;
     color: var(--text-dim);
     background: var(--surface-2);
-    border: 1px solid var(--border);
+    border: 1px solid transparent;
     border-radius: 999px;
-    padding: 1px 7px;
-    min-width: 20px;
+    padding: 0 6px;
+    min-width: 22px;
+    box-sizing: border-box;
     text-align: center;
   }
 
@@ -1048,19 +1070,20 @@
     box-sizing: border-box;
     border-radius: 10px;
     border: 1px solid var(--border);
-    background: var(--surface);
+    background: color-mix(in srgb, var(--surface-2) 34%, var(--surface));
     cursor: pointer;
     min-width: 0;
   }
 
   .sl-row:hover {
-    border-color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+    background: color-mix(in srgb, var(--surface-2) 68%, var(--surface));
   }
 
   .sl-row.selected {
     border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
     background: var(--surface-2);
-    box-shadow: inset 3px 0 0 var(--accent);
+    box-shadow: inset 3px 0 0 var(--accent), 0 1px 2px color-mix(in srgb, var(--text) 5%, transparent);
   }
 
   .sl-row[data-stale="1"] {
@@ -1069,7 +1092,7 @@
 
 
   .sl-title {
-    font-weight: 500;
+    font-weight: 600;
     font-size: 13px;
     line-height: 1.3;
     color: var(--text);
@@ -1087,7 +1110,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--text-dim);
-    font-size: 12px;
+    font-size: 11px;
     line-height: 1.45;
     font-family: "Geist", "JetBrains Mono", "Fira Code", "Noto Sans Mono CJK SC", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   }
@@ -1110,7 +1133,7 @@
     font-size: 15px;
     line-height: 1;
     cursor: pointer;
-    opacity: 0;
+    opacity: 0.45;
     transition: opacity var(--t-fast, 120ms) ease;
   }
 
@@ -1167,7 +1190,7 @@
   .sl-menu-title {
     padding: 6px 10px;
     font-size: 11px;
-    font-weight: 800;
+    font-weight: 700;
     color: var(--text-dim);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1244,17 +1267,23 @@
     outline-offset: 2px;
   }
 
-  @media (min-width: 641px) and (max-width: 820px) {
+  @media (min-width: 641px) and (max-width: 1100px) {
     .sl-meta {
-      max-width: 120px;
+      max-width: 72px;
     }
     .sl-meta-host,
-    .sl-meta-host + .sl-meta-sep {
+    .sl-meta-host + .sl-meta-sep,
+    .sl-meta-tool + .sl-meta-sep,
+    .sl-meta-time {
       display: none;
     }
   }
 
   @media (max-width: 640px) {
+    .sl-search input {
+      font-size: 16px;
+    }
+
     .sl-row {
       min-height: 44px;
     }

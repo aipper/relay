@@ -87,10 +87,12 @@
 <style>
   .approval-card {
     width: 100%;
+    box-sizing: border-box;
     border-radius: var(--radius-lg);
-    border: 1px solid rgba(249, 115, 22, 0.28);
-    background: linear-gradient(165deg, rgba(255, 247, 237, 0.95), rgba(254, 243, 199, 0.74));
-    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--warning) 32%, var(--border));
+    background: color-mix(in srgb, var(--warning) 9%, var(--surface));
+    padding: 12px 14px;
+    box-shadow: var(--shadow-sm);
   }
 
   .approval-card-top {
@@ -132,16 +134,16 @@
   .approval-questions-title {
     font-size: 12px;
     color: color-mix(in srgb, var(--warning) 62%, var(--text));
-    font-weight: 800;
+    font-weight: 700;
     margin-bottom: 6px;
   }
 
   .approval-questions-json {
     margin: 0;
     padding: 10px 12px;
-    border-radius: var(--radius-lg);
-    border: 1px solid rgba(249, 115, 22, 0.25);
-    background: var(--bg-canvas);
+    border-radius: var(--radius-md);
+    border: 1px solid color-mix(in srgb, var(--warning) 26%, var(--border));
+    background: var(--bg);
     font-size: 12px;
     white-space: pre-wrap;
     word-break: break-word;
@@ -154,7 +156,7 @@
     margin-top: 10px;
     font-size: 12px;
     color: color-mix(in srgb, var(--warning) 62%, var(--text));
-    font-weight: 800;
+    font-weight: 700;
   }
 
   .approval-answers {
@@ -167,9 +169,9 @@
   .session-op-args {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
     font-size: 12px;
-    background: var(--bg-canvas);
-    border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 60%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
     padding: 2px 6px;
-    border-radius: 8px;
+    border-radius: 7px;
   }
 </style>

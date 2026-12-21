@@ -184,7 +184,7 @@
       {/if}
     </div>
 
-    <div class="sessions-main" class:hidden={!isDetailOpen && relay.isMobile}>
+    <div class="sessions-main" class:detail-active={Boolean(relay.selectedRunId)} class:hidden={!isDetailOpen && relay.isMobile}>
       {#if relay.selectedRunId}
         <div class="detail-view">
           <SessionDetail
@@ -354,25 +354,47 @@
     display: flex;
     flex-direction: column;
     gap: var(--s-1);
-    padding: var(--s-3);
+    position: relative;
+    overflow: hidden;
+    padding: var(--s-3) var(--s-4);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
-    background: var(--bg-surface);
+    background: color-mix(in srgb, var(--surface-2) 42%, var(--surface));
+  }
+
+  .stat-card::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 14px;
+    bottom: 14px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: color-mix(in srgb, var(--text-dim) 34%, transparent);
+  }
+
+  .stat-card[data-kind="active"]::before { background: var(--accent); }
+  .stat-card[data-kind="online"]::before { background: var(--success); }
+  .stat-card[data-kind="pending"]::before { background: var(--warning); }
+
+  .stat-card:hover {
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+    background: color-mix(in srgb, var(--surface-2) 64%, var(--surface));
   }
 
   .stat-card-label {
     font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.05em;
     color: var(--text-dim);
   }
 
   .stat-card-value {
-    font-family: "Hanken Grotesk", "SF Pro Display", sans-serif;
-    font-weight: 800;
-    font-size: 24px;
+    font-family: "Hanken Grotesk", "SF Pro Display", Inter, sans-serif;
+    font-weight: 700;
+    font-size: 26px;
     line-height: 1.1;
-    color: var(--text-strong);
+    letter-spacing: -0.02em;
+    color: var(--text);
   }
 
   .stat-card-sub {
@@ -435,9 +457,14 @@
     cursor: pointer;
   }
 
+  .icon-btn {
+    background: color-mix(in srgb, var(--surface-2) 44%, var(--surface));
+  }
+
   .icon-btn:hover, .icon-btn.active {
-    border-color: var(--accent);
-    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    color: color-mix(in srgb, var(--accent) 64%, var(--text));
   }
 
   .sessions-layout {
@@ -454,8 +481,22 @@
   .sessions-sidebar {
     min-width: 0;
     min-height: 0;
-    overflow-y: auto;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
     overscroll-behavior: contain;
+  }
+
+  .sessions-sidebar > :global(.sl-root) {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
   }
 
   .sessions-main {
@@ -464,6 +505,15 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+
+  .sessions-main.detail-active {
+    box-sizing: border-box;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
   }
 
   .detail-view {
@@ -487,11 +537,13 @@
     overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
-    gap: var(--s-4);
-    padding: var(--s-4);
+    gap: var(--s-5);
+    box-sizing: border-box;
+    padding: var(--s-5);
     border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
   }
 
   .overview-heading {
@@ -502,8 +554,9 @@
 
   .overview-heading h2 {
     margin: 0;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
     color: var(--text);
   }
 
@@ -524,7 +577,7 @@
   .pending-panel {
     display: flex;
     flex-direction: column;
-    gap: var(--s-2);
+    gap: var(--s-3);
   }
 
   .pending-list {
@@ -540,17 +593,19 @@
     width: 100%;
     min-height: 56px;
     box-sizing: border-box;
-    padding: var(--s-3);
+    padding: 12px 14px;
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
-    background: var(--bg-surface);
+    background: color-mix(in srgb, var(--surface-2) 38%, var(--surface));
     color: var(--text);
     text-align: left;
     cursor: pointer;
   }
 
   .pending-item:hover {
-    background: var(--surface-2);
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+    background: color-mix(in srgb, var(--surface-2) 76%, var(--surface));
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--text) 6%, transparent);
   }
 
   .pending-item:focus-visible {
@@ -568,7 +623,7 @@
 
   .pending-title {
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;

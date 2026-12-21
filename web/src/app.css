@@ -9,19 +9,19 @@
 :root[data-theme="dark"],
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0d1512;
-  --surface: #111a14;
-  --surface-2: #16211b;
-  --border: rgba(255, 255, 255, 0.06);
-  --accent: #20744a;
-  --accent-bright: #7ccba0;
-  --text: #e8f0eb;
-  --text-dim: #9db3a5;
-  --danger: #c64f43;
+  --bg: #0b1310;
+  --surface: #101a15;
+  --surface-2: #17251e;
+  --border: rgba(255, 255, 255, 0.08);
+  --accent: #217a4f;
+  --accent-bright: #86d3aa;
+  --text: #e9f2ec;
+  --text-dim: #9eb3a6;
+  --danger: #cf5f53;
   --warning: #d9a441;
   --state-input: #fb923c;
-  --user-bubble-bg: rgba(32, 116, 74, 0.25);
-  --user-bubble-border: rgba(124, 203, 160, 0.35);
+  --user-bubble-bg: rgba(33, 122, 79, 0.26);
+  --user-bubble-border: rgba(134, 211, 170, 0.34);
 
   /* Back-compat aliases for existing component CSS (do not use in new code) */
   --bg-canvas: var(--bg);
@@ -36,30 +36,30 @@
   --primary-2: var(--accent-bright);
   --success: var(--accent-bright);
   --border-strong: var(--user-bubble-border);
-  --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 20px 48px rgba(0, 0, 0, 0.4);
-  --radius-lg: 18px;
-  --radius-md: 13px;
-  --radius-sm: 10px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28), 0 10px 28px rgba(0, 0, 0, 0.22);
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.32), 0 24px 56px rgba(0, 0, 0, 0.46);
+  --radius-lg: 16px;
+  --radius-md: 12px;
+  --radius-sm: 9px;
 }
 
 /* Light */
 :root[data-theme="light"],
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #f4f6f4;
+  --bg: #edf3ef;
   --surface: #ffffff;
-  --surface-2: #e9efeb;
-  --border: rgba(20, 32, 26, 0.08);
+  --surface-2: #e6efe9;
+  --border: rgba(20, 38, 28, 0.09);
   --accent: #20744a;
   --accent-bright: #1a7a48;
   --text: #14201a;
-  --text-dim: #5a6f63;
+  --text-dim: #596b60;
   --danger: #c64f43;
-  --warning: #b07d1e;
-  --state-input: #b45309;
-  --user-bubble-bg: #e3f0e8;
-  --user-bubble-border: #bcd9c6;
+  --warning: #9a6a16;
+  --state-input: #a9540a;
+  --user-bubble-bg: #ddeee4;
+  --user-bubble-border: #b8d8c4;
 
   /* Back-compat aliases */
   --bg-canvas: var(--bg);
@@ -74,11 +74,11 @@
   --primary-2: var(--accent-bright);
   --success: var(--accent-bright);
   --border-strong: var(--user-bubble-border);
-  --shadow-sm: 0 2px 12px rgba(20, 32, 26, 0.08);
-  --shadow-md: 0 20px 48px rgba(20, 32, 26, 0.12);
-  --radius-lg: 18px;
-  --radius-md: 13px;
-  --radius-sm: 10px;
+  --shadow-sm: 0 1px 2px rgba(20, 38, 28, 0.05), 0 10px 26px rgba(20, 38, 28, 0.06);
+  --shadow-md: 0 2px 8px rgba(20, 38, 28, 0.06), 0 24px 56px rgba(20, 38, 28, 0.13);
+  --radius-lg: 16px;
+  --radius-md: 12px;
+  --radius-sm: 9px;
 }
 
 /* Density / layout tokens (4px base). Theme-independent. */
@@ -101,12 +101,40 @@
 
 :root body {
   margin: 0;
-  font-family: "Inter", "SF Pro Text", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", Segoe UI, sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   background: var(--bg);
   color: var(--text);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+:root html {
+  overflow-x: clip;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-dim) 34%, transparent) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-dim) 28%, transparent);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-dim) 44%, transparent);
 }
 
 :root h1, :root h2, :root h3, :root h4, :root h5, :root h6 {
@@ -164,6 +192,13 @@
   font-weight: 700;
   cursor: pointer;
   transition: opacity var(--t-fast, 120ms) ease, transform var(--t-fast, 120ms) ease;
+}
+
+:root button:focus-visible,
+:root a:focus-visible,
+:root summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 :root button:active {
   transform: scale(0.97);

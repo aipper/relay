@@ -186,11 +186,12 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--border);
     background: var(--bg);
     padding: var(--s-4);
     box-sizing: border-box;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface) 64%, transparent);
   }
 
   .feed-column {
@@ -294,15 +295,18 @@
     cursor: pointer;
   }
 
+  .opt-btn {
+  }
+
   .opt-btn:hover {
-    filter: brightness(1.15);
+    filter: brightness(1.08);
   }
 
   @media (max-width: 767px) {
     .chat-feed {
       margin-top: var(--s-2);
       padding: var(--s-2);
-      border-radius: 10px;
+      border-radius: var(--radius-md);
     }
     .quick-options {
       gap: 6px;

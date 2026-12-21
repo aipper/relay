@@ -168,3 +168,6 @@
 - Place paused label at top-right of output area.
 - Make paused label clickable to resume auto-scroll.
 - Show run.tool + op_tool in pending approval UI.
+
+## 2026-12-21
+- Add WEB-084: PWA visual polish light refresh (unified topbar/login/overview/sidebar/detail/approval surfaces and feedback without layout or protocol changes).

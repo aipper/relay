@@ -52,19 +52,18 @@
           </button>
         {/each}
       </nav>
-      <button class="sidebar-toggle" onclick={() => relay.toggleSidebarSide()} title={relay.sidebarSide === "left" ? "侧栏在左，点击移到右侧" : "侧栏在右，点击移到左侧"} aria-label="切换侧栏位置" type="button">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          {#if relay.sidebarSide === "left"}
-            <rect x="3" y="4" width="6" height="16" rx="1"/>
-            <line x1="13" y1="8" x2="20" y2="8"/>
-            <line x1="13" y1="12" x2="20" y2="12"/>
-            <line x1="13" y1="16" x2="20" y2="16"/>
-          {:else}
-            <rect x="15" y="4" width="6" height="16" rx="1"/>
-            <line x1="4" y1="8" x2="11" y2="8"/>
-            <line x1="4" y1="12" x2="11" y2="12"/>
-            <line x1="4" y1="16" x2="11" y2="16"/>
-          {/if}
+      <button
+        class="sidebar-toggle"
+        data-side={relay.sidebarSide}
+        onclick={() => relay.toggleSidebarSide()}
+        title={relay.sidebarSide === "left" ? "侧栏在左，点击移到右侧" : "侧栏在右，点击移到左侧"}
+        aria-label="切换侧栏位置"
+        type="button"
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="3"/>
+          <path d="M9 4v16"/>
+          <path d="M13 9h4M13 13h4M13 17h2"/>
         </svg>
       </button>
       <span
@@ -125,12 +124,15 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--s-2);
-    min-height: 48px;
+    min-height: 52px;
     box-sizing: border-box;
-    padding: var(--s-2) var(--s-3);
+    padding: var(--s-2) var(--s-4);
     padding-top: calc(var(--s-2) + env(safe-area-inset-top));
-    background: var(--bg);
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
     border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(14px);
+    position: relative;
+    z-index: 10;
   }
 
   .topbar-left {
@@ -141,18 +143,23 @@
   }
 
   .logo-icon {
-    width: 22px;
-    height: 22px;
+    width: 28px;
+    height: 28px;
+    padding: 5px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
     color: var(--accent);
     flex: 0 0 auto;
   }
 
   .brand {
-    font-family: "Hanken Grotesk", sans-serif;
+    font-family: "Hanken Grotesk", "SF Pro Display", Inter, "Noto Sans SC", sans-serif;
     font-weight: 700;
-    font-size: 18px;
+    font-size: 17px;
     color: var(--text);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.03em;
   }
 
   .topbar-right {
@@ -165,16 +172,21 @@
   .topbar-nav {
     display: none;
     align-items: center;
-    gap: var(--s-1);
+    gap: 2px;
+    padding: 3px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    box-shadow: var(--shadow-sm);
   }
 
   .top-nav-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 32px;
-    padding: 0 10px;
-    border-radius: var(--r-md, 10px);
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 9px;
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-dim);
@@ -184,8 +196,9 @@
   }
 
   .top-nav-btn .nav-icon {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
+    flex: 0 0 auto;
   }
 
   .top-nav-btn:hover {
@@ -194,9 +207,10 @@
   }
 
   .top-nav-btn.active {
-    color: color-mix(in srgb, var(--accent) 55%, var(--text));
-    background: var(--surface-2);
-    border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+    color: color-mix(in srgb, var(--accent) 58%, var(--text));
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent);
   }
 
   .top-nav-btn:focus-visible {
@@ -205,20 +219,32 @@
   }
 
   .sidebar-toggle {
-    display: inline-flex;
+    display: none;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: var(--r-sm, 6px);
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    flex: 0 0 auto;
+    border-radius: 9px;
     border: 1px solid var(--border);
-    background: var(--bg-surface);
-    color: var(--text-secondary);
+    background: var(--surface);
+    color: var(--text-dim);
     cursor: pointer;
   }
 
+  .sidebar-toggle svg {
+    display: block;
+    flex: 0 0 auto;
+  }
+
+  .sidebar-toggle[data-side="right"] svg {
+    transform: scaleX(-1);
+  }
+
   .sidebar-toggle:hover {
-    border-color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+    background: var(--surface-2);
     color: var(--accent);
   }
 
@@ -230,14 +256,14 @@
   .conn-badge {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     font-size: 11px;
     font-weight: 600;
-    color: var(--muted);
-    padding: 3px 10px;
+    color: var(--text-dim);
+    padding: 4px 10px;
     border-radius: 999px;
     border: 1px solid var(--border);
-    background: var(--bg-surface);
+    background: var(--surface);
     white-space: nowrap;
   }
 
@@ -250,6 +276,7 @@
 
   .conn-badge[data-status="connected"] .conn-dot {
     background: var(--success);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 16%, transparent);
   }
 
   .conn-badge[data-issue="auth"] {
@@ -294,26 +321,31 @@
   .bottom-nav {
     flex: 0 0 auto;
     display: flex;
-    background: var(--bg);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
     border-top: 1px solid var(--border);
     padding-bottom: env(safe-area-inset-bottom);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 -6px 18px color-mix(in srgb, var(--text) 5%, transparent);
   }
 
   .nav-btn {
     flex: 1;
+    min-height: 54px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 2px;
-    padding: 8px 4px;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 4px;
     border: none;
+    border-radius: 0;
     background: transparent;
-    color: var(--muted);
+    color: var(--text-dim);
     cursor: pointer;
   }
 
   .nav-btn.active {
-    color: color-mix(in srgb, var(--accent) 55%, var(--text));
+    color: color-mix(in srgb, var(--accent) 62%, var(--text));
   }
 
   .nav-btn:focus-visible {
@@ -348,6 +380,12 @@
 
     .page-content.page-sessions {
       padding: var(--s-3) var(--s-4);
+    }
+  }
+
+  @media (min-width: 1025px) {
+    .sidebar-toggle {
+      display: inline-flex;
     }
   }
 

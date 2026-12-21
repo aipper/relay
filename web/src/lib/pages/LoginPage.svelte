@@ -105,12 +105,17 @@
 <style>
   .login-page {
     flex: 1;
+    min-height: 100dvh;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 32px;
+    gap: 28px;
     padding: 32px 16px;
+    box-sizing: border-box;
+    background:
+      radial-gradient(680px 360px at 50% -8%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 68%),
+      radial-gradient(520px 300px at 50% 108%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 72%);
   }
 
   .login-brand {
@@ -122,36 +127,46 @@
   }
 
   .brand-icon {
-    width: 48px;
-    height: 48px;
+    width: 58px;
+    height: 58px;
+    padding: 10px;
+    box-sizing: border-box;
+    border-radius: 17px;
     color: var(--accent);
+    background: color-mix(in srgb, var(--surface) 82%, var(--accent));
+    border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+    box-shadow: var(--shadow-sm);
+    margin-bottom: 4px;
   }
 
   .brand-name {
-    font-family: "Hanken Grotesk", sans-serif;
-    font-size: 28px;
+    font-family: "Hanken Grotesk", "SF Pro Display", Inter, "Noto Sans SC", sans-serif;
+    font-size: 30px;
     font-weight: 700;
     color: var(--text);
     margin: 0;
-    letter-spacing: -0.03em;
+    letter-spacing: -0.035em;
   }
 
   .brand-desc {
-    font-size: 14px;
-    color: var(--muted);
+    font-size: 13px;
+    color: var(--text-dim);
     margin: 0;
   }
 
   .login-card {
     width: 100%;
-    max-width: 360px;
+    max-width: 380px;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: 16px;
-    padding: 24px;
-    border-radius: 16px;
-    background: var(--bg-surface);
+    padding: 26px;
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
     border: 1px solid var(--border);
+    box-shadow: var(--shadow-md);
+    backdrop-filter: blur(10px);
   }
 
   .card-header {
@@ -161,9 +176,10 @@
   }
 
   .card-title {
-    font-weight: 600;
-    font-size: 15px;
+    font-weight: 700;
+    font-size: 16px;
     color: var(--text);
+    letter-spacing: -0.01em;
   }
 
   .field {
@@ -179,9 +195,9 @@
   }
 
   .field-label {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-dim);
   }
 
   .field-hint {
@@ -192,10 +208,10 @@
   .input {
     width: 100%;
     box-sizing: border-box;
-    padding: 10px 12px;
+    padding: 11px 12px;
     border-radius: 10px;
     border: 1px solid var(--border);
-    background: var(--bg-input);
+    background: var(--surface);
     color: var(--text);
     font-size: 14px;
     font-family: inherit;
@@ -203,8 +219,8 @@
   }
 
   .input:focus {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
   }
 
   .input::placeholder {
@@ -242,10 +258,10 @@
     border-radius: 10px;
     background: var(--accent);
     color: white;
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 600;
     cursor: pointer;
-    transition: opacity var(--t-fast, 120ms) ease;
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 16%, transparent);
   }
 
   .btn-primary:disabled {
@@ -254,7 +270,7 @@
   }
 
   .btn-primary:not(:disabled):hover {
-    opacity: 0.9;
+    filter: brightness(1.06);
   }
 
   .error-banner {
@@ -283,5 +299,11 @@
   .warning-banner svg {
     flex-shrink: 0;
     margin-top: 1px;
+  }
+
+  @media (max-width: 640px) {
+    .input {
+      font-size: 16px;
+    }
   }
 </style>
