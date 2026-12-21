@@ -40,6 +40,7 @@ export const test = base.extend<TestFixtures>({
       const seedStates = seedParams.get("e2e_states") === "1";
       const seedContext = seedParams.get("e2e_context") ?? "";
       const seedOutput = seedParams.get("e2e_output") === "long";
+      const seedError = seedParams.get("e2e_error") === "1";
       const LONG_OUTPUT_TEXT = Array.from({ length: 240 }, (_, idx) =>
         `line ${idx + 1}: relay output streaming sample for autoscroll verification`,
       ).join("\n") + "\n";
@@ -77,6 +78,28 @@ export const test = base.extend<TestFixtures>({
         "run-001": [{ type: "run.output", ts: new Date(Date.now() - 20_000).toISOString(), run_id: "run-001", seq: 10, data: { text: seedOutput ? LONG_OUTPUT_TEXT : "[mock] real-time update from WebSocket\n" } }],
         "run-003": [{ type: "run.permission_requested", ts: new Date(Date.now() - 5_000).toISOString(), run_id: "run-003", data: { request_id: "req-001", reason: "tool", op_tool: "fs.write", op_args_summary: '{"path":"/etc/passwd"}', op_args: { path: "/etc/passwd", mode: "append" }, approve_text: "同意", deny_text: "拒绝", prompt: "Tool fs.write wants to write to /etc/passwd. Allow?" } }],
       };
+      if (seedError) {
+        WS_STREAM["run-001"] = [
+          ...WS_STREAM["run-001"],
+          { type: "run.output", ts: new Date(Date.now() - 15_000).toISOString(), run_id: "run-001", seq: 11, data: { stream: "stderr", text: "live-boom\n" } },
+          { type: "tool.result", ts: new Date(Date.now() - 12_000).toISOString(), run_id: "run-001", seq: 12, data: { request_id: "req-live-1", tool: "fs.read", ok: false, error: "permission denied" } },
+          { type: "run.exited", ts: new Date(Date.now() - 10_000).toISOString(), run_id: "run-001", seq: 13, data: { exit_code: 7 } },
+        ];
+        const now = Date.now();
+        DEFAULT_SESSIONS.push({
+          id: "run-err",
+          host_id: "host-dev",
+          project_id: "proj-relay",
+          tool: "opencode",
+          cwd: "/home/ab/projects/relay",
+          status: "exited",
+          exit_code: 2,
+          has_tool_error: true,
+          last_stderr: "prefix-" + "x".repeat(230) + "-TAIL_ERR",
+          started_at: new Date(now - 500_000).toISOString(),
+          last_active_at: new Date(now - 480_000).toISOString(),
+        });
+      }
       if (seedStates) {
         WS_STREAM["run-004"] = [{
           type: "run.awaiting_input",
@@ -174,7 +197,7 @@ export const test = base.extend<TestFixtures>({
         }
         if (!run.provider_session_id) run.provider_session_id = `ps-${run.id}`;
       }
-      const THREAD_TITLES: Record<string, string> = { "thr-001": "relay", "thr-002": "web", "thr-003": "tmp" };
+      const THREAD_TITLES: Record<string, string> = { "thr-001": "relay", "thr-002": "web", "thr-003": "tmp", "thr-err": "error-demo" };
       const THREAD_MESSAGES: Record<string, any[]> = {};
       let nextMessageId = 10000;
       let nextThreadSeq = 100;

@@ -302,8 +302,43 @@ export function formatAbsTime(ts: string): string {
   return new Date(t).toLocaleString();
 }
 
+export const RUN_ERROR_STDERR_MAX_CHARS = 200;
+
+export function truncateCharsTail(s: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  const chars = Array.from(s);
+  return chars.length > maxChars ? chars.slice(-maxChars).join("") : s;
+}
+
+/** 会话错误判定：exit_code 非零，或本次 run 出现过 tool.result ok=false（WEB-032）。 */
+export function isRunError(r: Pick<RunRow, "exit_code" | "has_tool_error">): boolean {
+  return (typeof r.exit_code === "number" && r.exit_code !== 0) || r.has_tool_error === true;
+}
+
+export type RunErrorSummary = {
+  exitCode: number | null;
+  stderr: string;
+  truncated: boolean;
+  hasToolError: boolean;
+};
+
+/** 详情页错误摘要：exit_code + 最后 stderr 片段（截断 200 字符）。 */
+export function runErrorSummary(r: RunRow): RunErrorSummary | null {
+  if (!isRunError(r)) return null;
+  const cleaned = (r.last_stderr ?? "").replace(/\s+$/u, "");
+  const chars = Array.from(cleaned);
+  const truncated = chars.length > RUN_ERROR_STDERR_MAX_CHARS;
+  return {
+    exitCode: typeof r.exit_code === "number" ? r.exit_code : null,
+    stderr: truncateCharsTail(cleaned, RUN_ERROR_STDERR_MAX_CHARS),
+    truncated,
+    hasToolError: r.has_tool_error === true,
+  };
+}
+
 export function statusLabel(r: RunRow): { label: string; kind: "running" | "warning" | "error" | "done"; state: string } {
   if (r.host_offline) return { label: "主机离线", kind: "done", state: "offline" };
+  if (isRunError(r)) return { label: "错误", kind: "error", state: "error" };
   if (r.status === "stale") return { label: "已结束", kind: "done", state: "ended" };
   if (r.status === "awaiting_approval") {
     const reason = (r.pending_reason ?? "").trim().toLowerCase();
@@ -312,10 +347,7 @@ export function statusLabel(r: RunRow): { label: string; kind: "running" | "warn
   }
   if (r.status === "awaiting_input") return { label: "等待输入", kind: "warning", state: "awaiting_input" };
   if (r.status === "running") return { label: "运行中", kind: "running", state: "running" };
-  if (r.status === "exited") {
-    if (typeof r.exit_code === "number" && r.exit_code !== 0) return { label: "错误", kind: "error", state: "error" };
-    return { label: "已结束", kind: "done", state: "ended" };
-  }
+  if (r.status === "exited") return { label: "已结束", kind: "done", state: "ended" };
   return { label: r.status, kind: "done", state: "ended" };
 }
 

@@ -202,6 +202,7 @@
             threadClearBusy={relay.threadClearBusy}
             threadForkBusy={relay.threadForkBusy}
             threadActionError={relay.threadActionError}
+            errorSummary={relay.selectedErrorSummary}
             onClearThread={() => relay.clearThread()}
             onForkThread={() => relay.forkThread()}
             isMobile={relay.isMobile}

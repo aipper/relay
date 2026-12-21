@@ -10,7 +10,10 @@ import {
   isProbablyInsecureUrl,
   parseHostToolStatuses,
   sanitizeTerminalOutput,
+  isRunError,
+  runErrorSummary,
   statusLabel,
+  truncateCharsTail,
   toWsBase,
   truncateHead,
   truncateTail,
@@ -163,6 +166,52 @@ describe("statusLabel", () => {
   });
   it("exited 0→已结束", () => {
     expect(statusLabel(runRow({ status: "exited", exit_code: 0 }))).toEqual({ label: "已结束", kind: "done", state: "ended" });
+  });
+  it("tool.result ok=false 即使 exit_code=0 也判错误", () => {
+    expect(statusLabel(runRow({ status: "exited", exit_code: 0, has_tool_error: true }))).toEqual({
+      label: "错误",
+      kind: "error",
+      state: "error",
+    });
+  });
+  it("运行中出现 tool.result ok=false 立即显示错误态", () => {
+    expect(statusLabel(runRow({ status: "running", has_tool_error: true }))).toEqual({
+      label: "错误",
+      kind: "error",
+      state: "error",
+    });
+  });
+});
+
+describe("runErrorSummary / isRunError", () => {
+  it("非错误运行返回 null", () => {
+    expect(isRunError(runRow({ status: "exited", exit_code: 0 }))).toBe(false);
+    expect(runErrorSummary(runRow({ status: "exited", exit_code: 0 }))).toBeNull();
+  });
+  it("exit_code 非零返回 exitCode 与 stderr 摘要", () => {
+    expect(runErrorSummary(runRow({ status: "exited", exit_code: 2, last_stderr: "boom\n" }))).toEqual({
+      exitCode: 2,
+      stderr: "boom",
+      truncated: false,
+      hasToolError: false,
+    });
+  });
+  it("tool error 无 stderr 时返回空 stderr 与 hasToolError", () => {
+    expect(runErrorSummary(runRow({ status: "exited", exit_code: 0, has_tool_error: true }))).toEqual({
+      exitCode: 0,
+      stderr: "",
+      truncated: false,
+      hasToolError: true,
+    });
+  });
+  it("stderr 截断为最后 200 个字符并标记 truncated", () => {
+    const raw = "start-" + "é".repeat(220) + "-end";
+    const summary = runErrorSummary(runRow({ status: "exited", exit_code: 1, last_stderr: raw }));
+    expect(summary).not.toBeNull();
+    expect(Array.from(summary!.stderr)).toHaveLength(200);
+    expect(summary!.stderr.endsWith("-end")).toBe(true);
+    expect(summary!.truncated).toBe(true);
+    expect(summary!.stderr).toBe(truncateCharsTail(raw, 200));
   });
 });
 

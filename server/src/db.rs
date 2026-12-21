@@ -109,7 +109,9 @@ CREATE TABLE IF NOT EXISTS runs (
   pending_op_tool TEXT,
   pending_op_args_summary TEXT,
   ended_at TEXT,
-  exit_code INTEGER
+  exit_code INTEGER,
+  last_stderr TEXT,
+  has_tool_error INTEGER NOT NULL DEFAULT 0
 );
 "#,
     )
@@ -218,6 +220,12 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
         .execute(pool)
         .await;
     let _ = sqlx::query("ALTER TABLE runs ADD COLUMN pending_op_args_summary TEXT;")
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE runs ADD COLUMN last_stderr TEXT;")
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE runs ADD COLUMN has_tool_error INTEGER NOT NULL DEFAULT 0;")
         .execute(pool)
         .await;
     // Host transport/credential hardening columns (P2, additive for legacy DBs).
@@ -711,7 +719,9 @@ SELECT
   pending_op_tool,
   pending_op_args_summary,
   ended_at,
-  exit_code
+  exit_code,
+  last_stderr,
+  has_tool_error
 FROM runs
 WHERE thread_id = ?1
 ORDER BY started_at ASC, id ASC
@@ -1155,9 +1165,11 @@ INSERT INTO runs (
   pending_op_tool,
   pending_op_args_summary,
   ended_at,
-  exit_code
+  exit_code,
+  last_stderr,
+  has_tool_error
 )
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running', ?9, ?9, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running', ?9, ?9, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0)
 ON CONFLICT(id) DO UPDATE SET
   host_id=excluded.host_id,
   tool=excluded.tool,
@@ -1169,6 +1181,8 @@ ON CONFLICT(id) DO UPDATE SET
   last_active_at=excluded.last_active_at,
   ended_at=NULL,
   exit_code=NULL,
+  last_stderr=NULL,
+  has_tool_error=0,
   pending_request_id=NULL,
   pending_reason=NULL,
   pending_prompt=NULL,
@@ -1877,6 +1891,41 @@ WHERE id=?1
     Ok(())
 }
 
+/// Keep the trailing `max_chars` characters of stderr output for a run.
+pub async fn append_run_stderr(
+    pool: &Db,
+    run_id: &str,
+    chunk: &str,
+    max_chars: usize,
+) -> anyhow::Result<()> {
+    if chunk.is_empty() || max_chars == 0 {
+        return Ok(());
+    }
+    let keep = -(max_chars as i64);
+    sqlx::query(
+        r#"
+UPDATE runs
+SET last_stderr = substr(COALESCE(last_stderr, '') || ?2, ?3)
+WHERE id=?1
+"#,
+    )
+    .bind(run_id)
+    .bind(chunk)
+    .bind(keep)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Mark that this run produced at least one failed tool result (`ok=false`).
+pub async fn mark_run_tool_error(pool: &Db, run_id: &str) -> anyhow::Result<()> {
+    sqlx::query("UPDATE runs SET has_tool_error=1 WHERE id=?1")
+        .bind(run_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn mark_stale_runs_for_host(pool: &Db, host_id: &str) -> anyhow::Result<u64> {
     let res = sqlx::query(
         r#"
@@ -2262,6 +2311,8 @@ pub struct RunRow {
     pub pending_op_args_summary: Option<String>,
     pub ended_at: Option<String>,
     pub exit_code: Option<i64>,
+    pub last_stderr: Option<String>,
+    pub has_tool_error: bool,
 }
 
 pub async fn list_runs(pool: &Db) -> anyhow::Result<Vec<RunRow>> {
@@ -2285,7 +2336,9 @@ SELECT
   pending_op_tool,
   pending_op_args_summary,
   ended_at,
-  exit_code
+  exit_code,
+  last_stderr,
+  has_tool_error
 FROM runs
 ORDER BY COALESCE(last_active_at, started_at) DESC
 LIMIT 200
@@ -2317,7 +2370,9 @@ SELECT
   pending_op_tool,
   pending_op_args_summary,
   ended_at,
-  exit_code
+  exit_code,
+  last_stderr,
+  has_tool_error
 FROM runs
 WHERE id = ?1
 LIMIT 1
@@ -2351,7 +2406,9 @@ SELECT
   pending_op_tool,
   pending_op_args_summary,
   ended_at,
-  exit_code
+  exit_code,
+  last_stderr,
+  has_tool_error
 FROM runs
 ORDER BY COALESCE(last_active_at, started_at) DESC
 LIMIT ?1
@@ -3227,6 +3284,61 @@ CREATE TABLE IF NOT EXISTS runs (
             run_a_again.provider_session_id.as_deref(),
             Some(ps_id.as_str())
         );
+    }
+
+    #[tokio::test]
+    async fn append_run_stderr_keeps_tail_and_marks_tool_error() {
+        let db = connect("sqlite::memory:").await.unwrap();
+        init(&db).await.unwrap();
+        let now = Utc::now();
+        let project = upsert_project_from_resolved(
+            &db,
+            "host-1",
+            "/work/repo",
+            "repo",
+            "folder",
+            None,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+        record_run_started(
+            &db,
+            "run-err",
+            &project.id,
+            "host-1",
+            "opencode",
+            None,
+            "/work/repo",
+            now,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        append_run_stderr(&db, "run-err", &"é".repeat(250), 200)
+            .await
+            .unwrap();
+        let row = get_run(&db, "run-err").await.unwrap().unwrap();
+        let stderr = row.last_stderr.unwrap();
+        assert_eq!(stderr.chars().count(), 200);
+        assert_eq!(stderr, "é".repeat(200));
+        assert!(!row.has_tool_error);
+
+        append_run_stderr(&db, "run-err", "\nboom", 200)
+            .await
+            .unwrap();
+        let row = get_run(&db, "run-err").await.unwrap().unwrap();
+        let stderr = row.last_stderr.unwrap();
+        assert_eq!(stderr.chars().count(), 200);
+        assert!(stderr.ends_with("\nboom"));
+
+        mark_run_tool_error(&db, "run-err").await.unwrap();
+        let row = get_run(&db, "run-err").await.unwrap().unwrap();
+        assert!(row.has_tool_error);
     }
 
     #[tokio::test]

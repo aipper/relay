@@ -18,6 +18,8 @@ import {
   appendTerminalChunk,
   computeOutputMatches, renderOutputHtml,
   truncateTail, truncateHead, inferDefaultApiBaseUrl,
+  statusLabel as statusLabelFor, runErrorSummary, truncateCharsTail, RUN_ERROR_STDERR_MAX_CHARS,
+  type RunErrorSummary,
   uid, compareTsDesc,
   buildProjectGroups,
   connectionIssueFor, connectionIssueLabel, type ConnectionIssue,
@@ -189,6 +191,7 @@ class RelayStore {
   selectedThreadRuns = $derived(this.selectedThreadDetail?.runs ?? []);
   selectedThreadHasActiveRun = $derived(Boolean(this.selectedThread?.active_run_id));
   selectedThreadResumeState = $derived(threadResumeState(this.selectedThread, this.selectedThreadRuns));
+  selectedErrorSummary: RunErrorSummary | null = $derived(this.selectedRun ? runErrorSummary(this.selectedRun) : null);
   selectedProviderSession = $derived(
     this.providerSessions.find((c) => `${c.provider}:${c.native_session_id}` === this.providerSessionSelectedKey) ?? null,
   );
@@ -521,6 +524,11 @@ class RelayStore {
           const cur = nextOutputByRun[selectedId] ?? "";
           nextOutputByRun[selectedId] = truncateTail(appendTerminalChunk(cur, raw), 200_000);
         }
+        const stream = dataString(msg, "stream") ?? (isRecord(msg.data) && typeof msg.data["stream"] === "string" ? msg.data["stream"] : "");
+        if (raw && stream === "stderr") {
+          if (!runsChanged) { nextRuns = [...nextRuns]; runsChanged = true; }
+          this.#runsUpdateInPlace(nextRuns, runId, (cur) => ({ ...cur, last_stderr: truncateCharsTail((cur.last_stderr ?? "") + raw, RUN_ERROR_STDERR_MAX_CHARS) }));
+        }
       }
       if (msg.run_id) {
         const last_active_at = msg.ts;
@@ -574,6 +582,12 @@ class RelayStore {
           nextRunReadyByRun[msg.run_id] = false;
           const exit_code = isRecord(msg.data) && typeof msg.data["exit_code"] === "number" ? msg.data["exit_code"] : undefined;
           this.#runsUpdateInPlace(nextRuns, msg.run_id, (cur) => ({ ...cur, last_active_at, status: "exited", ended_at: msg.ts, exit_code: typeof exit_code === "number" ? exit_code : cur.exit_code }));
+        } else if (msg.type === "tool.result") {
+          const ok = isRecord(msg.data) ? msg.data["ok"] : undefined;
+          if (ok === false) {
+            if (!runsChanged) { nextRuns = [...nextRuns]; runsChanged = true; }
+            this.#runsUpdateInPlace(nextRuns, msg.run_id, (cur) => ({ ...cur, has_tool_error: true }));
+          }
         } else if (msg.type === "run.awaiting_input" || msg.type === "run.permission_requested") {
           if (!awaitingChanged) { nextAwaiting = { ...nextAwaiting }; awaitingChanged = true; }
           nextAwaiting[msg.run_id] = {
@@ -631,6 +645,18 @@ class RelayStore {
   #runsUpdateInPlace(nextRuns: any, runId: string, updater: any) {
     const idx = this.#ensureRunsIndex().get(runId);
     if (idx !== undefined) nextRuns[idx] = updater(nextRuns[idx]!);
+    const detail = this.selectedThreadDetail;
+    if (detail) {
+      let detailChanged = false;
+      const runs = detail.runs.map((r) => {
+        if (r.id !== runId) return r;
+        detailChanged = true;
+        return updater(r);
+      });
+      const currentRun = detail.current_run?.id === runId ? updater(detail.current_run) : detail.current_run;
+      if (currentRun !== detail.current_run) detailChanged = true;
+      if (detailChanged) this.selectedThreadDetail = { ...detail, runs, current_run: currentRun };
+    }
   }
 
   #envToMessage(env: any): ChatMessage | null {
@@ -2170,20 +2196,7 @@ class RelayStore {
   }
 
   statusLabel(r: any): { label: string; kind: string; state: string } {
-    if (r.host_offline) return { label: "主机离线", kind: "done", state: "offline" };
-    if (r.status === "stale") return { label: "已结束", kind: "done", state: "ended" };
-    if (r.status === "awaiting_approval") {
-      const reason = (r.pending_reason ?? "").trim().toLowerCase();
-      if (reason === "prompt") return { label: "等待输入", kind: "warning", state: "awaiting_input" };
-      return { label: "待审批", kind: "warning", state: "awaiting_approval" };
-    }
-    if (r.status === "awaiting_input") return { label: "等待输入", kind: "warning", state: "awaiting_input" };
-    if (r.status === "running") return { label: "运行中", kind: "running", state: "running" };
-    if (r.status === "exited") {
-      const failed = typeof r.exit_code === "number" && r.exit_code !== 0;
-      return failed ? { label: "错误", kind: "error", state: "error" } : { label: "已结束", kind: "done", state: "ended" };
-    }
-    return { label: r.status, kind: "done", state: "ended" };
+    return statusLabelFor(r);
   }
 
   tailLines(text: string, maxLines: number): string {

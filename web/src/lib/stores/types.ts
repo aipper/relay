@@ -44,6 +44,8 @@ export type RunRow = {
   ended_at?: string | null;
   host_offline?: boolean;
   exit_code?: number | null;
+  last_stderr?: string | null;
+  has_tool_error?: boolean;
 };
 
 export type ChatMessage = {

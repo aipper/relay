@@ -1,0 +1,9 @@
+{
+  "ws_change_version": 2,
+  "id": "web-032-error-summary",
+  "title": "详情页错误摘要 exit_code + stderr（WEB-032）",
+  "phase": "in-progress",
+  "created_at": "2026-12-21T08:48:05Z",
+  "base_branch": "main",
+  "base_branch_set_at": "2026-12-21T08:48:05Z"
+}

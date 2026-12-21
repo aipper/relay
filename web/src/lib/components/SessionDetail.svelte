@@ -20,6 +20,7 @@
   export let threadClearBusy: boolean = false;
   export let threadForkBusy: boolean = false;
   export let threadActionError: string = "";
+  export let errorSummary: { exitCode: number | null; stderr: string; truncated: boolean; hasToolError: boolean } | null = null;
   export let onClearThread: () => void = () => {};
   export let onForkThread: () => void = () => {};
   export let isMobile: boolean = false;
@@ -322,6 +323,29 @@
       >{threadForkBusy ? "正在 Fork…" : "Fork 当前会话"}</button>
     {/if}
   </div>
+
+  {#if errorSummary}
+    <div class="error-summary" role="alert" data-testid="error-summary" aria-label="错误摘要">
+      <div class="error-summary-head">
+        <span class="error-summary-dot" aria-hidden="true"></span>
+        <span class="error-summary-title">错误摘要</span>
+        {#if errorSummary.exitCode !== null}
+          <span class="error-summary-meta" data-testid="error-summary-exit">exit_code {errorSummary.exitCode}</span>
+        {/if}
+        {#if errorSummary.hasToolError}
+          <span class="error-summary-meta" data-testid="error-summary-tool">工具调用失败</span>
+        {/if}
+        {#if errorSummary.truncated}
+          <span class="error-summary-meta error-summary-trunc">仅显示最后 200 字符</span>
+        {/if}
+      </div>
+      {#if errorSummary.stderr}
+        <pre class="error-summary-stderr" data-testid="error-summary-stderr">{errorSummary.stderr}</pre>
+      {:else}
+        <div class="error-summary-empty" data-testid="error-summary-empty">无 stderr 输出</div>
+      {/if}
+    </div>
+  {/if}
 
   {#if threadActionError}
     <div class="thread-action-error" role="alert" data-testid="thread-action-error">{threadActionError}</div>
@@ -655,6 +679,81 @@
     background: var(--surface);
     font-size: 12px;
     min-width: 0;
+  }
+
+  .error-summary {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: var(--s-2);
+    padding: var(--s-2) var(--s-3);
+    border: 1px solid color-mix(in srgb, var(--danger) 36%, var(--border));
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+    min-width: 0;
+  }
+
+  .error-summary-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    min-width: 0;
+  }
+
+  .error-summary-dot {
+    width: 6px;
+    height: 6px;
+    border: 2px solid currentColor;
+    transform: rotate(45deg);
+    background: transparent;
+    flex: 0 0 auto;
+    color: color-mix(in srgb, var(--danger) 70%, var(--text));
+  }
+
+  .error-summary-title {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: color-mix(in srgb, var(--danger) 70%, var(--text));
+  }
+
+  .error-summary-meta {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--border));
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    color: color-mix(in srgb, var(--danger) 58%, var(--text));
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+
+  .error-summary-stderr {
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, var(--danger) 20%, var(--border));
+    border-radius: calc(var(--radius-md) - 4px);
+    background: color-mix(in srgb, var(--surface-2) 78%, var(--surface));
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .error-summary-empty {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-dim);
   }
 
   .ctx-item {
@@ -992,6 +1091,17 @@
       padding: var(--s-2);
       gap: var(--s-1) var(--s-2);
       font-size: var(--fs-meta);
+    }
+    .error-summary {
+      margin-top: var(--s-1);
+      padding: var(--s-2);
+    }
+    .error-summary-title {
+      font-size: 13px;
+    }
+    .error-summary-stderr {
+      padding: 7px 8px;
+      font-size: 12px;
     }
     .ctx-item code {
       font-size: var(--fs-meta);

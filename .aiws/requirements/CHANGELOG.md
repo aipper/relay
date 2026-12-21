@@ -179,3 +179,5 @@
 ## 2026-12-21
 
 - 2026-12-21 合同账实清理：15 条历史 TODO 核对后翻 DONE，5 条已被后续 change 取代翻 SKIP；保留 3 条真实待办（WEB-032 / WEB-060 / WEB-074）。
+
+- Add WEB-032: session detail error summary displays exit_code + last stderr tail (truncated to 200 characters), with error predicate covering exit_code != 0 or tool.result ok=false; server persists additive RunRow.last_stderr / has_tool_error.

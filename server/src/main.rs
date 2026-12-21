@@ -3966,9 +3966,20 @@ async fn handle_host_socket(state: AppState, socket: WebSocket, host_id: String)
                                 .and_then(|v| v.as_i64())
                                 .unwrap_or(-1);
                             let _ = db::finish_run(&state.db, &run_id, env.ts, exit_code).await;
+                        } else if env.r#type == "run.output" {
+                            if env.data.get("stream").and_then(|v| v.as_str()) == Some("stderr") {
+                                if let Some(text) = env.data.get("text").and_then(|v| v.as_str()) {
+                                    if !text.is_empty() {
+                                        let _ = db::append_run_stderr(&state.db, &run_id, text, 200).await;
+                                    }
+                                }
+                            }
                         } else if env.r#type == "run.input" {
                             let _ = db::mark_run_running(&state.db, &run_id, env.ts).await;
                         } else if env.r#type == "tool.result" {
+                            if env.data.get("ok") == Some(&JsonValue::Bool(false)) {
+                                let _ = db::mark_run_tool_error(&state.db, &run_id).await;
+                            }
                             if let Some(request_id) = env.data.get("request_id").and_then(|v| v.as_str()) {
                                 let _ = db::clear_run_pending_permission_by_request_id(
                                     &state.db, &run_id, env.ts, request_id,
@@ -4668,6 +4679,8 @@ mod tests {
             pending_op_args_summary: None,
             ended_at: None,
             exit_code: None,
+            last_stderr: None,
+            has_tool_error: false,
         }
     }
 
