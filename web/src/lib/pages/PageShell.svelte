@@ -29,6 +29,7 @@
 {/snippet}
 
 <div class="app-shell">
+  <a class="skip-link" href="#main-content">跳到主内容</a>
   <header class="topbar">
     <div class="topbar-left">
       <svg class="logo-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -85,7 +86,7 @@
     </div>
   </header>
 
-  <main class="page-content" class:page-sessions={relay.view === "sessions"}>
+  <main id="main-content" tabindex="-1" class="page-content" class:page-sessions={relay.view === "sessions"}>
     {@render children()}
   </main>
 
@@ -155,9 +156,9 @@
   }
 
   .brand {
-    font-family: "Hanken Grotesk", "SF Pro Display", Inter, "Noto Sans SC", sans-serif;
+    font-family: var(--font-sans);
     font-weight: 700;
-    font-size: 17px;
+    font-size: 18px;
     color: var(--text);
     letter-spacing: -0.03em;
   }
@@ -190,7 +191,7 @@
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-dim);
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
     cursor: pointer;
   }
@@ -257,7 +258,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-dim);
     padding: 4px 10px;
@@ -359,7 +360,7 @@
   }
 
   .nav-label {
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.02em;
   }
@@ -418,4 +419,154 @@
       font-size: var(--fs-micro);
     }
   }
+
+  /* Paper & Ink refinements (WEB-087) */
+  .topbar {
+    min-height: 48px;
+    padding: 6px var(--s-4);
+    padding-top: calc(6px + env(safe-area-inset-top));
+    background: var(--surface);
+    backdrop-filter: none;
+  }
+
+  .topbar-left {
+    gap: 9px;
+  }
+
+  .logo-icon {
+    width: 24px;
+    height: 24px;
+    padding: 1px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--accent-bright);
+  }
+
+  .brand {
+    font-family: var(--font-sans);
+    font-weight: 650;
+    font-size: 18px;
+    letter-spacing: -0.03em;
+  }
+
+  .topbar-right {
+    gap: var(--s-3);
+  }
+
+  .topbar-nav {
+    gap: 2px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .top-nav-btn {
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 14px;
+    font-weight: 540;
+    box-shadow: inset 0 -2px 0 transparent;
+  }
+
+  .top-nav-btn:hover {
+    background: transparent;
+    color: var(--text);
+  }
+
+  .top-nav-btn.active {
+    color: var(--text);
+    background: transparent;
+    border-color: transparent;
+    box-shadow: inset 0 -2px 0 var(--accent-bright);
+  }
+
+  .sidebar-toggle {
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+  }
+
+  .sidebar-toggle:hover {
+    border: 0;
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .conn-badge {
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-dim);
+  }
+
+  .conn-badge[data-status="connected"] .conn-dot {
+    box-shadow: none;
+  }
+
+  .page-content {
+    padding: var(--s-4) var(--s-5);
+    background: var(--bg);
+  }
+
+  .page-content.page-sessions {
+    padding: 10px 12px;
+    background: var(--bg);
+  }
+
+  .bottom-nav {
+    background: var(--surface);
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+
+  .nav-btn {
+    min-height: 52px;
+    background: transparent;
+    color: var(--text-dim);
+    box-shadow: inset 0 2px 0 transparent;
+  }
+
+  .nav-btn.active {
+    color: var(--accent-bright);
+    box-shadow: inset 0 2px 0 var(--accent-bright);
+  }
+
+  .nav-label {
+    font-size: 12px;
+    letter-spacing: 0.01em;
+  }
+
+  @media (min-width: 769px) {
+    .page-content {
+      padding: var(--s-5) var(--s-6);
+    }
+
+    .page-content.page-sessions {
+      padding: 12px 14px;
+    }
+  }
+
+  @media (max-width: 768px) {
+    .page-content {
+      padding: var(--s-3);
+    }
+
+    .page-content.page-sessions {
+      padding: 8px 10px;
+    }
+  }
+
 </style>

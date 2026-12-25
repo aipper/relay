@@ -120,4 +120,76 @@
   .modal-actions .secondary {
     background: var(--bg-surface);
   }
+
+  /* Paper & Ink refinements (WEB-087) */
+  .modal-overlay {
+    background: color-mix(in srgb, #0b0f0d 52%, transparent);
+    backdrop-filter: blur(3px);
+    padding: 20px;
+  }
+
+  .modal {
+    max-width: 560px;
+    border-radius: 12px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    padding: 20px;
+    box-shadow: var(--shadow-md);
+  }
+
+  .modal-head {
+    align-items: baseline;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .modal-title {
+    font-size: 15px;
+    font-weight: 620;
+    letter-spacing: -0.01em;
+  }
+
+  .modal-body {
+    margin-top: 14px;
+    color: var(--text);
+  }
+
+  .modal-actions {
+    margin-top: 16px;
+    gap: 8px;
+  }
+
+  @media (max-width: 640px) {
+    .modal-overlay {
+      padding: 12px;
+      align-items: flex-end;
+    }
+
+    .modal {
+      border-radius: 14px;
+      padding: 16px;
+    }
+  }
+
+  .input-textarea {
+    min-height: 112px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.55;
+  }
+
+  .input-textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .quick-inputs {
+    gap: 6px;
+  }
+
 </style>

@@ -312,7 +312,7 @@
     border-radius: 10px;
     background: transparent;
     color: var(--text);
-    font-size: 13px;
+    font-size: 14px;
     text-align: left;
     cursor: pointer;
   }
@@ -322,7 +322,7 @@
   }
 
   .cmd-key {
-    font-family: "Geist Mono", monospace;
+    font-family: var(--font-mono);
     font-weight: 700;
     color: var(--accent-bright);
     min-width: 80px;
@@ -455,5 +455,117 @@
 
   .send-busy-text { font-size: 12px; font-weight: 600; white-space: nowrap; }
   .chat-inputbar .send-btn:has(.send-busy-text) { width: auto; padding: 0 12px; }
+
+
+  /* Paper & Ink refinements (WEB-087) */
+  .chat-input-wrapper {
+    padding: 8px 22px 16px;
+    border-top: 0;
+    background: var(--surface);
+  }
+
+  .chat-inputbar {
+    gap: 4px;
+    align-items: flex-end;
+    padding: 7px 8px 7px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease;
+  }
+
+  .chat-inputbar:focus-within {
+    border-color: color-mix(in srgb, var(--accent) 58%, var(--border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  .chat-textarea {
+    padding: 9px 6px;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 15px;
+    font-weight: 540;
+  }
+
+  .icon-btn:hover:not(:disabled) {
+    color: var(--text);
+    border: 0;
+    background: var(--surface-2);
+  }
+
+  .send-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    background: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 86%, #000);
+  }
+
+  .send-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 88%, #000);
+    filter: none;
+  }
+
+  .cmd-popup {
+    border-radius: 10px;
+    box-shadow: var(--shadow-md);
+  }
+
+  .cmd-item {
+    padding: 8px 9px;
+    border-radius: 6px;
+  }
+
+  .cmd-key {
+    font-family: var(--font-mono);
+    font-weight: 540;
+  }
+
+  .stale-strip {
+    border-radius: 8px;
+    border: 0;
+    border-left: 2px solid var(--warning);
+    background: color-mix(in srgb, var(--warning) 8%, transparent);
+  }
+
+  @media (max-width: 767px) {
+    .chat-input-wrapper {
+      padding: 6px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .chat-inputbar {
+      gap: 2px;
+      padding: 4px 5px;
+      border-radius: 14px;
+    }
+
+    .icon-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+    }
+
+    .send-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+    }
+
+    .chat-textarea {
+      min-height: 40px;
+      padding: 10px 6px;
+      font-size: var(--fs-input);
+    }
+  }
 
 </style>

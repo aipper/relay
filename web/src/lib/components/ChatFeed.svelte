@@ -221,7 +221,7 @@
     border: 1px solid var(--border-strong, var(--border));
     background: var(--surface-2);
     color: var(--text);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
   }
@@ -309,7 +309,7 @@
       border-radius: var(--radius-md);
     }
     .scroll-btn {
-      bottom: calc(168px + env(safe-area-inset-bottom, 0px));
+      bottom: calc(176px + env(safe-area-inset-bottom, 0px));
     }
     .quick-options {
       gap: 6px;
@@ -317,4 +317,95 @@
       padding-top: 8px;
     }
   }
+
+  /* Paper & Ink refinements (WEB-087) */
+  .chat-feed {
+    margin-top: 0;
+    padding: 24px 22px 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .feed-column {
+    max-width: 76ch;
+  }
+
+  .earlier-bar {
+    padding-bottom: 12px;
+    margin-bottom: 18px;
+  }
+
+  .earlier-btn {
+    padding: 5px 11px;
+    border-radius: 7px;
+    background: transparent;
+    font-size: 13px;
+    font-weight: 520;
+  }
+
+  .earlier-btn:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  .empty-feed {
+    padding: 56px 16px;
+  }
+
+  .empty-feed p {
+    font-size: 14px;
+  }
+
+  .scroll-btn {
+    bottom: 92px;
+    padding: 7px 12px;
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 540;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .scroll-btn:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  .quick-options {
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 10px;
+  }
+
+  .opt-btn {
+    padding: 7px 11px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 520;
+  }
+
+  .opt-btn:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  @media (max-width: 767px) {
+    .chat-feed {
+      margin-top: 0;
+      padding: 16px 14px 8px;
+      border-radius: 0;
+    }
+
+    .scroll-btn {
+      bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+    }
+  }
+
 </style>

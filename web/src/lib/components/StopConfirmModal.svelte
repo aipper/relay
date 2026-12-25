@@ -97,4 +97,66 @@
     border-color: color-mix(in srgb, var(--danger) 26%, transparent);
     color: var(--danger);
   }
+
+  /* Paper & Ink refinements (WEB-087) */
+  .modal-overlay {
+    background: color-mix(in srgb, #0b0f0d 52%, transparent);
+    backdrop-filter: blur(3px);
+    padding: 20px;
+  }
+
+  .modal {
+    max-width: 560px;
+    border-radius: 12px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    padding: 20px;
+    box-shadow: var(--shadow-md);
+  }
+
+  .modal-head {
+    align-items: baseline;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .modal-title {
+    font-size: 15px;
+    font-weight: 620;
+    letter-spacing: -0.01em;
+  }
+
+  .modal-body {
+    margin-top: 14px;
+    color: var(--text);
+  }
+
+  .modal-actions {
+    margin-top: 16px;
+    gap: 8px;
+  }
+
+  @media (max-width: 640px) {
+    .modal-overlay {
+      padding: 12px;
+      align-items: flex-end;
+    }
+
+    .modal {
+      border-radius: 14px;
+      padding: 16px;
+    }
+  }
+
+  .modal-actions .secondary {
+    background: transparent;
+  }
+
+  button.danger {
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
+    color: var(--danger);
+  }
+
 </style>

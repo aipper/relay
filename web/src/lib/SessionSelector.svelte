@@ -128,7 +128,7 @@
   }
   .header h3 {
     margin: 0;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
   }
   .refresh-btn {
@@ -136,7 +136,7 @@
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 4px 8px;
-    font-size: 12px;
+    font-size: 13px;
     cursor: pointer;
     color: var(--text-dim);
   }
@@ -169,7 +169,7 @@
     background: transparent;
     cursor: pointer;
     text-align: left;
-    font-size: 12px;
+    font-size: 14px;
     color: var(--text);
   }
   .session-list li button:hover {
@@ -180,14 +180,14 @@
     background: var(--surface-2);
   }
   .session-id {
-    font-family: "Geist Mono", "Fira Code", monospace;
+    font-family: var(--font-mono);
     font-weight: 600;
   }
   .session-tool {
     color: var(--text-dim);
   }
   .session-status {
-    font-size: 11px;
+    font-size: 12px;
     padding: 2px 6px;
     border-radius: 999px;
     background: var(--surface-2);
@@ -202,6 +202,6 @@
   .session-time {
     margin-left: auto;
     color: var(--muted);
-    font-size: 11px;
+    font-size: 12px;
   }
 </style>

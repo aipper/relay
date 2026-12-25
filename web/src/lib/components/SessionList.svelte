@@ -616,7 +616,7 @@
     border-radius: 11px;
     background: var(--accent);
     color: #fff;
-    font-size: 20px;
+    font-size: 18px;
     font-weight: 600;
     line-height: 1;
     cursor: pointer;
@@ -638,7 +638,7 @@
     border-radius: 8px;
     background: transparent;
     color: var(--text-dim);
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
     cursor: pointer;
   }
@@ -688,7 +688,7 @@
     outline: none;
     background: transparent;
     color: var(--text);
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .sl-search input::placeholder {
@@ -769,12 +769,12 @@
     flex: 0 1 auto;
     min-width: 0;
     max-width: 110px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    border: 1px solid transparent;
-    background: var(--surface-2);
+    padding: 0;
+    border-radius: 0;
+    border: 0;
+    background: transparent;
     color: var(--text-dim);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
     line-height: 1.5;
     white-space: nowrap;
@@ -789,7 +789,7 @@
     border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
     background: color-mix(in srgb, var(--warning) 16%, transparent);
     color: color-mix(in srgb, var(--warning) 62%, var(--text));
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     line-height: 1.5;
     white-space: nowrap;
@@ -804,7 +804,7 @@
     align-items: center;
     justify-content: center;
     height: 20px;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
     color: var(--text-dim);
     background: var(--surface-2);
@@ -818,7 +818,7 @@
 
   .sl-badge-run,
   .sl-badge-wait {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 800;
     border-radius: 999px;
     padding: 1px 6px;
@@ -860,7 +860,7 @@
   }
 
   .sl-chevron {
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1;
   }
 
@@ -928,7 +928,7 @@
     padding: 0 10px;
     box-sizing: border-box;
     border-radius: 8px;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
   }
@@ -1005,7 +1005,7 @@
     border: 1px solid var(--border);
     background: var(--surface);
     color: var(--text);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
   }
@@ -1040,7 +1040,7 @@
 
   .sl-empty p {
     margin: 0;
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .sl-rows {
@@ -1093,7 +1093,7 @@
 
   .sl-title {
     font-weight: 600;
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1.3;
     color: var(--text);
     overflow: hidden;
@@ -1110,9 +1110,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--text-dim);
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.45;
-    font-family: "Geist", "JetBrains Mono", "Fira Code", "Noto Sans Mono CJK SC", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-variant-numeric: tabular-nums;
   }
 
   .sl-meta-sep {
@@ -1189,7 +1189,7 @@
 
   .sl-menu-title {
     padding: 6px 10px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     color: var(--text-dim);
     overflow: hidden;
@@ -1205,7 +1205,7 @@
     border-radius: 9px;
     background: transparent;
     color: var(--text);
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
     text-align: left;
     cursor: pointer;
@@ -1289,7 +1289,7 @@
     }
 
     .sl-project-name {
-      font-size: 13px;
+      font-size: 12px;
     }
 
     .sl-title {
@@ -1339,4 +1339,163 @@
       min-height: 44px;
     }
   }
+
+  /* Paper & Ink refinements (WEB-087) */
+  .sl-root {
+    gap: 12px;
+  }
+
+  .sl-head-row {
+    align-items: center;
+    gap: 8px;
+  }
+
+  .sl-tabs {
+    gap: 14px;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .sl-tab {
+    height: 36px;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 14px;
+    font-weight: 540;
+    box-shadow: inset 0 -2px 0 transparent;
+  }
+
+  .sl-tab:hover {
+    background: transparent;
+    color: var(--text);
+  }
+
+  .sl-tab.active {
+    background: transparent;
+    color: var(--text);
+    box-shadow: inset 0 -2px 0 var(--accent-bright);
+  }
+
+  .sl-new-compact {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 8px;
+    font-size: 18px;
+    font-weight: 500;
+    box-shadow: none;
+  }
+
+  .sl-new-compact:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 88%, #000);
+    filter: none;
+  }
+
+  .sl-search {
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: transparent;
+    border-color: var(--border);
+  }
+
+  .sl-search:focus-within {
+    background: var(--surface);
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  .sl-search input {
+    font-size: 14px;
+  }
+
+  .sl-groups {
+    gap: 2px;
+  }
+
+  .sl-row-wrap {
+    gap: 0;
+  }
+
+  .sl-row {
+    height: 56px;
+    min-height: 56px;
+    grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
+    gap: 8px;
+    padding: 0 30px 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .sl-row:hover {
+    border: 0;
+    background: color-mix(in srgb, var(--surface-2) 52%, transparent);
+  }
+
+  .sl-row.selected {
+    border: 0;
+    background: var(--surface);
+    box-shadow: inset 2px 0 0 var(--accent-bright);
+  }
+
+  .sl-title {
+    font-size: 14px;
+    font-weight: 580;
+    letter-spacing: -0.01em;
+  }
+
+  .sl-meta {
+    max-width: none;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sl-meta-host,
+  .sl-meta-host + .sl-meta-sep {
+    display: none;
+  }
+
+  .sl-more {
+    right: 2px;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    font-size: 14px;
+    opacity: 0.4;
+  }
+
+  .sl-more:hover {
+    border-color: transparent;
+    background: var(--surface-2);
+  }
+
+  @media (min-width: 768px) and (max-width: 1023px) {
+    .sl-project-head .sl-host-badge {
+      display: none;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .sl-row {
+      padding-left: 10px;
+    }
+
+    .sl-tab {
+      font-size: 14px;
+    }
+
+    .sl-title {
+      font-size: 14px;
+    }
+
+    .sl-meta {
+      font-size: 12px;
+    }
+  }
+
 </style>

@@ -1,4 +1,4 @@
-/* relay design tokens — dark/light with auto follow-system.
+/* relay design tokens — Paper & Ink, dark/light with auto follow-system.
  * Frozen var names (components depend on them, do not rename):
  * --bg --surface --surface-2 --border --accent --accent-bright
  * --text --text-dim --danger --warning --user-bubble-bg --user-bubble-border
@@ -9,21 +9,21 @@
 :root[data-theme="dark"],
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0b1310;
-  --surface: #101a15;
-  --surface-2: #17251e;
-  --border: rgba(255, 255, 255, 0.08);
-  --accent: #217a4f;
-  --accent-bright: #86d3aa;
-  --text: #e9f2ec;
-  --text-dim: #9eb3a6;
-  --danger: #cf5f53;
-  --warning: #d9a441;
-  --state-input: #fb923c;
-  --user-bubble-bg: rgba(33, 122, 79, 0.26);
-  --user-bubble-border: rgba(134, 211, 170, 0.34);
+  --bg: #101211;
+  --surface: #171a18;
+  --surface-2: #202521;
+  --border: rgba(238, 240, 236, 0.09);
+  --accent: #257a59;
+  --accent-bright: #7bd3ab;
+  --text: #eef0ec;
+  --text-dim: #a2aba3;
+  --danger: #f0776c;
+  --warning: #d8a34f;
+  --state-input: #f59e5b;
+  --user-bubble-bg: rgba(47, 138, 102, 0.24);
+  --user-bubble-border: rgba(123, 211, 171, 0.26);
 
-  /* Back-compat aliases for existing component CSS (do not use in new code) */
+  /* Back-compat aliases for existing component CSS */
   --bg-canvas: var(--bg);
   --bg-2: var(--surface-2);
   --bg-surface: var(--surface);
@@ -35,31 +35,31 @@
   --primary: var(--accent);
   --primary-2: var(--accent-bright);
   --success: var(--accent-bright);
-  --border-strong: var(--user-bubble-border);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28), 0 10px 28px rgba(0, 0, 0, 0.22);
-  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.32), 0 24px 56px rgba(0, 0, 0, 0.46);
-  --radius-lg: 16px;
-  --radius-md: 12px;
-  --radius-sm: 9px;
+  --border-strong: rgba(238, 240, 236, 0.18);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32), 0 8px 24px rgba(0, 0, 0, 0.2);
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.36), 0 24px 64px rgba(0, 0, 0, 0.44);
+  --radius-lg: 14px;
+  --radius-md: 10px;
+  --radius-sm: 7px;
 }
 
 /* Light */
 :root[data-theme="light"],
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #edf3ef;
-  --surface: #ffffff;
-  --surface-2: #e6efe9;
-  --border: rgba(20, 38, 28, 0.09);
-  --accent: #20744a;
-  --accent-bright: #1a7a48;
-  --text: #14201a;
-  --text-dim: #596b60;
-  --danger: #c64f43;
-  --warning: #9a6a16;
-  --state-input: #a9540a;
-  --user-bubble-bg: #ddeee4;
-  --user-bubble-border: #b8d8c4;
+  --bg: #f3f2ed;
+  --surface: #fffefa;
+  --surface-2: #ebe9e2;
+  --border: rgba(24, 28, 24, 0.11);
+  --accent: #17694a;
+  --accent-bright: #17694a;
+  --text: #1b1f1c;
+  --text-dim: #59605a;
+  --danger: #b42318;
+  --warning: #8a5a0a;
+  --state-input: #a34f0d;
+  --user-bubble-bg: #e6eee8;
+  --user-bubble-border: #d2dfd5;
 
   /* Back-compat aliases */
   --bg-canvas: var(--bg);
@@ -71,14 +71,14 @@
   --text-secondary: var(--text-dim);
   --muted: var(--text-dim);
   --primary: var(--accent);
-  --primary-2: var(--accent-bright);
-  --success: var(--accent-bright);
-  --border-strong: var(--user-bubble-border);
-  --shadow-sm: 0 1px 2px rgba(20, 38, 28, 0.05), 0 10px 26px rgba(20, 38, 28, 0.06);
-  --shadow-md: 0 2px 8px rgba(20, 38, 28, 0.06), 0 24px 56px rgba(20, 38, 28, 0.13);
-  --radius-lg: 16px;
-  --radius-md: 12px;
-  --radius-sm: 9px;
+  --primary-2: #12573d;
+  --success: #17694a;
+  --border-strong: rgba(24, 28, 24, 0.2);
+  --shadow-sm: 0 1px 2px rgba(31, 36, 30, 0.05), 0 8px 24px rgba(31, 36, 30, 0.04);
+  --shadow-md: 0 2px 8px rgba(31, 36, 30, 0.06), 0 24px 56px rgba(31, 36, 30, 0.1);
+  --radius-lg: 14px;
+  --radius-md: 10px;
+  --radius-sm: 7px;
 }
 
 /* Density / layout tokens (4px base). Theme-independent. */
@@ -90,27 +90,38 @@
   --s-5: 24px;
   --s-6: 32px;
   --s-8: 48px;
-  --rail-list: 400px;
+  --rail-list: clamp(288px, 25vw, 320px);
   --rail-detail: minmax(0, 1fr);
-  --r-sm: 6px;
-  --r-md: 10px;
+  --r-sm: 5px;
+  --r-md: 8px;
   --r-pill: 999px;
   --t-fast: 120ms;
   --t-base: 180ms;
-  /* H5 typography scale: micro / meta / ui / title / input / metric */
-  --fs-micro: 11px;
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Source Han Sans SC", "Source Han Sans CN", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Noto Sans Mono CJK SC", monospace;
+  /* Typography scale (single ramp, used across 1440 / 768 / 390):
+   * 12 meta/caption · 13 control · 14 UI/body · 15 reading/section title
+   * 16 detail title · 18 page title/brand · 24 display/metric */
+  --fs-micro: 12px;
   --fs-meta: 12px;
+  --fs-sm: 13px;
   --fs-ui: 14px;
+  --fs-reading: 15px;
   --fs-title: 16px;
+  --fs-lg: 18px;
+  --fs-display: 24px;
   --fs-input: 16px;
   --fs-metric: 24px;
 }
 
 :root body {
   margin: 0;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
   background: var(--bg);
   color: var(--text);
+  font-feature-settings: "ss01" 1, "cv11" 1;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: clip;
@@ -122,12 +133,12 @@
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--text-dim) 34%, transparent) transparent;
+  scrollbar-color: color-mix(in srgb, var(--text-dim) 28%, transparent) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -136,23 +147,27 @@
 }
 
 *::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--text-dim) 28%, transparent);
+  background: color-mix(in srgb, var(--text-dim) 24%, transparent);
   border-radius: 999px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--text-dim) 44%, transparent);
+  background: color-mix(in srgb, var(--text-dim) 38%, transparent);
 }
 
 :root h1, :root h2, :root h3, :root h4, :root h5, :root h6 {
-  font-family: "Hanken Grotesk", "SF Pro Display", Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-family: var(--font-sans);
+  font-weight: 620;
+  letter-spacing: -0.022em;
+}
+
+:root code, :root pre, :root kbd, :root samp {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 :root code {
-  font-family: "Geist", "JetBrains Mono", "Fira Code", "Noto Sans Mono CJK SC", "Noto Sans SC", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  font-size: 12px;
+  font-size: 1em;
 }
 
 :root input, :root textarea, :root select, :root button {
@@ -169,112 +184,129 @@
 }
 
 :root input, :root textarea, :root select {
-  background: var(--bg-2);
+  background: var(--bg-input);
   border: 1px solid var(--border);
   color: var(--text);
   border-radius: var(--radius-sm);
-  padding: 10px 12px;
+  padding: 9px 12px;
   font-size: 14px;
   outline: none;
   box-sizing: border-box;
+  transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease;
 }
 
 :root input:focus, :root textarea:focus, :root select:focus {
-  border-color: var(--border-strong);
-  box-shadow: 0 0 0 3px var(--user-bubble-bg);
+  border-color: color-mix(in srgb, var(--accent) 68%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 :root input::placeholder, :root textarea::placeholder {
   color: var(--muted);
-  opacity: 0.6;
+  opacity: 0.72;
 }
 
 :root button {
-  background: var(--primary);
-  color: #fff;
-  border: none;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 10px 16px;
+  min-height: 32px;
+  padding: 6px 12px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 560;
+  line-height: 1.2;
   cursor: pointer;
-  transition: opacity var(--t-fast, 120ms) ease, transform var(--t-fast, 120ms) ease;
+  transition: opacity var(--t-fast) ease, transform var(--t-fast) ease;
+}
+
+:root button:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
 }
 
 :root button:focus-visible,
 :root a:focus-visible,
 :root summary:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-bright);
   outline-offset: 2px;
 }
+
 :root button:active {
-  transform: scale(0.97);
+  transform: scale(0.985);
 }
+
 :root button:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: not-allowed;
   transform: none;
 }
 
 :root button.secondary {
-  background: var(--bg-2);
+  background: transparent;
   color: var(--text);
   border: 1px solid var(--border);
 }
+
 :root button.secondary:hover {
-  background: var(--surface);
+  background: var(--surface-2);
   border-color: var(--border-strong);
 }
 
 :root button.btn-primary {
   background: var(--accent);
   color: #fff;
-  border: none;
+  border: 1px solid color-mix(in srgb, var(--accent) 86%, #000);
+  font-weight: 600;
 }
+
 :root button.btn-primary:hover {
-  filter: brightness(1.06);
+  background: color-mix(in srgb, var(--accent) 88%, #000);
+  border-color: color-mix(in srgb, var(--accent) 82%, #000);
 }
+
 :root button.btn-outline {
   background: transparent;
   color: var(--text);
   border: 1px solid var(--border-strong, var(--border));
 }
+
 :root button.btn-outline:hover {
   background: var(--surface-2);
 }
+
 :root button.btn-ghost {
   background: transparent;
   color: var(--text-dim);
   border: 1px solid transparent;
 }
+
 :root button.btn-ghost:hover {
   background: var(--surface-2);
   color: var(--text);
 }
+
 :root button.btn-danger-outline {
   background: transparent;
-  color: color-mix(in srgb, var(--danger) 70%, var(--text));
-  border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
+  color: color-mix(in srgb, var(--danger) 72%, var(--text));
+  border: 1px solid color-mix(in srgb, var(--danger) 46%, transparent);
 }
+
 :root button.btn-danger-outline:hover {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
 }
 
 :root button.danger {
-  background: var(--user-bubble-bg);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
   color: var(--danger);
-  border: 1px solid var(--border);
-}
-:root button.danger:hover {
-  filter: brightness(1.1);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
 }
 
 :root select {
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%239db3a5'%3E%3Cpath d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2359605a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 10px center;
-  padding-right: 30px;
+  padding-right: 32px;
 }
 
 :root label {
@@ -282,7 +314,7 @@
   flex-direction: column;
   gap: 6px;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 540;
   color: var(--muted);
 }
 
@@ -294,7 +326,7 @@
 }
 
 :root label.checkbox input[type="checkbox"] {
-  accent-color: var(--primary);
+  accent-color: var(--accent);
   width: 16px;
   height: 16px;
   margin: 0;
@@ -313,7 +345,7 @@
 }
 
 :root pre {
-  font-family: "Geist", "JetBrains Mono", "Fira Code", "Noto Sans Mono CJK SC", "Noto Sans SC", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -321,7 +353,7 @@
   padding: 12px;
   overflow: auto;
   color: var(--text);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 :root h2 {
@@ -343,7 +375,7 @@
 }
 
 .secondary {
-  background: var(--bg-2);
+  background: transparent;
   border: 1px solid var(--border);
 }
 
@@ -353,54 +385,45 @@
   border-radius: 999px;
   padding: 4px 8px;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 600;
   border: 1px solid var(--border);
-  background: var(--surface-2);
+  background: transparent;
   flex: 0 0 auto;
 }
 
 .session-status[data-kind="running"] {
-  background: var(--user-bubble-bg);
-  border-color: var(--user-bubble-border);
-  color: var(--accent-bright);
+  border-color: color-mix(in srgb, var(--success) 38%, var(--border));
+  color: var(--success);
 }
 
 .session-status[data-kind="warning"] {
-  background: var(--user-bubble-bg);
-  border-color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 46%, var(--border));
   color: var(--warning);
 }
 
 .session-status[data-kind="error"] {
-  background: var(--user-bubble-bg);
-  border-color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 46%, var(--border));
   color: var(--danger);
 }
 
-.session-status[data-kind="done"] {
-  background: var(--surface-2);
+.session-status[data-kind="done"],
+.session-status[data-kind="stale"] {
   border-color: var(--border);
   color: var(--text-dim);
 }
 
-.session-status[data-kind="stale"] {
-  background: var(--surface-2);
-  border-color: var(--warning);
-  border-style: dashed;
-  color: var(--warning);
-}
-/* Unified run state pill: text + shape + colour (WEB-079). */
+/* Unified run state: quiet dot/shape + text, no capsule chrome (WEB-079/WEB-087). */
 .run-state {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
-  background: color-mix(in srgb, currentColor 12%, transparent);
+  gap: 5px;
+  padding: 1px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text-dim);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 520;
   line-height: 1.3;
   white-space: nowrap;
   flex: 0 0 auto;
@@ -412,23 +435,26 @@
   flex: 0 0 auto;
   width: 6px;
   height: 6px;
+  border-radius: 50%;
   box-sizing: border-box;
+  background: currentColor;
 }
 
 .run-state[data-state="running"] {
-  color: color-mix(in srgb, var(--success) 82%, var(--text));
+  color: color-mix(in srgb, var(--success) 88%, var(--text));
 }
 
 .run-state[data-state="running"]::before {
-  width: 8px;
-  height: 8px;
-  border: 2px solid currentColor;
-  border-radius: 50%;
+  width: 7px;
+  height: 7px;
   background: transparent;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  animation: relay-spin 1.2s linear infinite;
 }
 
 .run-state[data-state="awaiting_approval"] {
-  color: color-mix(in srgb, var(--warning) 62%, var(--text));
+  color: color-mix(in srgb, var(--warning) 82%, var(--text));
 }
 
 .run-state[data-state="awaiting_approval"]::before {
@@ -437,65 +463,64 @@
   border-left: 4px solid transparent;
   border-right: 4px solid transparent;
   border-bottom: 7px solid currentColor;
+  border-radius: 0;
+  background: transparent;
 }
 
 .run-state[data-state="awaiting_input"] {
-  color: color-mix(in srgb, var(--state-input) 78%, var(--text));
+  color: color-mix(in srgb, var(--state-input) 86%, var(--text));
 }
 
 .run-state[data-state="awaiting_input"]::before {
   width: 6px;
   height: 6px;
-  background: currentColor;
+  border-radius: 1px;
   transform: rotate(45deg);
 }
 
 .run-state[data-state="ended"] {
-  color: color-mix(in srgb, var(--text-dim) 70%, var(--text));
-}
-
-.run-state[data-state="ended"]::before {
-  background: currentColor;
+  color: color-mix(in srgb, var(--text-dim) 86%, var(--text));
 }
 
 .run-state[data-state="error"] {
-  color: color-mix(in srgb, var(--danger) 70%, var(--text));
+  color: color-mix(in srgb, var(--danger) 82%, var(--text));
 }
 
 .run-state[data-state="error"]::before {
   width: 6px;
   height: 6px;
-  border: 2px solid currentColor;
+  border-radius: 1px;
   transform: rotate(45deg);
   background: transparent;
-}
-
-.run-state[data-state="offline"] {
-  color: color-mix(in srgb, var(--text-dim) 70%, var(--text));
+  border: 1.5px solid currentColor;
 }
 
 .run-state[data-state="offline"]::before {
   width: 8px;
-  height: 2px;
-  background: currentColor;
-  transform: rotate(-45deg);
+  height: 1.5px;
+  border-radius: 1px;
+  transform: rotate(-35deg);
+}
+
+@keyframes relay-spin {
+  to { transform: rotate(360deg); }
 }
 
 .conn-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 999px;
   background: var(--text-dim);
-  opacity: 0.6;
+  opacity: 0.55;
   flex: 0 0 auto;
 }
 
 .dot {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
   background: var(--text-dim);
-  opacity: 0.6;
+  opacity: 0.5;
   flex: 0 0 auto;
 }
 
@@ -504,40 +529,71 @@
   opacity: 1;
 }
 
-
 .out-mark {
-  background: var(--user-bubble-bg);
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
   color: inherit;
-  border-radius: 4px;
+  border-radius: 3px;
   padding: 0 1px;
 }
+
 .out-mark.current {
-  border: 1px solid var(--warning);
+  outline: 1px solid var(--warning);
+  outline-offset: 0;
 }
 
 .meta-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   max-width: 100%;
   min-width: 0;
+  font-size: 12px;
 }
 
 .meta-k {
   color: var(--muted);
-  font-weight: 900;
+  font-weight: 500;
 }
+
 .meta-v {
   color: var(--text-strong);
-  font-weight: 900;
+  font-weight: 600;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+:root a.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 1000;
+  transform: translateY(-160%);
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  transition: transform var(--t-fast) ease;
+}
+
+:root a.skip-link:focus {
+  transform: translateY(0);
+  color: #fff;
+}
+
+@media (max-width: 767px) {
+  :root input,
+  :root textarea,
+  :root select {
+    font-size: var(--fs-input);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

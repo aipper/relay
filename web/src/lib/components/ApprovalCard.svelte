@@ -110,7 +110,7 @@
 
   .approval-card-prompt {
     margin-top: 8px;
-    font-size: 12px;
+    font-size: 14px;
     color: color-mix(in srgb, var(--warning) 62%, var(--text));
     word-break: break-word;
     white-space: pre-wrap;
@@ -167,7 +167,7 @@
 
   .session-op,
   .session-op-args {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-family: var(--font-mono);
     font-size: 12px;
     background: color-mix(in srgb, var(--surface-2) 60%, var(--surface));
     border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
