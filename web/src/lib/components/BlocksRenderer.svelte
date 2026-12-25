@@ -263,8 +263,8 @@
 
 
   .chat-time {
-    font-family: var(--font-mono);
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
     color: var(--text-dim);
     white-space: nowrap;
   }
@@ -624,8 +624,8 @@
   }
 
   .chat-time {
-    font-family: var(--font-mono);
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
     color: var(--text-dim);
     opacity: 0.8;
   }

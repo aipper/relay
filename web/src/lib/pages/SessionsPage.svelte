@@ -672,8 +672,8 @@
   }
 
   .pending-meta {
-    font-family: var(--font-mono);
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
     color: var(--text-dim);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -904,8 +904,8 @@
   }
 
   .pending-meta {
-    font-family: var(--font-mono);
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
     color: var(--text-dim);
   }
 

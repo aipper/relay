@@ -1112,7 +1112,7 @@
     color: var(--text-dim);
     font-size: 12px;
     line-height: 1.45;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .sl-meta-sep {
@@ -1423,6 +1423,7 @@
   .sl-row {
     height: 56px;
     min-height: 56px;
+    grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
     gap: 8px;
     padding: 0 30px 0 10px;
     border: 0;
@@ -1449,9 +1450,14 @@
   }
 
   .sl-meta {
-    max-width: 150px;
-    font-family: var(--font-mono);
+    max-width: none;
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sl-meta-host,
+  .sl-meta-host + .sl-meta-sep {
+    display: none;
   }
 
   .sl-more {

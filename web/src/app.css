@@ -97,7 +97,7 @@
   --r-pill: 999px;
   --t-fast: 120ms;
   --t-base: 180ms;
-  --font-sans: "Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Source Han Sans SC", "Source Han Sans CN", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Noto Sans Mono CJK SC", monospace;
   /* Typography scale (single ramp, used across 1440 / 768 / 390):
    * 12 meta/caption · 13 control · 14 UI/body · 15 reading/section title

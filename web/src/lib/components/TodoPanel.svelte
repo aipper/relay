@@ -283,10 +283,8 @@
   }
 
   .structured-kicker {
-    font-family: var(--font-mono);
     font-size: 12px;
     font-weight: 540;
-    letter-spacing: 0.04em;
     color: var(--accent-bright);
   }
 
@@ -318,10 +316,6 @@
   .structured-status {
     font-size: 12px;
     font-weight: 500;
-  }
-
-  .todo-source {
-    font-family: var(--font-mono);
   }
 
   .todo-suggestions {
