@@ -76,8 +76,8 @@
 
   .pair-brand h1 {
     margin: 0;
-    font-family: "Hanken Grotesk", sans-serif;
-    font-size: 22px;
+    font-family: var(--font-sans);
+    font-size: 18px;
     font-weight: 700;
     color: var(--text);
   }

@@ -312,7 +312,7 @@
     border-radius: 10px;
     background: transparent;
     color: var(--text);
-    font-size: 13px;
+    font-size: 14px;
     text-align: left;
     cursor: pointer;
   }
@@ -322,7 +322,7 @@
   }
 
   .cmd-key {
-    font-family: "Geist Mono", monospace;
+    font-family: var(--font-mono);
     font-weight: 700;
     color: var(--accent-bright);
     min-width: 80px;

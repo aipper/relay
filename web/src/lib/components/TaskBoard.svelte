@@ -73,7 +73,7 @@
     justify-content: center;
     padding: 32px 16px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .host-section {
@@ -87,14 +87,14 @@
     align-items: center;
     gap: 8px;
     padding: 4px 8px;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 700;
     color: var(--text-secondary);
   }
 
   .host-count {
-    font-family: "Geist Mono", monospace;
-    font-size: 11px;
+    font-family: var(--font-mono);
+    font-size: 12px;
     font-weight: 600;
     color: var(--muted);
     background: var(--bg-surface);
@@ -151,8 +151,8 @@
   }
 
   .card-tool {
-    font-family: "Geist Mono", monospace;
-    font-size: 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
     font-weight: 600;
     color: var(--muted);
     text-transform: uppercase;
@@ -160,7 +160,7 @@
   }
 
   .card-title {
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
     color: var(--text-strong);
     overflow: hidden;
@@ -173,7 +173,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--muted);
   }
 

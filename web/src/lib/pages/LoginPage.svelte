@@ -140,8 +140,8 @@
   }
 
   .brand-name {
-    font-family: "Hanken Grotesk", "SF Pro Display", Inter, "Noto Sans SC", sans-serif;
-    font-size: 30px;
+    font-family: var(--font-sans);
+    font-size: 24px;
     font-weight: 700;
     color: var(--text);
     margin: 0;
@@ -177,7 +177,7 @@
 
   .card-title {
     font-weight: 700;
-    font-size: 16px;
+    font-size: 15px;
     color: var(--text);
     letter-spacing: -0.01em;
   }
@@ -228,8 +228,8 @@
   }
 
   .code-inline {
-    font-family: "Geist Mono", "Fira Code", monospace;
-    font-size: 13px;
+    font-family: var(--font-mono);
+    font-size: 12px;
     color: var(--text-secondary);
     padding: 2px 6px;
     border-radius: 6px;
@@ -332,13 +332,13 @@
 
   .brand-name {
     font-family: var(--font-sans);
-    font-size: 26px;
+    font-size: 24px;
     font-weight: 650;
     letter-spacing: -0.04em;
   }
 
   .brand-desc {
-    font-size: 12.5px;
+    font-size: 13px;
     color: var(--text-dim);
   }
 

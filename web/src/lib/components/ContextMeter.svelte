@@ -197,7 +197,7 @@
     border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
     color: color-mix(in srgb, var(--accent-bright) 82%, var(--text));
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     white-space: nowrap;
     flex: 0 0 auto;
@@ -278,7 +278,7 @@
 
   .context-details summary::after {
     content: " ▾";
-    font-size: 10px;
+    font-size: 12px;
   }
 
   .context-details[open] summary::after {
@@ -363,7 +363,7 @@
     border-radius: 999px;
     border: 1px solid var(--border);
     color: var(--text-dim);
-    font-size: 10px;
+    font-size: 12px;
     white-space: nowrap;
     flex: 0 0 auto;
   }
@@ -409,11 +409,11 @@
     border: 0;
     border-radius: 0;
     background: transparent;
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   .context-label {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 520;
     color: var(--text-dim);
   }
@@ -432,7 +432,7 @@
     border-radius: 0;
     background: transparent;
     color: var(--accent-bright);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 540;
   }
 
@@ -451,7 +451,7 @@
 
   .context-details summary {
     padding: 0 4px;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 520;
   }
 
@@ -464,7 +464,7 @@
     padding: 0;
     border: 0;
     border-radius: 0;
-    font-size: 10px;
+    font-size: 12px;
   }
 
   @media (max-width: 767px) {

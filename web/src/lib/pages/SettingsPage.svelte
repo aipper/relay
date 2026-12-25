@@ -270,8 +270,8 @@
   }
 
   .page-title {
-    font-family: "Hanken Grotesk", sans-serif;
-    font-size: 22px;
+    font-family: var(--font-sans);
+    font-size: 18px;
     font-weight: 700;
     color: var(--text);
     margin: 0;
@@ -317,7 +317,7 @@
   }
 
   .field-label {
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--text-secondary);
   }
@@ -400,7 +400,7 @@
   }
 
   .code-inline {
-    font-family: "Geist Mono", "Fira Code", monospace;
+    font-family: var(--font-mono);
     font-size: 13px;
     color: var(--text-secondary);
     padding: 2px 6px;
@@ -492,8 +492,8 @@
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
-    font-family: "Geist Mono", "Fira Code", monospace;
-    font-size: 11px;
+    font-family: var(--font-mono);
+    font-size: 12px;
     line-height: 1.4;
     padding: 8px 10px;
     border-radius: 10px;
@@ -547,7 +547,7 @@
   }
 
   .log-output {
-    font-family: "Geist Mono", "Fira Code", monospace;
+    font-family: var(--font-mono);
     font-size: 12px;
     white-space: pre-wrap;
     word-break: break-word;
@@ -591,7 +591,7 @@
 
   .page-title {
     font-family: var(--font-sans);
-    font-size: 24px;
+    font-size: 18px;
     font-weight: 640;
     letter-spacing: -0.035em;
     margin: 0 0 20px;
@@ -613,13 +613,13 @@
   .card-header {
     padding-bottom: 0;
     border-bottom: 0;
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 610;
     letter-spacing: -0.015em;
   }
 
   .card-note {
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: 1.55;
     color: var(--text-dim);
   }
@@ -631,13 +631,13 @@
   }
 
   .field-value {
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .input {
     padding: 9px 11px;
     border-radius: 8px;
-    font-size: 13.5px;
+    font-size: 14px;
   }
 
   .code-inline {
@@ -654,7 +654,7 @@
     min-height: 34px;
     border-radius: 8px;
     background: transparent;
-    font-size: 12.5px;
+    font-size: 13px;
   }
 
   .btn-secondary:hover {

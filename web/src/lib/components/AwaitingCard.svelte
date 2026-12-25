@@ -58,7 +58,7 @@
   }
 
   .awaiting-card-prompt {
-    font-size: 12px;
+    font-size: 14px;
     color: color-mix(in srgb, var(--warning) 62%, var(--text));
     word-break: break-word;
     white-space: pre-wrap;
@@ -74,7 +74,7 @@
 
   .awaiting-card-input {
     width: 100%;
-    font-size: 12px;
+    font-size: 14px;
   }
 
   .awaiting-card-actions {

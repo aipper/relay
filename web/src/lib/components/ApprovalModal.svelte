@@ -449,7 +449,7 @@
     border-radius: 0;
     background: transparent;
     color: color-mix(in srgb, var(--warning) 82%, var(--text));
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 560;
   }
 
@@ -467,7 +467,7 @@
 
   .approval-meta .meta-k {
     font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--text-dim);
   }
@@ -475,7 +475,7 @@
   .approval-meta .meta-v,
   .approval-meta .meta-v code {
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text);
   }
 
@@ -491,7 +491,7 @@
   .approval-answers,
   .approval-details pre {
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 12px;
     line-height: 1.55;
   }
 
@@ -506,7 +506,7 @@
     border: 0;
     background: transparent;
     color: var(--text);
-    font-size: 13.5px;
+    font-size: 14px;
   }
 
   .approval-extra {

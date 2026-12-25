@@ -263,8 +263,8 @@
 
 
   .chat-time {
-    font-family: "Geist", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 11px;
+    font-family: var(--font-mono);
+    font-size: 12px;
     color: var(--text-dim);
     white-space: nowrap;
   }
@@ -277,7 +277,7 @@
     border: 1px solid var(--border);
     background: var(--surface-2);
     color: var(--text-dim);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     line-height: 1.3;
     white-space: nowrap;
@@ -320,7 +320,7 @@
     overflow-wrap: anywhere;
     white-space: pre-wrap;
     line-height: 1.55;
-    font-size: 14px;
+    font-size: 15px;
   }
   :global(.chat-bubble p),
   :global(.chat-bubble code) {
@@ -488,7 +488,7 @@
     text-align: left;
   }
   .perm-event-tool {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-family: var(--font-mono);
     color: var(--text-dim);
   }
   .perm-event-text {
@@ -574,7 +574,7 @@
   }
   .run-boundary-line { flex: 1 1 24px; height: 1px; background: var(--border); }
   .run-boundary-label { color: var(--text-dim); }
-  .run-boundary code { font-size: 11px; color: var(--text-dim); overflow-wrap: anywhere; }
+  .run-boundary code { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
   .context-cleared {
     justify-content: center;
     padding: 6px 10px;
@@ -583,7 +583,7 @@
     color: var(--text);
     background: color-mix(in srgb, var(--warning) 10%, transparent);
   }
-  .context-cleared code { font-size: 11px; color: var(--text); }
+  .context-cleared code { font-size: 12px; color: var(--text); }
   .context-cleared .chat-time { color: var(--text); }
 
   .run-compaction, .context-snapshot-row {
@@ -625,7 +625,7 @@
 
   .chat-time {
     font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-size: 12px;
     color: var(--text-dim);
     opacity: 0.8;
   }
@@ -635,7 +635,7 @@
     border: 0;
     border-radius: 0;
     background: transparent;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 560;
     letter-spacing: 0.015em;
   }
@@ -670,7 +670,7 @@
     border-radius: 12px;
     border: 1px solid var(--border);
     background: var(--surface);
-    font-size: 14px;
+    font-size: 15px;
     line-height: 1.64;
     white-space: normal;
   }
@@ -681,7 +681,7 @@
     border: 0;
     border-radius: 0;
     background: transparent;
-    font-size: 14.5px;
+    font-size: 15px;
     line-height: 1.68;
   }
 
@@ -750,7 +750,7 @@
 
   .tool-name {
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 13px;
     font-weight: 520;
     color: var(--text);
     background: transparent;
@@ -760,7 +760,7 @@
   }
 
   .tool-status {
-    font-size: 11.5px;
+    font-size: 13px;
     font-weight: 560;
   }
 
@@ -774,11 +774,11 @@
     border-radius: 7px;
     background: var(--surface);
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   .tool-md {
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1.6;
   }
 
@@ -786,7 +786,7 @@
     padding: 5px 9px;
     border-radius: 6px;
     background: transparent;
-    font-size: 11.5px;
+    font-size: 13px;
     font-weight: 520;
   }
 
@@ -803,7 +803,7 @@
   }
 
   .thinking-pill {
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 540;
   }
 
@@ -811,7 +811,7 @@
     margin-top: 5px;
     padding-left: 10px;
     border-left: 1px solid var(--border);
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: 1.6;
   }
 
@@ -823,7 +823,7 @@
   }
 
   .perm-event {
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   @media (max-width: 767px) {
@@ -841,12 +841,12 @@
 
     .chat-bubble {
       max-width: 90%;
-      font-size: var(--fs-ui);
+      font-size: var(--fs-reading);
     }
 
     .chat-bubble[data-role="assistant"] {
       max-width: 100%;
-      font-size: 14.5px;
+      font-size: var(--fs-reading);
     }
 
     .chat-bubble[data-role="user"] {
@@ -864,7 +864,7 @@
 
     .tool-name,
     .tool-status {
-      font-size: var(--fs-meta);
+      font-size: var(--fs-sm);
     }
 
     .thinking-row {

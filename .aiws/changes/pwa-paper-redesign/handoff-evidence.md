@@ -4,7 +4,7 @@ Mode: mid-flight
 
 ## One line
 
-在保留 Svelte 5 + Vite 的前提下，把 relay PWA 按「纸面编辑器（Paper & Ink）」方向完成视觉重构（明暗 tokens、自托管 Geist、共享纸面画布、详情/工作台/审批/设置/登录与 390 H5），并保持协议、store、后端与既有 testid 不变。
+在保留 Svelte 5 + Vite 的前提下，把 relay PWA 按「纸面编辑器（Paper & Ink）」方向完成视觉重构（明暗 tokens、自托管 Geist、共享纸面画布、详情/工作台/审批/设置/登录与 390 H5）；第二轮按用户反馈把全站字号统一为 12/13/14/15/16/18/24 单一阶梯、字体栈全部走 token，并保持协议、store、后端与既有 testid 不变。
 
 ## State chain
 
@@ -22,20 +22,20 @@ Mode: mid-flight
 | Implementation | `web/src/app.css`、`web/src/main.ts`、`web/index.html`、`web/src/lib/pages/*`、`web/src/lib/components/*`、`web/package.json`、`web/bun.lock` |
 | Verify | `.aiws/changes/pwa-paper-redesign/evidence/verify-2026-12-25.md`、`evidence/shots/`（18 张 1440/768/390 明暗截图） |
 | Review | `.aiws/changes/pwa-paper-redesign/review/spec-review.md`、`review/quality-review.md` |
-| Landing | commit on `change/pwa-paper-redesign`；canonical tasks completed；`web/src/ui-version.json` 由提交钩子 bump |
+| Landing | 两个提交在 `change/pwa-paper-redesign`（首版 `291cd29` + 排版精修）；canonical tasks completed；`web/src/ui-version.json` 由提交钩子 bump |
 
 ## Behavior delta
 
-- New：纸面编辑器视觉系统（暖纸面/墨字/单一深墨绿强调/三语义状态色）；自托管 Geist + Geist Mono 字体；概览共享画布与发丝线分栏；下划线工作台标签；390 移动端字号/抽屉/触控精修。
+- New：纸面编辑器视觉系统（暖纸面/墨字/单一深墨绿强调/三语义状态色）；自托管 Geist + Geist Mono 字体；概览共享画布与发丝线分栏；下划线工作台标签；390 移动端字号/抽屉/触控精修；第二轮统一 12/13/14/15/16/18/24 字号阶梯与 token 字体栈（去除 11px 与所有硬编码字体栈）。
 - Changed：会话侧栏宽度 1440→320、1024→288、768→280（e2e 断言同步为 318–322 / 286–290 / 278–282）；聊天用户气泡紧凑化；审批元信息 pill 去胶囊；`web/src/ui-version.json` 递增。
 - Unchanged：Svelte 5 + Vite、store 数据流、WS/HTTP 协议、Rust 后端、PWA manifest、既有 `data-testid` 与交互行为。
 
 ## Verification
 
-- `cd web && bun run test:unit` → 9 files / 155 passed。
+- `cd web && bun run test:unit` → 9 files / 155 passed（最终树复跑）。
 - `cd web && bun run build` → 成功，Geist/Geist Mono woff2 本地打包。
-- 聚焦 Playwright（refresh-layout/workbench/refresh-overview/refresh-contrast/refresh-mobile，desktop）→ 23 passed。
-- 全量 Playwright（`bun run test:e2e`）→ 238 passed、80 skipped、0 failed（11.2m，exit 0）。
+- 聚焦 Playwright（refresh-layout/workbench/refresh-overview/refresh-contrast/refresh-mobile/refresh-transcript，desktop）→ 19 passed（最终树复跑）。
+- 全量 Playwright（`bun run test:e2e`）→ 238 passed、80 skipped、0 failed（11.0m，exit 0，最终树）。
 - `node .agents/skills/ws-frontend-design/scripts/ui-gate.mjs web/dist/index.html --render` → pass 26 / fail 1 / waived 0；唯一 FAIL 为既有 W8 SPA 壳 h1=0，P1/P2/P3 探针 PASS。
 - `python3 .aiws/tools/requirements_contract.py validate` → OK。
 - `python3 .aiws/tools/ws_change_check.py --strict --check-evidence --check-scope` → exit 0。
@@ -50,7 +50,7 @@ Mode: mid-flight
 
 ## Rollback
 
-- 回滚本提交（`git revert <commit>`）或删除分支 `change/pwa-paper-redesign` 即可恢复旧 `app.css`、组件样式、2 条 e2e 断言与 2 个字体依赖；无数据库/协议/后端变化，无数据迁移。
+- 回滚本分支两个提交（`git revert <commit2> <commit1>`）或删除分支 `change/pwa-paper-redesign` 即可恢复旧 `app.css`、组件样式、2 条 e2e 断言与 2 个字体依赖；无数据库/协议/后端变化，无数据迁移。
 
 ## Resume
 
@@ -58,4 +58,4 @@ Mode: mid-flight
 - in flight：change `pwa-paper-redesign`（active，revision 2）；t08-landing 完成后等待合并授权。
 - uncommitted：无（若存在 `web/playwright-report/index.html`/`web/test-results/` 产物需先清理）。
 - blocked on：authorization（merge/push/archive）。
-- already verified：2026-12-25 unit 155 passed、build 成功、全量 Playwright 238 passed/80 skipped/0 failed、ui-gate 26 pass/1 known fail、合同/change/aiws 校验通过；未验证 merge 后 main 树与远端 CI。
+- already verified：2026-12-25 最终树 unit 155 passed、build 成功、聚焦 19 passed、全量 Playwright 238 passed/80 skipped/0 failed、ui-gate 26 pass/1 known fail、18 张新截图、合同/change/aiws 校验通过；未验证 merge 后 main 树与远端 CI。

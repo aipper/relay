@@ -156,9 +156,9 @@
   }
 
   .brand {
-    font-family: "Hanken Grotesk", "SF Pro Display", Inter, "Noto Sans SC", sans-serif;
+    font-family: var(--font-sans);
     font-weight: 700;
-    font-size: 17px;
+    font-size: 18px;
     color: var(--text);
     letter-spacing: -0.03em;
   }
@@ -191,7 +191,7 @@
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-dim);
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
     cursor: pointer;
   }
@@ -258,7 +258,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-dim);
     padding: 4px 10px;
@@ -360,7 +360,7 @@
   }
 
   .nav-label {
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.02em;
   }
@@ -446,7 +446,7 @@
   .brand {
     font-family: var(--font-sans);
     font-weight: 650;
-    font-size: 16px;
+    font-size: 18px;
     letter-spacing: -0.03em;
   }
 
@@ -470,7 +470,7 @@
     border-radius: 6px;
     background: transparent;
     color: var(--text-dim);
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 540;
     box-shadow: inset 0 -2px 0 transparent;
   }
@@ -545,7 +545,7 @@
   }
 
   .nav-label {
-    font-size: 10px;
+    font-size: 12px;
     letter-spacing: 0.01em;
   }
 

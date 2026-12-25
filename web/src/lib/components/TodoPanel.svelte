@@ -100,7 +100,7 @@
 <style>
   h2 {
     margin: 0 0 8px;
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 700;
     color: var(--text);
   }
@@ -120,13 +120,13 @@
     margin-bottom: 7px;
   }
   .structured-kicker {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.04em;
     color: var(--accent-bright);
   }
   .structured-count {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-dim);
     white-space: nowrap;
@@ -145,7 +145,7 @@
     align-items: start;
     gap: 7px;
     min-width: 0;
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.45;
     color: var(--text);
   }
@@ -157,7 +157,7 @@
     height: 16px;
     margin-top: 1px;
     border-radius: 50%;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
     line-height: 1;
   }
@@ -188,7 +188,7 @@
     color: var(--text-dim);
   }
   .structured-status {
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--text-dim);
     white-space: nowrap;
@@ -199,12 +199,12 @@
   }
   .structured-source {
     margin: 7px 0 0;
-    font-size: 10.5px;
+    font-size: 12px;
     color: var(--text-dim);
   }
   .todo-local-head {
     margin: 8px 0 6px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-dim);
   }
@@ -222,12 +222,12 @@
     border-radius: 8px;
     background: var(--bg);
     color: var(--text);
-    font-size: 12px;
+    font-size: 13px;
   }
   .todo-suggestions strong {
     display: block;
     margin-bottom: 4px;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-dim);
   }
   .todo-suggestions ul,
@@ -245,7 +245,7 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
-    font-size: 12px;
+    font-size: 13px;
     color: var(--text);
   }
   .todo-item {
@@ -264,7 +264,7 @@
   /* Paper & Ink refinements (WEB-087) */
   h2 {
     margin-bottom: 10px;
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 610;
     letter-spacing: -0.01em;
   }
@@ -284,14 +284,14 @@
 
   .structured-kicker {
     font-family: var(--font-mono);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 540;
     letter-spacing: 0.04em;
     color: var(--accent-bright);
   }
 
   .structured-count {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 520;
   }
 
@@ -303,7 +303,7 @@
     width: 14px;
     height: 14px;
     border-radius: 4px;
-    font-size: 9px;
+    font-size: 10px;
   }
 
   .structured-mark.state-in_progress {
@@ -316,7 +316,7 @@
   }
 
   .structured-status {
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 500;
   }
 

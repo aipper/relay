@@ -221,7 +221,7 @@
     border: 1px solid var(--border-strong, var(--border));
     background: var(--surface-2);
     color: var(--text);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
   }
@@ -341,7 +341,7 @@
     padding: 5px 11px;
     border-radius: 7px;
     background: transparent;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 520;
   }
 
@@ -355,7 +355,7 @@
   }
 
   .empty-feed p {
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .scroll-btn {
@@ -364,7 +364,7 @@
     border-radius: 8px;
     background: var(--surface);
     color: var(--text);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 540;
     box-shadow: var(--shadow-sm);
   }
@@ -386,7 +386,7 @@
     border: 1px solid var(--border);
     background: var(--surface);
     color: var(--text);
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 520;
   }
 

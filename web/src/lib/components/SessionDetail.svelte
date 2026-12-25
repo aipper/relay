@@ -661,7 +661,7 @@
 
   .detail-title-main {
     font-weight: 900;
-    font-size: 15px;
+    font-size: 16px;
     line-height: 1.2;
     overflow-wrap: anywhere;
     word-break: break-word;
@@ -729,7 +729,7 @@
     border-radius: 999px;
     background: color-mix(in srgb, var(--surface) 82%, transparent);
     color: color-mix(in srgb, var(--danger) 58%, var(--text));
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     line-height: 1.4;
     white-space: nowrap;
@@ -742,7 +742,7 @@
     border-radius: calc(var(--radius-md) - 4px);
     background: color-mix(in srgb, var(--surface-2) 78%, var(--surface));
     color: var(--text);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-family: var(--font-mono);
     font-size: 12px;
     line-height: 1.5;
     white-space: pre-wrap;
@@ -776,7 +776,7 @@
   }
 
   .ctx-k {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.05em;
     color: var(--text-dim);
@@ -837,7 +837,7 @@
     border: 1px solid var(--border);
     background: var(--surface-2);
     color: var(--text);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
   }
@@ -962,7 +962,7 @@
 
   .modal-title {
     font-weight: 900;
-    font-size: 14px;
+    font-size: 15px;
   }
 
   .modal-body {
@@ -1007,7 +1007,7 @@
 
   .detail-todo-summary::before {
     content: "▸";
-    font-size: 11px;
+    font-size: 12px;
   }
 
   .detail-todo[open] .detail-todo-summary::before {
@@ -1016,7 +1016,7 @@
 
   .detail-todo-count {
     color: var(--text);
-    font-family: "Geist Mono", monospace;
+    font-family: var(--font-mono);
   }
 
   .detail-todo-body {
@@ -1109,7 +1109,7 @@
       font-size: var(--fs-meta);
     }
     .model-select {
-      font-size: 13px;
+      font-size: 12px;
     }
     .ctx-refresh {
       height: 44px;
@@ -1167,7 +1167,7 @@
     }
   }
 
-  .thread-action-btn { min-height: 32px; padding: 4px 10px; font-size: 12px; white-space: nowrap; }
+  .thread-action-btn { min-height: 32px; padding: 4px 10px; font-size: 13px; white-space: nowrap; }
   .thread-action-error, .thread-input-error {
     flex: 0 0 auto;
     display: flex;
@@ -1229,7 +1229,7 @@
     padding: 0 8px;
     border-radius: 7px;
     background: transparent;
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 540;
   }
 
@@ -1247,7 +1247,7 @@
     border-radius: 0;
     background: transparent;
     gap: 5px 14px;
-    font-size: 11.5px;
+    font-size: 12px;
     align-items: center;
   }
 
@@ -1258,12 +1258,12 @@
 
   .ctx-item code {
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-dim);
   }
 
   .ctx-k {
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 500;
     letter-spacing: 0.015em;
     color: var(--text-dim);
@@ -1283,7 +1283,7 @@
     border-radius: 5px;
     background: transparent;
     color: var(--text-dim);
-    font-size: 11.5px;
+    font-size: 13px;
     font-weight: 520;
   }
 
@@ -1312,7 +1312,7 @@
     border: 0;
     border-radius: 0;
     background: transparent;
-    font-size: 11px;
+    font-size: 12px;
   }
 
   .error-summary-stderr {
@@ -1379,7 +1379,7 @@
       min-height: 44px;
       height: 44px;
       padding: 0 10px;
-      font-size: var(--fs-meta);
+      font-size: var(--fs-sm);
     }
 
     .error-summary,

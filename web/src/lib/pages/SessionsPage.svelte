@@ -400,15 +400,15 @@
   }
 
   .stat-card-label {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-dim);
   }
 
   .stat-card-value {
-    font-family: "Hanken Grotesk", "SF Pro Display", Inter, sans-serif;
+    font-family: var(--font-sans);
     font-weight: 700;
-    font-size: 26px;
+    font-size: 24px;
     line-height: 1.1;
     letter-spacing: -0.02em;
     color: var(--text);
@@ -448,7 +448,7 @@
   }
 
   .mobile-overview-chrome .icon-btn {
-    font-size: var(--fs-ui);
+    font-size: var(--fs-sm);
   }
 
   @media (max-width: 767px) {
@@ -595,7 +595,7 @@
 
   .overview-heading h2 {
     margin: 0;
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 700;
     letter-spacing: -0.01em;
     color: var(--text);
@@ -611,7 +611,7 @@
     border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
     background: color-mix(in srgb, var(--warning) 14%, transparent);
     color: color-mix(in srgb, var(--warning) 62%, var(--text));
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
   }
 
@@ -672,7 +672,7 @@
   }
 
   .pending-meta {
-    font-family: "Geist", "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: 12px;
     color: var(--text-dim);
     overflow: hidden;
@@ -786,7 +786,7 @@
     border-radius: 6px;
     background: transparent;
     color: var(--text-dim);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 540;
   }
 
@@ -835,7 +835,7 @@
   .stat-card-value {
     font-family: var(--font-sans);
     font-weight: 640;
-    font-size: 28px;
+    font-size: 24px;
     line-height: 1.1;
     letter-spacing: -0.04em;
     color: var(--text);
@@ -847,7 +847,7 @@
   .stat-card[data-kind="pending"] .stat-card-value { color: color-mix(in srgb, var(--warning) 82%, var(--text)); }
 
   .stat-card-sub {
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--text-dim);
     margin-left: 2px;
@@ -862,7 +862,7 @@
   }
 
   .overview-heading h2 {
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 620;
     letter-spacing: -0.015em;
   }
@@ -905,7 +905,7 @@
 
   .pending-meta {
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-dim);
   }
 

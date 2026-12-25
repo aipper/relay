@@ -290,16 +290,16 @@
   }
 
   .wb-title {
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 700;
     color: var(--text);
     flex: 0 0 auto;
   }
 
   .wb-sub {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-dim);
-    font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -355,7 +355,7 @@
     background: transparent;
     color: var(--text-dim);
     font: inherit;
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
@@ -383,7 +383,7 @@
     border-radius: 999px;
     background: color-mix(in srgb, var(--warning) 16%, transparent);
     color: color-mix(in srgb, var(--warning) 62%, var(--text));
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
   }
 
@@ -417,14 +417,14 @@
   }
 
   .wb-label {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-dim);
   }
 
   .wb-subhead {
     margin-top: 2px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     color: var(--text-dim);
   }
@@ -446,7 +446,7 @@
     background: var(--surface);
     color: var(--text);
     font: inherit;
-    font-size: 12px;
+    font-size: 14px;
   }
 
   .wb-input:focus-visible {
@@ -464,7 +464,7 @@
     background: var(--surface);
     color: var(--text);
     font: inherit;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
   }
@@ -511,8 +511,8 @@
     border: 1px solid var(--border);
     background: var(--bg);
     color: var(--text);
-    font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px;
+    font-family: var(--font-mono);
+    font-size: 12px;
     line-height: 1.55;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -530,7 +530,7 @@
   .wb-warn {
     padding: 7px 9px;
     border-radius: 8px;
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.45;
     overflow-wrap: anywhere;
   }
@@ -552,7 +552,7 @@
     border: 1px dashed var(--border);
     border-radius: 9px;
     color: var(--text-dim);
-    font-size: 12px;
+    font-size: 13px;
     text-align: center;
   }
 
@@ -574,7 +574,7 @@
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--surface);
-    font-size: 11px;
+    font-size: 12px;
     overflow-wrap: anywhere;
   }
 
@@ -584,8 +584,8 @@
 
   .wb-match code {
     color: var(--accent-bright);
-    font-family: "Geist Mono", ui-monospace, monospace;
-    font-size: 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
   }
 
   .wb-match span {
@@ -614,7 +614,7 @@
     background: var(--surface);
     color: var(--text);
     font: inherit;
-    font-size: 12px;
+    font-size: 14px;
   }
 
   .wb-todo-wrap :global(input:focus-visible) {
@@ -630,7 +630,7 @@
     background: var(--surface);
     color: var(--text);
     font: inherit;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
   }
@@ -664,7 +664,7 @@
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--surface);
-    font-size: 12px;
+    font-size: 13px;
     color: var(--text);
   }
 
@@ -687,7 +687,7 @@
     display: block;
     margin-bottom: 4px;
     color: var(--text);
-    font-size: 11px;
+    font-size: 12px;
   }
 
   .wb-todo-wrap :global(.structured-item) {
@@ -728,7 +728,7 @@
     border: 1px solid var(--border);
     background: var(--surface);
     color: var(--text);
-    font-size: 12px;
+    font-size: 14px;
     box-shadow: none;
   }
 
@@ -742,7 +742,7 @@
     background: var(--surface);
     color: var(--text);
     font: inherit;
-    font-size: 11px;
+    font-size: 13px;
     font-weight: 600;
     box-shadow: none;
     white-space: nowrap;
@@ -767,7 +767,7 @@
   }
 
   .wb-panel.terminal :global(.output-count) {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-dim);
     font-weight: 600;
   }
@@ -781,7 +781,7 @@
   }
 
   .wb-panel.terminal :global(.output-pre) {
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.55;
     color: var(--text);
   }
@@ -945,7 +945,7 @@
     border-radius: 0;
     background: transparent;
     color: color-mix(in srgb, var(--warning) 82%, var(--text));
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 560;
   }
 
@@ -960,7 +960,7 @@
 
   .wb-label,
   .wb-subhead {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 540;
     color: var(--text-dim);
   }

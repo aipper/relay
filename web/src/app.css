@@ -99,11 +99,17 @@
   --t-base: 180ms;
   --font-sans: "Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Noto Sans Mono CJK SC", monospace;
-  /* H5 typography scale: micro / meta / ui / title / input / metric */
-  --fs-micro: 11px;
+  /* Typography scale (single ramp, used across 1440 / 768 / 390):
+   * 12 meta/caption · 13 control · 14 UI/body · 15 reading/section title
+   * 16 detail title · 18 page title/brand · 24 display/metric */
+  --fs-micro: 12px;
   --fs-meta: 12px;
+  --fs-sm: 13px;
   --fs-ui: 14px;
+  --fs-reading: 15px;
   --fs-title: 16px;
+  --fs-lg: 18px;
+  --fs-display: 24px;
   --fs-input: 16px;
   --fs-metric: 24px;
 }
@@ -161,7 +167,7 @@
 }
 
 :root code {
-  font-size: 0.86em;
+  font-size: 1em;
 }
 
 :root input, :root textarea, :root select, :root button {
@@ -580,6 +586,14 @@
 :root a.skip-link:focus {
   transform: translateY(0);
   color: #fff;
+}
+
+@media (max-width: 767px) {
+  :root input,
+  :root textarea,
+  :root select {
+    font-size: var(--fs-input);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
