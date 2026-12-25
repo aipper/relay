@@ -306,4 +306,140 @@
       font-size: 16px;
     }
   }
+
+  /* Paper & Ink refinements (WEB-087) */
+  .login-page {
+    gap: 24px;
+    padding: 32px 18px;
+    background: var(--bg);
+  }
+
+  .login-brand {
+    gap: 7px;
+  }
+
+  .brand-icon {
+    width: 44px;
+    height: 44px;
+    padding: 10px;
+    margin-bottom: 6px;
+    border-radius: 11px;
+    color: #fff;
+    background: var(--accent);
+    border: 0;
+    box-shadow: none;
+  }
+
+  .brand-name {
+    font-family: var(--font-sans);
+    font-size: 26px;
+    font-weight: 650;
+    letter-spacing: -0.04em;
+  }
+
+  .brand-desc {
+    font-size: 12.5px;
+    color: var(--text-dim);
+  }
+
+  .login-card {
+    max-width: 368px;
+    gap: 15px;
+    padding: 26px 26px 24px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
+    backdrop-filter: none;
+  }
+
+  .card-header {
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .card-title {
+    font-weight: 610;
+    font-size: 15px;
+    letter-spacing: -0.015em;
+  }
+
+  .field {
+    gap: 6px;
+  }
+
+  .field-label {
+    font-size: 12px;
+    font-weight: 540;
+    color: var(--text-dim);
+  }
+
+  .field-hint {
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+
+  .input {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--surface-2) 30%, var(--surface));
+    font-size: 14px;
+  }
+
+  .input:focus {
+    background: var(--surface);
+  }
+
+  .code-inline {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-dim);
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .link-btn {
+    color: var(--accent-bright);
+    font-size: 12px;
+    font-weight: 520;
+  }
+
+  .link-btn:hover {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+
+  .btn-primary {
+    min-height: 42px;
+    padding: 10px 14px;
+    border: 1px solid color-mix(in srgb, var(--accent) 86%, #000);
+    border-radius: 8px;
+    background: var(--accent);
+    font-size: 14px;
+    font-weight: 600;
+    box-shadow: none;
+  }
+
+  .btn-primary:not(:disabled):hover {
+    background: color-mix(in srgb, var(--accent) 88%, #000);
+    filter: none;
+  }
+
+  .error-banner {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 0;
+    border-left: 2px solid var(--danger);
+    background: color-mix(in srgb, var(--danger) 8%, transparent);
+  }
+
+  .warning-banner {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 0;
+    border-left: 2px solid var(--warning);
+    background: color-mix(in srgb, var(--warning) 8%, transparent);
+    color: color-mix(in srgb, var(--warning) 82%, var(--text));
+  }
+
 </style>

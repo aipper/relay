@@ -1339,4 +1339,151 @@
       min-height: 44px;
     }
   }
+
+  /* Paper & Ink refinements (WEB-087) */
+  .sl-root {
+    gap: 12px;
+  }
+
+  .sl-head-row {
+    align-items: center;
+    gap: 8px;
+  }
+
+  .sl-tabs {
+    gap: 14px;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .sl-tab {
+    height: 36px;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 13px;
+    font-weight: 540;
+    box-shadow: inset 0 -2px 0 transparent;
+  }
+
+  .sl-tab:hover {
+    background: transparent;
+    color: var(--text);
+  }
+
+  .sl-tab.active {
+    background: transparent;
+    color: var(--text);
+    box-shadow: inset 0 -2px 0 var(--accent-bright);
+  }
+
+  .sl-new-compact {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 8px;
+    font-size: 19px;
+    font-weight: 500;
+    box-shadow: none;
+  }
+
+  .sl-new-compact:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 88%, #000);
+    filter: none;
+  }
+
+  .sl-search {
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: transparent;
+    border-color: var(--border);
+  }
+
+  .sl-search:focus-within {
+    background: var(--surface);
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  .sl-search input {
+    font-size: 13px;
+  }
+
+  .sl-groups {
+    gap: 2px;
+  }
+
+  .sl-row-wrap {
+    gap: 0;
+  }
+
+  .sl-row {
+    height: 56px;
+    min-height: 56px;
+    gap: 8px;
+    padding: 0 30px 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .sl-row:hover {
+    border: 0;
+    background: color-mix(in srgb, var(--surface-2) 52%, transparent);
+  }
+
+  .sl-row.selected {
+    border: 0;
+    background: var(--surface);
+    box-shadow: inset 2px 0 0 var(--accent-bright);
+  }
+
+  .sl-title {
+    font-size: 13.5px;
+    font-weight: 580;
+    letter-spacing: -0.01em;
+  }
+
+  .sl-meta {
+    max-width: 150px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .sl-more {
+    right: 2px;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    font-size: 14px;
+    opacity: 0.4;
+  }
+
+  .sl-more:hover {
+    border-color: transparent;
+    background: var(--surface-2);
+  }
+
+  @media (max-width: 767px) {
+    .sl-row {
+      padding-left: 10px;
+    }
+
+    .sl-tab {
+      font-size: 14px;
+    }
+
+    .sl-title {
+      font-size: 14px;
+    }
+
+    .sl-meta {
+      font-size: 12px;
+    }
+  }
+
 </style>

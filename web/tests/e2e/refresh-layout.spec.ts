@@ -74,8 +74,8 @@ test.describe("卡 3/6 布局骨架（4.1）", () => {
     expect(m.scrollWidth).toBeLessThanOrEqual(m.innerWidth);
     expect(m.bottomNavDisplay).toBe("none");
     expect(m.topbarNavDisplay).not.toBe("none");
-    expect(m.sidebar?.w).toBeGreaterThanOrEqual(398);
-    expect(m.sidebar?.w).toBeLessThanOrEqual(402);
+    expect(m.sidebar?.w).toBeGreaterThanOrEqual(318);
+    expect(m.sidebar?.w).toBeLessThanOrEqual(322);
     expect(m.sidebar?.x).toBeLessThan(m.main!.x);
     expect(m.sidebar?.h).toBe(m.main?.h);
     expect(m.composer?.y).toBeGreaterThan(0);
@@ -93,8 +93,8 @@ test.describe("卡 3/6 布局骨架（4.1）", () => {
     const m = await measure(page);
     expect(m.scrollHeight).toBeLessThanOrEqual(m.innerHeight);
     expect(m.scrollWidth).toBeLessThanOrEqual(m.innerWidth);
-    expect(m.sidebar?.w).toBeGreaterThanOrEqual(304);
-    expect(m.sidebar?.w).toBeLessThanOrEqual(310);
+    expect(m.sidebar?.w).toBeGreaterThanOrEqual(286);
+    expect(m.sidebar?.w).toBeLessThanOrEqual(290);
     expect(m.composer?.bottom).toBeLessThanOrEqual(m.innerHeight);
     expect(m.bottomNavDisplay).toBe("none");
     expect(m.topbarNavDisplay).not.toBe("none");

@@ -401,4 +401,78 @@
       min-height: 44px;
     }
   }
+
+  /* Paper & Ink refinements (WEB-087) */
+  .context-meter {
+    padding: 0;
+    gap: 4px 6px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: 11.5px;
+  }
+
+  .context-label {
+    font-size: 11px;
+    font-weight: 520;
+    color: var(--text-dim);
+  }
+
+  .context-value {
+    font-weight: 620;
+  }
+
+  .context-percent {
+    font-weight: 520;
+  }
+
+  .context-badge {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--accent-bright);
+    font-size: 11px;
+    font-weight: 540;
+  }
+
+  .context-track {
+    height: 4px;
+    flex-basis: 68px;
+    min-width: 40px;
+    border-radius: 2px;
+    background: var(--surface-2);
+  }
+
+  .context-fill {
+    border-radius: 2px;
+    background: var(--accent-bright);
+  }
+
+  .context-details summary {
+    padding: 0 4px;
+    font-size: 11.5px;
+    font-weight: 520;
+  }
+
+  .context-details-body {
+    border-radius: 8px;
+    box-shadow: var(--shadow-md);
+  }
+
+  .context-category-deferred {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    font-size: 10px;
+  }
+
+  @media (max-width: 767px) {
+    .context-meter {
+      padding: 4px 0;
+      width: 100%;
+      border-radius: 0;
+    }
+  }
+
 </style>

@@ -1,5 +1,9 @@
 # Requirements Changelog
 
+## 2026-12-25
+- WEB-087：PWA 视觉重构「纸面编辑器」：保留 Svelte 5 + Vite，重写明暗 tokens/字体/基础控件；自托管 Geist + Geist Mono；概览改共享纸面画布与发丝线分栏，侧栏收窄为 320/288/280；详情/聊天/工作台/审批/登录/设置与 390 H5 精细重做；工作台改下划线标签，无后端/协议/store 行为变更。
+
+
 ## 2026-12-21
 - WEB-074：OpenCode 结构化 session todo 优先展示与自动刷新（WEB-074）：hostd 采集 legacy `/session/:id/todo` 与 SSE `todo.updated`，发 additive `run.todo` 并在 catch-up 补偿拉取；server 持久化 `runs.session_todos` 并 additive 暴露 `RunRow.session_todos`（`null` 缺失 / `[]` 结构化空）；PWA 待办面板显示“OpenCode 计划”（状态/完成进度只读同步），结构化 todo 缺失时才回落 `run.output` 的 `TODO:` / `- [ ]` 文本建议，`localStorage` 手写待办仅作本地补充；`WorkbenchPanel` 待办计数在结构化模式统计 pending+in_progress。
 - WEB-060：输出页自动滚动暂停后 10s 无操作自动恢复（含暂停按钮与手动滚动重置计时，不弹 toast）；补齐 store 输出文本/搜索高亮派生与 OutputView 自动滚底、已暂停右上角状态。

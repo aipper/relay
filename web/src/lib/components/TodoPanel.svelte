@@ -260,4 +260,85 @@
     text-decoration: line-through;
     color: var(--text-dim);
   }
+
+  /* Paper & Ink refinements (WEB-087) */
+  h2 {
+    margin-bottom: 10px;
+    font-size: 13px;
+    font-weight: 610;
+    letter-spacing: -0.01em;
+  }
+
+  .structured-todos {
+    margin: 0 0 12px;
+    padding: 0 0 12px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .structured-head {
+    margin-bottom: 8px;
+  }
+
+  .structured-kicker {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 540;
+    letter-spacing: 0.04em;
+    color: var(--accent-bright);
+  }
+
+  .structured-count {
+    font-size: 11px;
+    font-weight: 520;
+  }
+
+  .structured-list {
+    gap: 7px;
+  }
+
+  .structured-mark {
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    font-size: 9px;
+  }
+
+  .structured-mark.state-in_progress {
+    border-radius: 50%;
+  }
+
+  .structured-mark.state-completed {
+    border-radius: 4px;
+    background: transparent;
+  }
+
+  .structured-status {
+    font-size: 10.5px;
+    font-weight: 500;
+  }
+
+  .todo-source {
+    font-family: var(--font-mono);
+  }
+
+  .todo-suggestions {
+    margin: 10px 0;
+    padding: 10px;
+    border: 0;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  }
+
+  .todo-add-row {
+    gap: 6px;
+  }
+
+  .todo-list,
+  .todo-suggestions ul {
+    gap: 7px;
+  }
+
 </style>

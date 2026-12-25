@@ -464,4 +464,101 @@
     .ps-cwd { max-width: 100%; }
   }
 
+
+  /* Paper & Ink refinements (WEB-087) */
+  .page-section {
+    max-width: 560px;
+    padding: 8px 0 32px;
+  }
+
+  .page-title {
+    font-family: var(--font-sans);
+    font-size: 24px;
+    font-weight: 640;
+    letter-spacing: -0.035em;
+    margin: 0 0 5px;
+  }
+
+  .page-desc {
+    font-size: 13px;
+    color: var(--text-dim);
+    margin: 0 0 24px;
+  }
+
+  .project-hint {
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 0;
+    border-left: 2px solid var(--accent-bright);
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    color: var(--text-dim);
+    font-size: 12px;
+  }
+
+  .launch-form {
+    gap: 18px;
+  }
+
+  .field-label {
+    font-size: 12px;
+    font-weight: 540;
+    color: var(--text-dim);
+  }
+
+  .input, .select {
+    padding: 9px 11px;
+    border-radius: 8px;
+    font-size: 13.5px;
+  }
+
+  .select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2359605a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  }
+
+  .btn-primary {
+    min-height: 42px;
+    border-radius: 8px;
+    background: var(--accent);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .btn-primary:not(:disabled):hover {
+    background: color-mix(in srgb, var(--accent) 88%, #000);
+    filter: none;
+  }
+
+  .provider-import {
+    padding: 12px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--surface-2) 32%, var(--surface));
+  }
+
+  .ps-row {
+    border-radius: 7px;
+    background: var(--surface);
+  }
+
+  .ps-row.unbound {
+    background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  }
+
+  .ps-badge {
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 10.5px;
+  }
+
+  .ps-meta, .ps-meta code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .error-banner {
+    border-radius: 8px;
+    border: 0;
+    border-left: 2px solid var(--danger);
+    background: color-mix(in srgb, var(--danger) 8%, transparent);
+  }
+
 </style>

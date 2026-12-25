@@ -391,4 +391,153 @@
     margin-top: 6px;
     font-size: 12px;
   }
+
+  /* Paper & Ink refinements (WEB-087) */
+  .modal-overlay {
+    background: color-mix(in srgb, #0b0f0d 52%, transparent);
+    backdrop-filter: blur(3px);
+    padding: 20px;
+  }
+
+  .modal {
+    max-width: 560px;
+    border-radius: 12px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    padding: 20px;
+    box-shadow: var(--shadow-md);
+  }
+
+  .modal-head {
+    align-items: baseline;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .modal-title {
+    font-size: 15px;
+    font-weight: 620;
+    letter-spacing: -0.01em;
+  }
+
+  .modal-body {
+    margin-top: 14px;
+    color: var(--text);
+  }
+
+  .modal-actions {
+    margin-top: 16px;
+    gap: 8px;
+  }
+
+  @media (max-width: 640px) {
+    .modal-overlay {
+      padding: 12px;
+      align-items: flex-end;
+    }
+
+    .modal {
+      border-radius: 14px;
+      padding: 16px;
+    }
+  }
+
+  .risk-pill {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: color-mix(in srgb, var(--warning) 82%, var(--text));
+    font-size: 11.5px;
+    font-weight: 560;
+  }
+
+  .approval-meta {
+    gap: 10px;
+  }
+
+  .approval-meta .meta-pill {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: 12px;
+  }
+
+  .approval-meta .meta-k {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--text-dim);
+  }
+
+  .approval-meta .meta-v,
+  .approval-meta .meta-v code {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text);
+  }
+
+  .approval-summary {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: var(--surface-2);
+  }
+
+  .approval-summary code,
+  .approval-questions-json,
+  .approval-answers,
+  .approval-details pre {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+  }
+
+  .approval-summary code {
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .approval-prompt {
+    margin-top: 12px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 13.5px;
+  }
+
+  .approval-extra {
+    margin-top: 12px;
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+
+  .approval-questions-json,
+  .approval-answers {
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .approval-answers {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .approval-details {
+    margin-top: 12px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+
+  .approval-details pre {
+    border-radius: 7px;
+    background: var(--surface-2);
+    padding: 10px;
+  }
+
 </style>

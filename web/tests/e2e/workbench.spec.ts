@@ -84,8 +84,8 @@ test.describe("工作台式详情（WEB-085）", () => {
     const m = await measure(page);
     expect(m.scrollHeight).toBeLessThanOrEqual(m.innerHeight);
     expect(m.scrollWidth).toBeLessThanOrEqual(m.innerWidth);
-    expect(m.sidebar?.w).toBeGreaterThanOrEqual(398);
-    expect(m.sidebar?.w).toBeLessThanOrEqual(402);
+    expect(m.sidebar?.w).toBeGreaterThanOrEqual(318);
+    expect(m.sidebar?.w).toBeLessThanOrEqual(322);
     expect(m.chat!.x).toBeGreaterThan(m.sidebar!.right - 2);
     expect(m.workbench!.x).toBeGreaterThan(m.chat!.x);
     expect(m.workbench!.w).toBeGreaterThanOrEqual(358);
